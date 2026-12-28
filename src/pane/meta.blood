@@ -1,0 +1,61 @@
+/// Métadonnées des panes, lues avec `list-panes -a`.
+namespace paraclet.pane
+
+/// Champs séparés par des tabulations, le chemin en dernier (il peut contenir une tabulation).
+pub const PANE_FORMAT: str = "#{pane_id}\t#{session_id}\t#{session_name}\t#{window_id}\t#{window_index}\t#{window_name}\t#{pane_index}\t#{pane_width}\t#{pane_height}\t#{pane_active}\t#{window_active}\t#{alternate_on}\t#{pane_in_mode}\t#{pane_current_command}\t#{pane_current_path}"
+
+pub struct Meta {
+    id: str
+    session_id: str = ""
+    session_name: str = ""
+    window_id: str = ""
+    window_index: u64 = 0
+    window_name: str = ""
+    pane_index: u64 = 0
+    width: u64 = 0
+    height: u64 = 0
+    active: bool = false
+    window_active: bool = false
+    alternate: bool = false
+    in_mode: bool = false
+    command: str = ""
+    path: str = ""
+}
+
+/// `session:fenêtre`, l'étiquette affichée à côté de l'identifiant.
+pub fn Meta.label(m: Meta) -> str {
+    "${m.session_name}:${m.window_name}"
+}
+
+pub fn parse_panes(out: str) -> Vec<Meta> {
+    let v = []
+    for line in out.lines() {
+        let f = line.split("\t")
+        if f.len() < 15 || !f[0].starts_with("%") {
+            continue
+        }
+        let path = f[14].clone()
+        for i in 15..f.len() {
+            path.push("\t")
+            path.push(f[i])
+        }
+        v.push(Meta {
+            id: f[0].clone(),
+            session_id: f[1].clone(),
+            session_name: f[2].clone(),
+            window_id: f[3].clone(),
+            window_index: std.num.parse_u64(f[4]) ?? 0,
+            window_name: f[5].clone(),
+            pane_index: std.num.parse_u64(f[6]) ?? 0,
+            width: std.num.parse_u64(f[7]) ?? 0,
+            height: std.num.parse_u64(f[8]) ?? 0,
+            active: f[9] == "1",
+            window_active: f[10] == "1",
+            alternate: f[11] == "1",
+            in_mode: f[12] == "1",
+            command: f[13].clone(),
+            path,
+        })
+    }
+    v
+}

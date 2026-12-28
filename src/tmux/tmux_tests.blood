@@ -1,0 +1,36 @@
+namespace paraclet.tmux
+
+test "read only allowlist" {
+    assert (try check_read_only(["list-panes", "-a", "-F", "#{pane_id}"])) is .Ok(_)
+    assert (try check_read_only(["capture-pane", "-p", "-t", "%1"])) is .Ok(_)
+    assert (try check_read_only(["display-message", "-p", "#{version}"])) is .Ok(_)
+    let bads: Vec<Vec<str>> = [["send-keys", "-t", "%1", "x"], ["kill-server"], ["select-pane", "-t", "%2"], ["pipe-pane", "-I", "cat"], ["capture-pane", "-t", "%1"], ["display-message", "hello"], ["list-panes", ";", "kill-server"]]
+    for bad in bads {
+        assert (try check_read_only(bad)) is .Err(_)
+    }
+    assert (try check_read_only([])) is .Err(_)
+}
+
+test "version parsing" {
+    assert parse_version("tmux 3.8\n") == .Some((3, 8))
+    assert parse_version("tmux 3.3a") == .Some((3, 3))
+    assert parse_version("tmux next-3.5") == .Some((3, 5))
+    assert parse_version("tmux master") is .None
+    assert parse_version("") is .None
+}
+
+test "session and pane listings" {
+    let s = parse_sessions("$0\trecon\n$3\tweb app\nbruit\n")
+    assert s.len() == 2 && s[1].id == "$3" && s[1].name == "web app"
+    let p = paraclet.pane.parse_panes("%3\t$0\trecon\t@1\t1\tnmap\t0\t120\t40\t1\t1\t0\t0\tbash\t/home/op\n%4\t$0\trecon\t@1\t1\tnmap\t1\t80\t40\t0\t1\t1\t1\tvim\t/srv/a\tb\nmal formé\n")
+    assert p.len() == 2
+    assert p[0].id == "%3" && p[0].width == 120 && p[0].active && p[0].label() == "recon:nmap"
+    assert p[1].alternate && p[1].in_mode && p[1].command == "vim" && p[1].path == "/srv/a\tb"
+}
+
+test "control command never writes" {
+    let t = Tmux.new("sock", "")
+    assert t.server_args() == ["-L", "sock"]
+    assert Tmux.new("a", "/tmp/s").server_args() == ["-S", "/tmp/s"]
+    assert Tmux.new("", "").describe() == "serveur par défaut"
+}

@@ -1,0 +1,214 @@
+/// Accès à tmux en lecture seule.
+///
+/// Paraclet ne doit JAMAIS modifier l'état des panes : pas de `send-keys`, pas
+/// de `pipe-pane`, pas de `kill-*`, pas de `select-*`. Toute commande passe par
+/// une liste blanche de commandes de lecture vérifiée ici, avant l'exécution.
+namespace paraclet.tmux
+
+/// Commandes tmux autorisées : uniquement de la lecture.
+pub const READ_ONLY_COMMANDS: [str; 8] = ["list-sessions", "list-windows", "list-panes", "list-clients", "capture-pane", "display-message", "show-options", "show-window-options"]
+
+/// Version minimale : `attach-session -f` (drapeaux de client) date de tmux 3.2.
+pub const MIN_MAJOR: u64 = 3
+pub const MIN_MINOR: u64 = 2
+
+/// Commande refusée par la liste blanche.
+pub struct Forbidden {
+    command: str
+}
+
+/// Erreur d'exécution de tmux.
+pub struct TmuxError {
+    msg: str
+}
+
+impl std.Show for TmuxError {
+    fn show(e: TmuxError, mut s: str) {
+        s.push(e.msg)
+    }
+}
+
+/// Vérifie qu'une commande tmux est une pure lecture.
+pub fn check_read_only(args: Vec<str>) fails { Forbidden } {
+    if args.is_empty() {
+        fail Forbidden { command: "" }
+    }
+    let name = args[0].clone()
+    let allowed = false
+    for c in READ_ONLY_COMMANDS {
+        if c == name {
+            allowed = true
+        }
+    }
+    if !allowed {
+        fail Forbidden { command: name }
+    }
+    // capture-pane et display-message n'écrivent rien seulement avec -p.
+    if (name == "capture-pane" || name == "display-message") && !args.contains("-p") {
+        fail Forbidden { command: "$name sans -p" }
+    }
+    for a in args {
+        // Un `;` isolé enchaîne une seconde commande tmux.
+        if a == ";" || a == "\\;" {
+            fail Forbidden { command: "enchaînement de commandes" }
+        }
+    }
+}
+
+/// Le serveur tmux à observer.
+pub struct Tmux {
+    socket_name: str = ""
+    socket_path: str = ""
+    program: str = "tmux"
+}
+
+pub fn Tmux.new(socket_name: str, socket_path: str) -> Tmux {
+    Tmux { socket_name: socket_name.clone(), socket_path: socket_path.clone() }
+}
+
+/// Arguments de sélection du serveur (`-S` prioritaire sur `-L`).
+pub fn Tmux.server_args(t: Tmux) -> Vec<str> {
+    if !t.socket_path.is_empty() {
+        return ["-S", t.socket_path.clone()]
+    }
+    if !t.socket_name.is_empty() {
+        return ["-L", t.socket_name.clone()]
+    }
+    []
+}
+
+/// Description lisible du serveur.
+pub fn Tmux.describe(t: Tmux) -> str {
+    if !t.socket_path.is_empty() {
+        return "socket ${t.socket_path}"
+    }
+    if !t.socket_name.is_empty() {
+        return "socket -L ${t.socket_name}"
+    }
+    "serveur par défaut"
+}
+
+priv fn Tmux.command(t: Tmux, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(t.program)
+    for a in t.server_args() {
+        std.sys.arg(mut cmd, a)
+    }
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, 5_000_000_000)
+    cmd
+}
+
+/// Exécute une commande de lecture et renvoie sa sortie. Sans serveur tmux,
+/// la sortie est vide.
+pub fn Tmux.query(t: Tmux, args: Vec<str>) -> str needs { std.sys.Process } fails { TmuxError } {
+    check_read_only(args) catch {
+        Forbidden { command } => fail TmuxError { msg: "commande tmux refusée (lecture seule) : $command" },
+    }
+    let out = std.sys.Process.run_status(t.command(args)) catch {
+        std.sys.IoError { kind, .. } => fail TmuxError { msg: "impossible de lancer ${t.program} : $kind" },
+    }
+    if out.timed_out {
+        fail TmuxError { msg: "tmux ${args[0]} : délai dépassé" }
+    }
+    if out.status is .Code { code } && code == 0 {
+        return out.stdout.clone()
+    }
+    if no_server(out.stderr) {
+        return ""
+    }
+    fail TmuxError { msg: "tmux ${args[0]} : ${out.stderr.trim()}" }
+}
+
+/// Messages de tmux quand aucun serveur n'écoute sur le socket.
+pub fn no_server(stderr: str) -> bool {
+    stderr.contains("no server running") || stderr.contains("error connecting to") || stderr.contains("No such file or directory")
+}
+
+/// `tmux -V` : version majeure et mineure.
+pub fn Tmux.version(t: Tmux) -> (u64, u64) needs { std.sys.Process } fails { TmuxError } {
+    let cmd = std.sys.command(t.program)
+    std.sys.arg(mut cmd, "-V")
+    std.sys.timeout(mut cmd, 5_000_000_000)
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => fail TmuxError { msg: "impossible de lancer ${t.program} : $kind" },
+    }
+    match parse_version(out.stdout) {
+        .Some(v) => v,
+        .None => fail TmuxError { msg: "version de tmux illisible : ${out.stdout.trim()}" },
+    }
+}
+
+/// `tmux 3.8`, `tmux 3.3a`, `tmux next-3.5` → (3, 8), (3, 3), (3, 5).
+pub fn parse_version(s: str) -> Option<(u64, u64)> {
+    let words = s.trim().split_whitespace()
+    if words.len() < 2 {
+        return .None
+    }
+    let v = words[1].clone()
+    if v.starts_with("next-") {
+        v = paraclet.util.from(v, 5)
+    }
+    let parts = v.split(".")
+    if parts.len() < 2 {
+        return .None
+    }
+    let major = std.num.parse_u64(parts[0]) catch { _ => return .None }
+    let digits = ""
+    for i in 0..parts[1].len() {
+        let c = parts[1].byte(i)
+        if c >= '0' && c <= '9' {
+            digits.push(paraclet.util.sub(parts[1], i, i + 1))
+        } else {
+            break
+        }
+    }
+    let minor = std.num.parse_u64(digits) catch { _ => return .None }
+    .Some((major, minor))
+}
+
+/// Commande d'un client de contrôle attaché à une session. `ignore-size` :
+/// le client ne participe pas au calcul de la taille des fenêtres, l'affichage
+/// de l'humain n'est jamais redimensionné.
+pub fn Tmux.control_command(t: Tmux, session_id: str, read_only: bool) -> std.sys.Command {
+    let cmd = std.sys.command(t.program)
+    for a in t.server_args() {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, "attach-session")
+    std.sys.arg(mut cmd, "-t")
+    std.sys.arg(mut cmd, session_id)
+    std.sys.arg(mut cmd, "-f")
+    std.sys.arg(mut cmd, if read_only { "ignore-size,read-only" } else { "ignore-size" })
+    cmd
+}
+
+/// Format de `list-sessions`.
+pub const SESSION_FORMAT: str = "#{session_id}\t#{session_name}"
+
+pub struct Session {
+    id: str
+    name: str
+}
+
+pub fn parse_sessions(out: str) -> Vec<Session> {
+    let v = []
+    for line in out.lines() {
+        let f = line.split("\t")
+        if f.len() >= 2 && f[0].starts_with("$") {
+            let name = f[1].clone()
+            for i in 2..f.len() {
+                name.push("\t")
+                name.push(f[i])
+            }
+            v.push(Session { id: f[0].clone(), name })
+        }
+    }
+    v
+}
+
+pub fn Tmux.sessions(t: Tmux) -> Vec<Session> needs { std.sys.Process } fails { TmuxError } {
+    parse_sessions(t.query(["list-sessions", "-F", SESSION_FORMAT])?)
+}

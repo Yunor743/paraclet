@@ -1,0 +1,165 @@
+/// Collecteur : un client de contrôle (`tmux -C attach-session -f ignore-size`)
+/// par session observée, lus à tour de rôle par une seule tâche.
+///
+/// Les clients de contrôle ne servent qu'à recevoir les notifications. Rien
+/// n'est jamais écrit sur leur entrée standard : elle reste ouverte tant que le
+/// client vit, et sa fermeture le détache proprement.
+namespace paraclet.tmux
+
+/// Ordres envoyés au collecteur.
+pub enum Order {
+    Attach(str)
+    Detach(str)
+    Stop
+}
+
+/// Ce que le collecteur remonte.
+pub enum Event {
+    Notif { session: str, notif: Notif }
+    Up { session: str }
+    Down { session: str, reason: str }
+}
+
+priv linear struct Client {
+    session: str
+    child: std.sys.IoChild
+    parser: Parser
+    pending: std.bytes.Bytes
+    dead: bool
+    reason: str
+}
+
+/// Taille maximale d'une ligne en attente : au-delà, c'est une sortie
+/// pathologique et la ligne est abandonnée.
+const MAX_PENDING: u64 = 16_777_216
+
+priv fn close_client(move c: Client) needs { std.sys.Process } {
+    let Client { child, .. } = c
+    child.close_stdin()
+    let _ = try child.wait_within(500_000_000)
+    child.abort()
+}
+
+/// Boucle du collecteur, jusqu'à l'ordre `Stop` ou la fermeture du canal d'ordres.
+pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, events: std.sync.Channel<Event>) needs { std.sys.Process } {
+    let clients = Vec.new_linear<Client>()
+    let running = true
+    while running {
+        // Ordres en attente ; sans client, on attend le prochain ordre.
+        let first = true
+        loop {
+            let got = if first && clients.is_empty() {
+                match orders.recv_timeout(200_000_000) {
+                    .Ok(o) => Option<Order>.Some(o),
+                    .Err(e) => {
+                        if e is .Closed {
+                            running = false
+                        }
+                        Option<Order>.None
+                    },
+                }
+            } else {
+                match orders.try_recv() {
+                    .Ok(o) => Option<Order>.Some(o),
+                    .Err(e) => {
+                        if e is .Closed {
+                            running = false
+                        }
+                        Option<Order>.None
+                    },
+                }
+            }
+            first = false
+            let .Some(order) = got else { break }
+            match order {
+                .Attach(id) => {
+                    let present = false
+                    for c in clients {
+                        if c.session == id {
+                            present = true
+                        }
+                    }
+                    if !present {
+                        let spawned = try std.sys.spawn_io(t.control_command(id, read_only), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true })
+                        match move spawned {
+                            .Ok(child) => {
+                                clients.push_linear(Client { session: id.clone(), child, parser: Parser.new(), pending: std.bytes.Bytes.new(), dead: false, reason: "" })
+                                let _ = events.send(Event.Up { session: id.clone() })
+                            },
+                            .Err(e) => {
+                                let _ = events.send(Event.Down { session: id.clone(), reason: "lancement impossible : ${e.kind}" })
+                            },
+                        }
+                    }
+                },
+                .Detach(id) => {
+                    for c in mut clients {
+                        if c.session == id {
+                            c.dead = true
+                            c.reason = "détaché"
+                        }
+                    }
+                },
+                .Stop => { running = false },
+            }
+        }
+        if !running {
+            break
+        }
+        // Lecture de chaque client, avec un délai court pour ne bloquer personne.
+        let wait: u64 = if clients.len() <= 1 { 100_000_000 } else { 20_000_000 }
+        let chunk = std.bytes.Bytes.with_capacity(65536)
+        for c in mut clients {
+            if c.dead {
+                continue
+            }
+            chunk.clear()
+            let n = c.child.read_stdout_within(mut chunk, wait) catch {
+                std.sys.IoError { kind, .. } if kind is .TimedOut => std.u64.MAX,
+                std.sys.IoError { kind, .. } => {
+                    c.dead = true
+                    c.reason = "lecture impossible : $kind"
+                    std.u64.MAX
+                },
+            }
+            if n == std.u64.MAX {
+                continue
+            }
+            if n == 0 {
+                c.dead = true
+                c.reason = "fin du client de contrôle"
+                continue
+            }
+            c.pending.push_bytes(chunk.view_of())
+            let data = std.mem.replace(mut c.pending, std.bytes.Bytes.new())
+            let view = data.view_of()
+            let start: u64 = 0
+            while index_of(view, '\n', start) is .Some(end) {
+                if c.parser.line(view[start..end]) is .Some(notif) {
+                    if notif is .Exit { reason } {
+                        c.reason = if reason.is_empty() { "%exit" } else { "%exit $reason" }
+                    }
+                    let _ = events.send(Event.Notif { session: c.session.clone(), notif })
+                }
+                start = end + 1
+            }
+            if view.len() - start < MAX_PENDING {
+                c.pending.push_bytes(view[start..])
+            }
+        }
+        // Clients morts : retirés, puis signalés.
+        let i: u64 = 0
+        while i < clients.len() {
+            if clients[i].dead {
+                let c = clients.swap_remove(i) catch { _ => break }
+                let session = c.session.clone()
+                let reason = c.reason.clone()
+                close_client(move c)
+                let _ = events.send(Event.Down { session, reason })
+            } else {
+                i += 1
+            }
+        }
+    }
+    clients.drain_with { move c => close_client(move c) }
+}
