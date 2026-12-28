@@ -1,0 +1,42 @@
+%begin 1796853693 317 0
+%end 1796853693 317 0
+%session-changed $0 recon
+%begin 1796853693 319 1
+%0 @0 bash
+%end 1796853693 319 1
+%begin 1796853694 320 1
+3.8
+%end 1796853694 320 1
+%begin 1796853694 321 1
+invalid option: nonexistent-option
+%error 1796853694 321 1
+%output %0 printf 'a\134tb\134\134\134\134c \134033[1mbold\134033[0m caf\134xc3\134xa9\134n'\015\012\033[?2004l\015\033]133;C\007a\011b\134\134c \033[1mbold\033[0m café\015\012\033]133;D;0\007\033[?2004h\033]133;A\007fixture$ \033]133;B\007\033[K
+%begin 1796853694 324 1
+client-523214 1
+%end 1796853694 324 1
+%output %0 false\015\012\033[?2004l\015
+%output %0 \033]133;C\007\033]133;D;1\007
+%output %0 \033[?2004h\033]133;A\007fixture$ \033]133;B\007
+%window-add @1
+%output %1 \033]133;D;0\007
+%output %1 \033[?2004h\033]133;A\007fixture$ \033]133;B\007
+%window-pane-changed @1 %2
+%layout-change @1 419a,80x24,0,0[80x12,0,0,1,80x11,0,13,2] 419a,80x24,0,0[80x12,0,0,1,80x11,0,13,2] 
+%output %1 \015\033[K\015\033]133;A\007fixture$ \033]133;B\007
+%session-window-changed $0 @1
+%window-renamed @1 nmap
+%output %2 printf '[+] login successful\134n'\015\012
+%output %2 \033]133;D;0\007
+%output %2 \033[?2004h
+%output %2 \033]133;A\007fixture$ \033]133;B\007
+%output %2 printf '[+] login successful\134n'\015\012\033[?2004l\015\033]133;C\007[+] login successful\015\012\033]133;D;0\007\033[?2004h\033]133;A\007fixture$ \033]133;B\007\033[K
+%output %1 printf '\134033[?1049hALT\134033[?1049l'\015\012\033[?2004l\015
+%output %1 \033]133;C\007\033[?1049hALT\033[?1049l\033]133;D;0\007\033[?2004h\033]133;A\007fixture$ \033]133;B\007\033[K
+%pane-mode-changed %1
+%pane-mode-changed %1
+%unlinked-window-add @2
+%sessions-changed
+%unlinked-window-renamed @2 tmux
+%window-close @0
+%unlinked-window-renamed @2 bash
+%exit

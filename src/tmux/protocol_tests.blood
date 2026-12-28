@@ -1,0 +1,89 @@
+namespace paraclet.tmux
+
+/// Toutes les notifications de la transcription réelle `tests/fixtures/control_session.txt`.
+priv fn fixture_notifs() -> Vec<Notif> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read("tests/fixtures/control_session.txt")?
+    let p = Parser.new()
+    let out = []
+    let start: u64 = 0
+    while index_of(raw, '\n', start) is .Some(end) {
+        if p.line(raw[start..end]) is .Some(n) {
+            out.push(n)
+        }
+        start = end + 1
+    }
+    out
+}
+
+test "octal decoding" {
+    assert decode_octal(b"a\\134b\\015\\012") == b"a\\b\r\n"
+    assert decode_octal(b"\\033[1m") == b"\x1b[1m"
+    // Un `\` qui n'introduit pas trois chiffres octaux reste tel quel.
+    assert decode_octal(b"x\\9y\\01") == b"x\\9y\\01"
+    assert decode_octal(b"caf\xc3\xa9") == b"caf\xc3\xa9"
+}
+
+test "fixture notifications in order" {
+    provide { std.sys.Host } {
+        let notifs = fixture_notifs()?
+        let names: Vec<str> = []
+        for n in notifs {
+            let name = n.name()
+            if names.is_empty() || names[names.len() - 1] != name {
+                names.push(name)
+            }
+        }
+        assert names.contains("%session-changed")
+        assert names.contains("%output")
+        assert names.contains("%window-add")
+        assert names.contains("%layout-change")
+        assert names.contains("%pane-mode-changed")
+        assert names.contains("%sessions-changed")
+        assert names.contains("%window-close")
+        assert names[names.len() - 1] == "%exit"
+        // Les lignes des réponses (`%0 @0 bash`, `3.8`, l'erreur) ne sont pas des notifications.
+        for n in notifs {
+            if n is .Other { name, .. } {
+                assert name.starts_with("%unlinked-window-")
+            }
+        }
+    }
+}
+
+test "fixture output of pane %0 decodes" {
+    provide { std.sys.Host } {
+        let text = ""
+        for n in fixture_notifs()? {
+            if n is .Output { pane, data } && pane == "%0" {
+                text.push(std.text.from_utf8_lossy(data))
+            }
+        }
+        assert text.contains("bold\x1b[0m café")
+        assert text.contains("\x1b]133;D;1\x07")
+    }
+}
+
+test "blocks swallow lines starting with percent" {
+    let p = Parser.new()
+    assert p.line(b"%begin 1 10 1") is .None
+    assert p.in_block()
+    assert p.line(b"%output %1 not a notification") is .None
+    assert p.line(b"%end 1 9 1") is .None
+    assert p.in_block()
+    assert p.line(b"%end 1 10 1") is .None
+    assert !p.in_block()
+    assert p.line(b"%sessions-changed") is .Some(.SessionsChanged)
+}
+
+test "extended output and misc notifications" {
+    let n = parse_notification(b"%extended-output %3 120 : hello\\012")
+    assert n is .Output { pane, data } && pane == "%3" && data == b"hello\n"
+    let n2 = parse_notification(b"%extended-output %3 0 future args : x")
+    assert n2 is .Output { data, .. } && data == b"x"
+    let n3 = parse_notification(b"%client-session-changed /dev/pts/3 $2 my session")
+    assert n3 is .ClientSessionChanged { client, session, name } && client == "/dev/pts/3" && session == "$2" && name == "my session"
+    assert parse_notification(b"%exit detached") is .Exit { reason } && reason == "detached"
+    assert parse_notification(b"%future-thing a b") is .Other { name, args } && name == "%future-thing" && args == "a b"
+    assert parse_notification(b"%window-pane-changed @1") is .Other { .. }
+    assert parse_notification(b"%window-renamed @2 a b") is .WindowRenamed { window, name } && window == "@2" && name == "a b"
+}

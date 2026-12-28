@@ -1,0 +1,267 @@
+/// Protocole du control mode de tmux (`tmux -C`).
+///
+/// Une ligne commence par `%` : c'est une notification, ou une garde `%begin`,
+/// `%end`, `%error` qui encadre la réponse à une commande. Paraclet n'envoie
+/// aucune commande sur ses clients de contrôle : le seul bloc attendu est celui
+/// de l'attachement initial, dont le contenu est ignoré. tmux n'insère jamais de
+/// notification dans un bloc, et une ligne de bloc peut elle-même commencer par
+/// `%` : seule une garde de fin portant le même numéro ferme le bloc.
+namespace paraclet.tmux
+
+/// Notification du control mode, champs déjà découpés.
+pub enum Notif {
+    /// Sortie d'un pane, octets déjà décodés de l'échappement octal.
+    Output { pane: str, data: Vec<u8> }
+    SessionsChanged
+    SessionChanged { session: str, name: str }
+    SessionRenamed { name: str }
+    SessionWindowChanged { session: str, window: str }
+    WindowAdd { window: str }
+    WindowClose { window: str }
+    WindowRenamed { window: str, name: str }
+    WindowPaneChanged { window: str, pane: str }
+    LayoutChange { window: str }
+    PaneModeChanged { pane: str }
+    ClientSessionChanged { client: str, session: str, name: str }
+    ClientDetached { client: str }
+    Pause { pane: str }
+    Continue { pane: str }
+    Message { text: str }
+    Exit { reason: str }
+    /// Notification inconnue ou mal formée : gardée pour `--events`.
+    Other { name: str, args: str }
+}
+
+/// Nom de la notification tel que tmux l'écrit (`%output`…).
+pub fn Notif.name(n: Notif) -> str {
+    match n {
+        .Output { .. } => "%output",
+        .SessionsChanged => "%sessions-changed",
+        .SessionChanged { .. } => "%session-changed",
+        .SessionRenamed { .. } => "%session-renamed",
+        .SessionWindowChanged { .. } => "%session-window-changed",
+        .WindowAdd { .. } => "%window-add",
+        .WindowClose { .. } => "%window-close",
+        .WindowRenamed { .. } => "%window-renamed",
+        .WindowPaneChanged { .. } => "%window-pane-changed",
+        .LayoutChange { .. } => "%layout-change",
+        .PaneModeChanged { .. } => "%pane-mode-changed",
+        .ClientSessionChanged { .. } => "%client-session-changed",
+        .ClientDetached { .. } => "%client-detached",
+        .Pause { .. } => "%pause",
+        .Continue { .. } => "%continue",
+        .Message { .. } => "%message",
+        .Exit { .. } => "%exit",
+        .Other { name, .. } => name.clone(),
+    }
+}
+
+/// État du découpage en blocs.
+pub struct Parser {
+    in_block: bool = false
+    block_number: str = ""
+}
+
+pub fn Parser.new() -> Parser {
+    Parser {}
+}
+
+pub fn Parser.in_block(p: Parser) -> bool {
+    p.in_block
+}
+
+/// Traite une ligne complète, sans son `\n`. Renvoie la notification qu'elle
+/// porte, ou `.None` pour une garde ou une ligne de bloc.
+pub fn Parser.line(mut p: Parser, line: [u8]) -> Option<Notif> {
+    let guard = parse_guard(line)
+    if p.in_block {
+        if guard is .Some(g) && g.kind != "%begin" && g.number == p.block_number {
+            p.in_block = false
+            p.block_number = ""
+        }
+        return .None
+    }
+    if guard is .Some(g) {
+        if g.kind == "%begin" {
+            p.in_block = true
+            p.block_number = g.number.clone()
+        }
+        return .None
+    }
+    if line.len() == 0 || line[0] != '%' {
+        return .None
+    }
+    .Some(parse_notification(line))
+}
+
+priv struct Guard {
+    kind: str
+    number: str
+}
+
+/// `%begin|%end|%error TEMPS NUMÉRO DRAPEAUX`.
+priv fn parse_guard(line: [u8]) -> Option<Guard> {
+    let text = std.text.from_utf8_lossy(line)
+    let parts = text.split(" ")
+    if parts.len() != 4 {
+        return .None
+    }
+    let kind = parts[0].clone()
+    if kind != "%begin" && kind != "%end" && kind != "%error" {
+        return .None
+    }
+    if !all_digits(parts[1]) || !all_digits(parts[2]) || !all_digits(parts[3]) {
+        return .None
+    }
+    .Some(Guard { kind, number: parts[2].clone() })
+}
+
+priv fn all_digits(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < '0' || c > '9' {
+            return false
+        }
+    }
+    true
+}
+
+/// Position du premier `byte` dans `hay` à partir de `from`.
+pub fn index_of(hay: [u8], byte: u8, from: u64) -> Option<u64> {
+    let i = from
+    while i < hay.len() {
+        if hay[i] == byte {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Découpe `%nom reste` en (`%nom`, `reste`).
+priv fn split_head(line: [u8]) -> (str, [u8]) {
+    match index_of(line, ' ', 0) {
+        .Some(i) => (std.text.from_utf8_lossy(line[..i]), line[i + 1..]),
+        .None => (std.text.from_utf8_lossy(line), line[line.len()..]),
+    }
+}
+
+/// Analyse une ligne de notification.
+pub fn parse_notification(line: [u8]) -> Notif {
+    let (name, rest) = split_head(line)
+    if name == "%output" {
+        let (pane, value) = split_head(rest)
+        return Notif.Output { pane, data: decode_octal(value) }
+    }
+    if name == "%extended-output" {
+        // `%extended-output %pane âge ... : valeur` : la valeur suit « : ».
+        let (pane, tail) = split_head(rest)
+        let i: u64 = 0
+        while i + 2 < tail.len() {
+            if tail[i] == ' ' && tail[i + 1] == ':' && tail[i + 2] == ' ' {
+                return Notif.Output { pane, data: decode_octal(tail[i + 3..]) }
+            }
+            i += 1
+        }
+        return Notif.Other { name, args: std.text.from_utf8_lossy(rest) }
+    }
+    let args = std.text.from_utf8_lossy(rest)
+    let words = if args.is_empty() { [] } else { args.split(" ") }
+    let n = words.len()
+    let w0 = if n > 0 { words[0].clone() } else { "" }
+    let w1 = if n > 1 { words[1].clone() } else { "" }
+    if name == "%sessions-changed" {
+        return Notif.SessionsChanged
+    }
+    if name == "%session-changed" && n >= 2 {
+        return Notif.SessionChanged { session: w0, name: tail_after(args, 1) }
+    }
+    if name == "%session-renamed" {
+        return Notif.SessionRenamed { name: args }
+    }
+    if name == "%session-window-changed" && n >= 2 {
+        return Notif.SessionWindowChanged { session: w0, window: w1 }
+    }
+    if name == "%window-add" && n >= 1 {
+        return Notif.WindowAdd { window: w0 }
+    }
+    if name == "%window-close" && n >= 1 {
+        return Notif.WindowClose { window: w0 }
+    }
+    if name == "%unlinked-window-add" || name == "%unlinked-window-close" || name == "%unlinked-window-renamed" {
+        return Notif.Other { name, args }
+    }
+    if name == "%window-renamed" && n >= 2 {
+        return Notif.WindowRenamed { window: w0, name: tail_after(args, 1) }
+    }
+    if name == "%window-pane-changed" && n >= 2 {
+        return Notif.WindowPaneChanged { window: w0, pane: w1 }
+    }
+    if name == "%layout-change" && n >= 1 {
+        return Notif.LayoutChange { window: w0 }
+    }
+    if name == "%pane-mode-changed" && n >= 1 {
+        return Notif.PaneModeChanged { pane: w0 }
+    }
+    if name == "%client-session-changed" && n >= 3 {
+        return Notif.ClientSessionChanged { client: w0, session: w1, name: tail_after(args, 2) }
+    }
+    if name == "%client-detached" && n >= 1 {
+        return Notif.ClientDetached { client: w0 }
+    }
+    if name == "%pause" && n >= 1 {
+        return Notif.Pause { pane: w0 }
+    }
+    if name == "%continue" && n >= 1 {
+        return Notif.Continue { pane: w0 }
+    }
+    if name == "%message" {
+        return Notif.Message { text: args }
+    }
+    if name == "%exit" {
+        return Notif.Exit { reason: args }
+    }
+    Notif.Other { name, args }
+}
+
+/// Le texte après les `k` premiers mots (séparés par une espace).
+priv fn tail_after(s: str, k: u64) -> str {
+    let seen: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == ' ' {
+            seen += 1
+            if seen == k {
+                let t = ""
+                t.push(s[i + 1..])
+                return t
+            }
+        }
+    }
+    ""
+}
+
+/// Décode l'échappement de `%output` : tmux écrit les octets < 0x20 et `\` en
+/// octal `\ooo` ; les autres octets, UTF-8 compris, passent tels quels.
+pub fn decode_octal(value: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(value.len())
+    let i: u64 = 0
+    while i < value.len() {
+        let c = value[i]
+        if c == '\\' && i + 4 <= value.len() && is_octal(value[i + 1]) && is_octal(value[i + 2]) && is_octal(value[i + 3]) {
+            let v: u64 = (value[i + 1] - '0').to_u64() * 64 + (value[i + 2] - '0').to_u64() * 8 + (value[i + 3] - '0').to_u64()
+            out.push(v.to_u8())
+            i += 4
+        } else {
+            out.push(c)
+            i += 1
+        }
+    }
+    out
+}
+
+priv fn is_octal(c: u8) -> bool {
+    c >= '0' && c <= '7'
+}

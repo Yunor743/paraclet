@@ -1,0 +1,12 @@
+# Sorties de build
+/result
+/result-*
+/target/
+/paraclet
+/dist/
+# Documentation générée (mdBook)
+/docs/book/
+# Journaux d'exécution locaux
+*.jsonl
+# Fichiers d'engagement réels : seuls les exemples sont versionnés
+/engagement.md
