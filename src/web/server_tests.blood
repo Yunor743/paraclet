@@ -25,13 +25,55 @@ test "host check blocks dns rebinding" {
 
 test "analyze needs post and the custom header" {
     let (r1, a1) = route(req("POST", "/api/analyze", "localhost:6660", ""), "127.0.0.1", 6660, 1, "{}")
-    assert r1.status == 403 && !a1
+    assert r1.status == 403 && a1 is .Nothing
     let (r2, a2) = route(req("GET", "/api/analyze", "localhost:6660", "X-Paraclet: analyze\r\n"), "127.0.0.1", 6660, 1, "{}")
-    assert r2.status == 405 && !a2
+    assert r2.status == 405 && a2 is .Nothing
     let (r3, a3) = route(req("POST", "/api/analyze", "localhost:6660", "X-Paraclet: analyze\r\n"), "127.0.0.1", 6660, 1, "{}")
-    assert r3.status == 202 && a3
+    assert r3.status == 202 && a3 is .Analyze
     let (r4, _) = route(req("DELETE", "/api/state", "localhost:6660", ""), "127.0.0.1", 6660, 1, "{}")
     assert r4.status == 405
+}
+
+priv fn post(path: str, body: str, header: bool) -> (Response, WebAction) {
+    let extra = if header { "X-Paraclet: note\r\n" } else { "" }
+    let raw = "POST $path HTTP/1.1\r\nHost: 127.0.0.1:6660\r\nContent-Length: ${body.len()}\r\n$extra\r\n$body"
+    let r = parse_request(raw) ?? Request { method: "", path: "", query: "", headers: [] }
+    route(r, "127.0.0.1", 6660, 1, "{}")
+}
+
+test "the pentester rules on a finding and writes notes" {
+    let (ok, a) = post("/api/findings/3/verdict", "{\"verdict\":\"false_positive\",\"comment\":\" banner only \"}", true)
+    assert ok.status == 202
+    match a {
+        .Verdict { id, verdict, comment } => assert id == 3 && verdict == "false_positive" && comment == "banner only",
+        _ => assert false,
+    }
+    let (cleared, c) = post("/api/findings/3/verdict", "{\"verdict\":\"\"}", true)
+    assert cleared.status == 202 && c is .Verdict { .. }
+    let (noted, n) = post("/api/findings/7/notes", "{\"text\":\"## tried\\n- `ftp` refused\"}", true)
+    assert noted.status == 202
+    match n {
+        .Note { id, text } => assert id == 7 && text.starts_with("## tried\n- `ftp`"),
+        _ => assert false,
+    }
+}
+
+test "finding updates are refused when malformed or without the header" {
+    let (no_header, a) = post("/api/findings/3/notes", "{\"text\":\"x\"}", false)
+    assert no_header.status == 403 && a is .Nothing
+    let (bad_verdict, _) = post("/api/findings/3/verdict", "{\"verdict\":\"maybe\"}", true)
+    assert bad_verdict.status == 400
+    let (empty, _) = post("/api/findings/3/notes", "{\"text\":\"   \"}", true)
+    assert empty.status == 400
+    let (not_json, _) = post("/api/findings/3/notes", "text=x", true)
+    assert not_json.status == 400
+    let (bad_id, _) = post("/api/findings/x/notes", "{\"text\":\"x\"}", true)
+    assert bad_id.status == 404
+    let (bad_kind, _) = post("/api/findings/3/delete", "{}", true)
+    assert bad_kind.status == 404
+    let (get, _) = route(req("GET", "/api/findings/3/notes", "127.0.0.1:6660", ""), "127.0.0.1", 6660, 1, "{}")
+    assert get.status == 405
+    assert content_length("POST / HTTP/1.1\r\ncontent-LENGTH: 42") == 42
 }
 
 test "state and unchanged revisions" {

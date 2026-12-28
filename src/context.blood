@@ -64,6 +64,11 @@ pub struct FindingView {
     severity: str
     title: str
     target: str
+    /// The human's verdict: "", "true_positive" or "false_positive".
+    verdict: str = ""
+    comment: str = ""
+    /// The human's notes on it, oldest first.
+    notes: Vec<str> = []
 }
 
 /// An earlier run of the engagement (before tmux was restarted).
@@ -279,7 +284,18 @@ pub fn build(input: Input, token_budget: u64) -> Built {
     }
     for f in input.findings {
         let target = if f.target.is_empty() { "" } else { " · ${f.target}" }
-        known.push("- [${f.severity}] ${f.title}$target\n")
+        let why = if f.comment.is_empty() { "" } else { ": ${f.comment.replace("\n", " ")}" }
+        let ruling = if f.verdict == "false_positive" {
+            " (FALSE POSITIVE according to the human$why; never report it again)"
+        } else if f.verdict == "true_positive" {
+            " (confirmed by the human$why)"
+        } else {
+            ""
+        }
+        known.push("- [${f.severity}] ${f.title}$target$ruling\n")
+        for n in f.notes {
+            known.push("    human note: ${n.trim().replace("\n", "\n      ")}\n")
+        }
     }
 
     // 7. Earlier runs: only when tmux was restarted during the engagement.

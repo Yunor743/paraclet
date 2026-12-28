@@ -201,6 +201,27 @@ pub struct Finding {
     label: str = ""
     /// Run where it was first seen (0 when nothing is saved).
     run: u64 = 0
+    /// The pentester's call, as in a SOC: "", "true_positive" or
+    /// "false_positive", with why.
+    verdict: str = ""
+    verdict_comment: str = ""
+    verdict_ms: i64 = 0
+    /// The pentester's notes on this finding (markdown), oldest first.
+    notes: Vec<Note> = []
+}
+
+/// A note the pentester wrote on a finding.
+pub struct Note {
+    at_ms: i64
+    text: str
+}
+
+pub const TRUE_POSITIVE: str = "true_positive"
+pub const FALSE_POSITIVE: str = "false_positive"
+
+/// A verdict the web UI may set ("" clears it).
+pub fn valid_verdict(v: str) -> bool {
+    v.is_empty() || v == TRUE_POSITIVE || v == FALSE_POSITIVE
 }
 
 pub struct Store {
@@ -247,6 +268,29 @@ pub fn Store.upsert(mut s: Store, r: Reported, pane: str, analysis: u64, now_ms:
         analysis,
     })
     (id, true)
+}
+
+/// Severity of the matching finding already known, if there is one.
+pub fn Store.severity_of(s: Store, r: Reported) -> Option<Severity> {
+    let key = key_of(r.title, r.target)
+    for f in s.findings {
+        if key_of(f.title, f.target) == key {
+            return .Some(f.severity)
+        }
+    }
+    .None
+}
+
+/// Was this finding already ruled a false positive by the pentester? Such a
+/// finding is never brought up again.
+pub fn Store.dismissed(s: Store, r: Reported) -> bool {
+    let key = key_of(r.title, r.target)
+    for f in s.findings {
+        if f.verdict == FALSE_POSITIVE && key_of(f.title, f.target) == key {
+            return true
+        }
+    }
+    false
 }
 
 pub fn Store.get(s: Store, id: u64) -> Option<Finding> {

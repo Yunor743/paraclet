@@ -192,6 +192,48 @@ if "$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$work/file.save" >/
 grep -q "is there a file with that name" "$work/err3.txt" || fail "no explanation for a file in place of the folder"
 pass "unreadable folders and files in the way are left alone"
 
+# The pentester rules the finding a false positive and writes a note: both
+# reach the model, and the finding is never brought up again.
+"$bin" -c "$work/config.toml" -S "$sock" --journal "$work/run3.jsonl" --save "$save" >"$work/out3.txt" 2>"$work/err6.txt" &
+ruled=$!
+pids+=("$ruled")
+for _ in $(seq 100); do
+  curl -sf "http://127.0.0.1:$web_port/api/state" >/dev/null 2>&1 && break
+  sleep 0.1
+done
+api() { curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Paraclet: finding' -H 'Content-Type: application/json' -d "$2" "http://127.0.0.1:$web_port$1"; }
+[[ "$(api /api/findings/1/verdict '{"verdict":"false_positive","comment":"banner only, the service is filtered"}')" == 202 ]] || fail "verdict refused"
+# shellcheck disable=SC2016 # the backticks are markdown, not a command
+[[ "$(api /api/findings/1/notes '{"text":"## Checked\n- `nmap -sV` again: **filtered**"}')" == 202 ]] || fail "note refused"
+[[ "$(api /api/findings/1/verdict '{"verdict":"maybe"}')" == 400 ]] || fail "a bad verdict was accepted"
+for _ in $(seq 50); do
+  grep -q '"verdict":"false_positive"' "$save/engagement.json" && grep -q 'Checked' "$save/engagement.json" && break
+  sleep 0.1
+done
+grep -q '"verdict":"false_positive"' "$save/engagement.json" || fail "the verdict was not saved"
+grep -q 'nmap -sV' "$save/engagement.json" || fail "the note was not saved"
+# The state is published again at most every 250 ms.
+for _ in $(seq 30); do
+  curl -s "http://127.0.0.1:$web_port/api/state" >"$work/state3.json"
+  grep -q '"verdict_comment":"banner only, the service is filtered"' "$work/state3.json" && break
+  sleep 0.1
+done
+grep -q '"verdict_comment":"banner only, the service is filtered"' "$work/state3.json" || fail "the verdict is missing from /api/state"
+curl -s -X POST -H 'X-Paraclet: analyze' "http://127.0.0.1:$web_port/api/analyze" >/dev/null
+for _ in $(seq 100); do
+  grep -q '"type":"analysis"' "$work/run3.jsonl" 2>/dev/null && grep -q '"status":"done"' "$work/run3.jsonl" && break
+  sleep 0.1
+done
+kill -TERM "$ruled" 2>/dev/null || true
+wait "$ruled" || true
+grep -q 'FALSE POSITIVE according to the human: banner only' "$work/run3.jsonl" || fail "the model was not told about the verdict"
+grep -q 'human note: ## Checked' "$work/run3.jsonl" || fail "the model was not given the note"
+# Its only mention is the reminder printed at startup, before the verdict.
+[[ "$(grep -c 'vsftpd 3.0.3 exposed' "$work/out3.txt")" == 1 ]] || fail "a false positive was brought up again"
+grep -q '+ \[' "$work/out3.txt" && fail "a false positive came back as a new finding"
+grep -q '"type":"finding"' "$work/run3.jsonl" && fail "a false positive was recorded again"
+pass "verdicts and notes: saved, given to the model, false positives silenced"
+
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &
 state_pid=$!

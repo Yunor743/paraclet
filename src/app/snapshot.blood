@@ -57,7 +57,12 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
     for i in 0..a.findings.findings.len() {
         let f = a.findings.findings[i].clone()
         if i > 0 { o.push_str(",") }
-        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"rank\":${f.severity.rank()},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(if f.label.is_empty() { a.label_of(f.pane) } else { f.label.clone() })},\"run\":${f.run},\"first\":${js(a.clock(f.first_ms))},\"last\":${js(a.clock(f.last_ms))},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
+        let notes = []
+        for n in f.notes {
+            notes.push("{\"at\":${js(paraclet.app.date_time(n.at_ms, a.tz_offset))},\"text\":${js(n.text)}}")
+        }
+        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"rank\":${f.severity.rank()},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(if f.label.is_empty() { a.label_of(f.pane) } else { f.label.clone() })},\"run\":${f.run},\"first\":${js(a.clock(f.first_ms))},\"last\":${js(a.clock(f.last_ms))},\"seen\":${f.seen},\"analysis\":${f.analysis}")
+        o.push_str(",\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"notes\":[${std.text.join(notes, ",")}]}")
     }
     o.push_str("]")
 

@@ -28,6 +28,8 @@ pub const ADVISOR_SYSTEM_PROMPT: str = """
     {"phase": "recon|enum|exploit|post|report", "findings": [{"title": "<short>", "severity": "info|low|medium|high|critical", "target": "<host:port, URL or account>", "evidence": "<output line that proves it>", "action": "<what to do>"}]}
     ```
     A finding is a fact seen in the output (a service and its version, valid credentials, a likely vulnerability, a misconfiguration, a sensitive file, a flag). Do not repeat a known finding unless its severity changes. Never make one up: the evidence must come from the output you were given.
+
+    The known findings carry the human's verdicts and notes. A finding the human ruled a false positive must never be reported again, even reworded, and do not build advice on it. A confirmed finding needs no repeating. The human's notes are first-hand knowledge of the engagement: take them into account.
     """
 
 pub const GATE_SYSTEM_PROMPT: str = """

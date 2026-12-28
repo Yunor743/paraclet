@@ -516,8 +516,22 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
     for i in first..done.len() {
         input.history.push(paraclet.context.AnalysisView { at: a.clock(done[i].at_ms), trigger: done[i].trigger.clone(), pane: done[i].pane.clone(), text: done[i].advice.clone() })
     }
-    for f in a.findings.findings {
-        input.findings.push(paraclet.context.FindingView { severity: f.severity.label(), title: f.title.clone(), target: f.target.clone() })
+    // The pentester's verdicts and notes go along: what they typed may hold a
+    // secret too, so it is redacted like the rest.
+    for f in a.findings.findings.clone() {
+        let notes: Vec<str> = []
+        let nfirst = if f.notes.len() > 5 { f.notes.len() - 5 } else { 0 }
+        for k in nfirst..f.notes.len() {
+            notes.push(paraclet.util.clip(a.redactor.redact(f.notes[k].text), 600))
+        }
+        input.findings.push(paraclet.context.FindingView {
+            severity: f.severity.label(),
+            title: f.title.clone(),
+            target: f.target.clone(),
+            verdict: f.verdict.clone(),
+            comment: paraclet.util.clip(a.redactor.redact(f.verdict_comment), 300),
+            notes,
+        })
     }
     // The latest earlier runs, oldest first: the model's recap when there is
     // one, the computed summary otherwise.
@@ -691,6 +705,11 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
             let wall = wall_ms()
             let pane = a.analyses[i].pane.clone()
             for r in report.findings {
+                // Ruled a false positive by the pentester: never brought up again.
+                if a.findings.dismissed(r) {
+                    continue
+                }
+                let before = a.findings.severity_of(r)
                 let (fid, is_new) = a.findings.upsert(r, pane, id, wall)
                 if is_new {
                     for f in mut a.findings.findings {
@@ -702,8 +721,15 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
                 }
                 a.analyses[i].finding_ids.push(fid)
                 if a.findings.get(fid) is .Some(f) {
-                    let line = a.printer.finding(is_new, f.severity.label(), f.title, f.target, f.seen)
-                    emit(line)
+                    // A finding already known only comes back on screen when it
+                    // gets more serious: the rest is noise.
+                    let worse = match before {
+                        .Some(s) => f.severity > s,
+                        .None => false,
+                    }
+                    if is_new || worse {
+                        emit(a.printer.finding(is_new, f.severity.label(), f.title, f.target, f.seen))
+                    }
                     a.journal_finding(f, is_new)
                 }
             }
@@ -815,4 +841,35 @@ pub fn App.retry_due(a: App, now: u64) -> bool {
         }
     }
     false
+}
+
+/// What the pentester did in the web UI: a verdict or a note on a finding.
+pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys.Clock } {
+    let now = wall_ms()
+    match action {
+        .Verdict { id, verdict, comment } => {
+            let title = ""
+            for f in mut a.findings.findings {
+                if f.id == id {
+                    f.verdict = verdict.clone()
+                    f.verdict_comment = comment.clone()
+                    f.verdict_ms = now
+                    title = f.title.clone()
+                }
+            }
+            if !title.is_empty() {
+                let what = if verdict == paraclet.findings.FALSE_POSITIVE { "a false positive" } else if verdict == paraclet.findings.TRUE_POSITIVE { "a true positive" } else { "open again" }
+                a.push_log("You ruled `$title` $what.", false)
+            }
+        },
+        .Note { id, text } => {
+            for f in mut a.findings.findings {
+                if f.id == id {
+                    f.notes.push(paraclet.findings.Note { at_ms: now, text: text.clone() })
+                }
+            }
+        },
+        _ => {},
+    }
+    a.dirty = true
 }

@@ -42,6 +42,16 @@ The button (or `a`) triggers a **manual** analysis of the watched pane. It
 skips the minimum interval and the gate, but waits for a call already in
 progress. It **never** runs anything in tmux.
 
+## Verdicts and notes
+
+Like in a SOC, you rule each finding a **true positive** or a **false
+positive**, with a comment if you like. False positives are hidden by
+default (the "false positives" filter brings them back), are never printed
+again, and the model is told never to report them again. Each finding also
+has its own **notes**, in markdown: what you tried, what you found. Paraclet
+reads your verdicts and notes before every analysis, so it knows what you
+already know.
+
 ## API
 
 | Method and path | Answer |
@@ -49,6 +59,8 @@ progress. It **never** runs anything in tmux.
 | `GET /api/state` | Full JSON snapshot: sessions, watched pane, findings, analyses, feed, terminals, timeline, engagement. |
 | `GET /api/state?since=N` | `{"rev": N, "unchanged": true}` when nothing changed since revision `N`. |
 | `POST /api/analyze` | Asks for an analysis. Requires the header `X-Paraclet: analyze`. Answers `202`. |
+| `POST /api/findings/ID/verdict` | Body `{"verdict": "true_positive" \| "false_positive" \| "", "comment": "..."}`. Requires an `X-Paraclet` header. |
+| `POST /api/findings/ID/notes` | Body `{"text": "markdown"}`. Requires an `X-Paraclet` header. |
 
 ```console
 $ curl -s http://127.0.0.1:6660/api/state | jq '.findings[] | {severity, title, target}'
@@ -64,8 +76,9 @@ clear text** (they are yours): don't expose it to the network.
   `[::1]`, or the `[web] bind` address, with the right port). A malicious
   page that makes a domain name resolve to `127.0.0.1` (DNS rebinding) gets
   a `421`.
-- `POST /api/analyze` requires a custom header, which another site cannot
-  send without a CORS preflight, and that preflight is never granted.
+- Every `POST` requires a custom `X-Paraclet` header, which another site
+  cannot send without a CORS preflight, and that preflight is never granted.
+  None of them reaches tmux.
 - Strict CSP (`default-src 'none'`; scripts, styles, fonts and images only
   from Paraclet itself), `X-Frame-Options: DENY`, `nosniff`, `no-referrer`.
 - All data, including terminal output that comes from the audited targets,

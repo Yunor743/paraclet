@@ -286,6 +286,10 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             a.engine.request_manual()
             a.push_log("Analysis requested from the web UI.", false)
         }
+        let actions = std.sync.Shared.with_mutex(web_state) { mut s => std.mem.take(mut s.actions) }
+        for act in actions {
+            a.apply_web(act)
+        }
         match a.opts.mode {
             .Attach => {
                 if a.engine.poll(now, a.busy) is .Some(t) {

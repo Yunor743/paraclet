@@ -148,7 +148,11 @@ pub fn encode_engagement(e: EngagementState) -> str {
     for i in 0..e.findings.findings.len() {
         let f = e.findings.findings[i].clone()
         if i > 0 { o.push_str(",") }
-        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
+        let notes = []
+        for n in f.notes {
+            notes.push("{\"at_ms\":${n.at_ms},\"text\":${js(n.text)}}")
+        }
+        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis},\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"verdict_ms\":${f.verdict_ms},\"notes\":[${std.text.join(notes, ",")}]}")
     }
     o.push_str("]}}\n")
     o.to_str() ?? ""
@@ -179,7 +183,18 @@ pub fn parse_engagement(text: str) -> EngagementState fails { SaveError } {
                         last_ms: i64_of(f, "last_ms"),
                         seen: std.num.max(u64_of(f, "seen"), 1),
                         analysis: u64_of(f, "analysis"),
+                        verdict: if paraclet.findings.valid_verdict(text_of(f, "verdict")) { text_of(f, "verdict") } else { "" },
+                        verdict_comment: text_of(f, "verdict_comment"),
+                        verdict_ms: i64_of(f, "verdict_ms"),
                     })
+                    if f.get_view("notes") is .Some(ns) {
+                        let last = e.findings.findings.len() - 1
+                        for k in 0..ns.len() {
+                            if ns.at_view(k) is .Some(n) {
+                                e.findings.findings[last].notes.push(paraclet.findings.Note { at_ms: i64_of(n, "at_ms"), text: text_of(n, "text") })
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -509,15 +524,19 @@ pub fn App.flush_events(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
 pub fn App.engagement_mark(a: App) -> str {
     let seen: u64 = 0
     let sev: u64 = 0
+    let notes: u64 = 0
+    let verdicts: i64 = 0
     for f in a.findings.findings {
         seen += f.seen
         sev += f.severity.rank()
+        notes += f.notes.len()
+        verdicts += f.verdict_ms
     }
     let phase = match a.phase {
         .Some(p) => p.label(),
         .None => "",
     }
-    "${a.findings.findings.len()}|$seen|$sev|$phase|${a.next_id}"
+    "${a.findings.findings.len()}|$seen|$sev|$phase|${a.next_id}|$notes|$verdicts"
 }
 
 pub fn App.write_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
@@ -663,7 +682,10 @@ pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, 
     let what = if continuing { "resuming run ${a.run.id}" } else if n > 0 { "run ${a.run.id} starts (tmux was restarted)" } else { "new engagement" }
     a.info("$dir: $what, ${a.findings.findings.len()} finding(s), ${a.analyses.len()} analysis(es) so far")
     for f in a.findings.findings {
-        emit(a.printer.finding(false, f.severity.label(), f.title, f.target, f.seen))
+        // What the pentester ruled a false positive stays out of the way.
+        if f.verdict != paraclet.findings.FALSE_POSITIVE {
+            emit(a.printer.finding(false, f.severity.label(), f.title, f.target, f.seen))
+        }
     }
     true
 }

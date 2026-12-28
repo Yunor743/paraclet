@@ -1,7 +1,9 @@
 /// Local web server to browse the findings (127.0.0.1:6660 by default).
 ///
-/// Read-only, with one exception: `POST /api/analyze` asks for an analysis of
-/// the focused pane, exactly like a trigger. Nothing is ever run in tmux.
+/// It only reads, except for three POSTs that never reach tmux:
+/// `/api/analyze` asks for an analysis of the focused pane, like a trigger;
+/// `/api/findings/<id>/verdict` and `/api/findings/<id>/notes` record the
+/// pentester's verdict and notes on a finding.
 /// Protections for a local service:
 /// - the `Host` header must name this machine (against DNS rebinding);
 /// - the POST needs the `X-Paraclet` header, which a third party page cannot
@@ -18,6 +20,18 @@ pub struct WebState {
     json: str = "{}"
     /// Analysis requests received since startup.
     analyze_requests: u64 = 0
+    /// What the pentester did in the UI, waiting for the main loop.
+    actions: Vec<WebAction> = []
+}
+
+/// What a request asks the main loop to do.
+pub enum WebAction {
+    Nothing
+    Analyze
+    /// Rules a finding a true or false positive ("" clears the verdict).
+    Verdict { id: u64, verdict: str, comment: str }
+    /// Adds a note (markdown) to a finding.
+    Note { id: u64, text: str }
 }
 
 pub struct Request {
@@ -25,6 +39,7 @@ pub struct Request {
     path: str
     query: str
     headers: Vec<(str, str)>
+    body: str = ""
 }
 
 pub fn Request.header(r: Request, name: str) -> Option<str> {
@@ -88,7 +103,8 @@ pub fn parse_request(raw: str) -> Option<Request> {
             headers.push((paraclet.util.sub(lines[i], 0, c).trim(), paraclet.util.from(lines[i], c + 1).trim()))
         }
     }
-    .Some(Request { method: first[0].clone(), path, query, headers })
+    let body = if end + 4 <= raw.len() { paraclet.util.from(raw, end + 4) } else { "" }
+    .Some(Request { method: first[0].clone(), path, query, headers, body })
 }
 
 /// How many ports are tried, from the configured one, when it is taken (by
@@ -156,38 +172,83 @@ pub fn host_allowed(host: str, bind: str, port: u64) -> bool {
     false
 }
 
-/// Response to a request. The second value is true for an accepted analysis request.
-pub fn route(r: Request, bind: str, port: u64, rev: u64, json: str) -> (Response, bool) {
+/// Longest verdict comment and note accepted, in characters.
+pub const MAX_NOTE: u64 = 8000
+
+priv fn json_text(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(x) {
+        return x.as_str()
+    }
+    .None
+}
+
+/// `POST /api/findings/<id>/verdict` and `POST /api/findings/<id>/notes`, JSON
+/// bodies `{"verdict": "...", "comment": "..."}` and `{"text": "..."}`.
+priv fn finding_route(r: Request) -> (Response, WebAction) {
+    if r.method != "POST" {
+        return (Response.text(405, "Method Not Allowed", "POST expected\n"), .Nothing)
+    }
+    if (r.header("x-paraclet") ?? "").is_empty() {
+        return (Response.text(403, "Forbidden", "missing X-Paraclet header\n"), .Nothing)
+    }
+    let parts = paraclet.util.from(r.path, "/api/findings/".len()).split("/")
+    let id = if parts.len() == 2 { std.num.parse_u64(parts[0]) ?? 0 } else { 0 }
+    if id == 0 || (parts[1] != "verdict" && parts[1] != "notes") {
+        return (Response.text(404, "Not Found", "not found\n"), .Nothing)
+    }
+    let v = std.json.Value.parse(r.body.trim()) catch {
+        std.json.Bad { .. } => return (Response.text(400, "Bad Request", "JSON body expected\n"), .Nothing),
+    }
+    if parts[1] == "verdict" {
+        let verdict = json_text(v, "verdict") ?? ""
+        let comment = (json_text(v, "comment") ?? "").trim()
+        if !paraclet.findings.valid_verdict(verdict) || comment.char_count() > MAX_NOTE {
+            return (Response.text(400, "Bad Request", "verdict: true_positive, false_positive or empty\n"), .Nothing)
+        }
+        return (Response.json(202, "Accepted", "{\"ok\":true}"), .Verdict { id, verdict, comment })
+    }
+    let text = (json_text(v, "text") ?? "").trim()
+    if text.is_empty() || text.char_count() > MAX_NOTE {
+        return (Response.text(400, "Bad Request", "note: 1 to $MAX_NOTE characters\n"), .Nothing)
+    }
+    (Response.json(202, "Accepted", "{\"ok\":true}"), .Note { id, text })
+}
+
+/// Response to a request, and what it asks the main loop to do.
+pub fn route(r: Request, bind: str, port: u64, rev: u64, json: str) -> (Response, WebAction) {
     let host = r.header("host") ?? ""
     if !host_allowed(host, bind, port) {
-        return (Response.text(421, "Misdirected Request", "host not allowed\n"), false)
+        return (Response.text(421, "Misdirected Request", "host not allowed\n"), .Nothing)
     }
     if r.path == "/api/analyze" {
         if r.method != "POST" {
-            return (Response.text(405, "Method Not Allowed", "POST expected\n"), false)
+            return (Response.text(405, "Method Not Allowed", "POST expected\n"), .Nothing)
         }
         if r.header("x-paraclet") != .Some("analyze") {
-            return (Response.text(403, "Forbidden", "missing X-Paraclet header\n"), false)
+            return (Response.text(403, "Forbidden", "missing X-Paraclet header\n"), .Nothing)
         }
-        return (Response.json(202, "Accepted", "{\"ok\":true}"), true)
+        return (Response.json(202, "Accepted", "{\"ok\":true}"), .Analyze)
+    }
+    if r.path.starts_with("/api/findings/") {
+        return finding_route(r)
     }
     if r.method != "GET" && r.method != "HEAD" {
-        return (Response.text(405, "Method Not Allowed", "read-only\n"), false)
+        return (Response.text(405, "Method Not Allowed", "read-only\n"), .Nothing)
     }
     if r.path == "/api/state" {
         if r.param("since") is .Some(s) {
             if (std.num.parse_u64(s) ?? 0) == rev && rev > 0 {
-                return (Response.json(200, "OK", "{\"rev\":$rev,\"unchanged\":true}"), false)
+                return (Response.json(200, "OK", "{\"rev\":$rev,\"unchanged\":true}"), .Nothing)
             }
         }
-        return (Response.json(200, "OK", json), false)
+        return (Response.json(200, "OK", json), .Nothing)
     }
     match asset(r.path) {
         .Some(a) => {
             let cache = if a.immutable { "public, max-age=86400" } else { "no-cache" }
-            (Response { status: 200, reason: "OK", content_type: a.content_type.clone(), body: a.body.clone(), cache }, false)
+            (Response { status: 200, reason: "OK", content_type: a.content_type.clone(), body: a.body.clone(), cache }, .Nothing)
         },
-        .None => (Response.text(404, "Not Found", "not found\n"), false),
+        .None => (Response.text(404, "Not Found", "not found\n"), .Nothing),
     }
 }
 
@@ -212,7 +273,18 @@ pub fn serialize(resp: Response, head_only: bool) -> Vec<u8> {
 /// Largest request we accept.
 const MAX_REQUEST: u64 = 65536
 
-/// Reads a request head from a non-blocking socket, with a timeout.
+/// The body length announced by a request head (0 without one).
+pub fn content_length(head: str) -> u64 {
+    for line in head.split("\r\n") {
+        if line.lower().starts_with("content-length:") {
+            return std.num.parse_u64(paraclet.util.from(line, 15).trim()) ?? 0
+        }
+    }
+    0
+}
+
+/// Reads a request (head, then the body it announces) from a non-blocking
+/// socket, with a timeout.
 priv fn read_head(fd: std.os.Fd, timeout_ms: u64) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
     let deadline = std.sys.Clock.now() + timeout_ms * 1_000_000
@@ -228,8 +300,14 @@ priv fn read_head(fd: std.os.Fd, timeout_ms: u64) -> str needs { std.sys.Net, st
             e => fail e,
         }
         let text = std.text.from_utf8_lossy(buf.view_of())
-        if paraclet.util.find(text, "\r\n\r\n", 0) is .Some(_) || n == 0 || buf.len() > MAX_REQUEST {
+        if n == 0 || buf.len() > MAX_REQUEST {
             return text
+        }
+        if paraclet.util.find(text, "\r\n\r\n", 0) is .Some(end) {
+            let want = end + 4 + content_length(paraclet.util.sub(text, 0, end))
+            if buf.len() >= want {
+                return text
+            }
         }
     }
 }
@@ -261,9 +339,11 @@ priv fn answer(move client: std.os.Fd, bind: str, port: u64, state: view std.syn
     let resp = match parse_request(raw) {
         .Some(req) => {
             let (rev, json) = std.sync.Shared.with_mutex(state) { mut s => (s.rev, s.json.clone()) }
-            let (r, analyze) = route(req, bind, port, rev, json)
-            if analyze {
-                std.sync.Shared.with_mutex(state) { mut s => { s.analyze_requests += 1 } }
+            let (r, action) = route(req, bind, port, rev, json)
+            match action {
+                .Nothing => {},
+                .Analyze => std.sync.Shared.with_mutex(state) { mut s => { s.analyze_requests += 1 } },
+                other => std.sync.Shared.with_mutex(state) { mut s => s.actions.push(other.clone()) },
             }
             serialize(r, req.method == "HEAD")
         },

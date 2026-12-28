@@ -9,14 +9,32 @@ const SEVERITIES = ["info", "low", "medium", "high", "critical"];
 const PHASES = ["recon", "enum", "exploit", "post", "report"];
 const POLL_MS = 1000;
 
+// A finding's status, from the pentester's verdict.
+const STATUSES = [
+  ["review", "to review"],
+  ["confirmed", "confirmed"],
+  ["dismissed", "false positives"],
+];
+
 const ui = {
   rev: 0,
   state: null,
   view: "findings",
   selected: null,
   filter: new Set(SEVERITIES),
+  // False positives are out of the way until asked for.
+  status: new Set(["review", "confirmed"]),
+  // What the pentester is typing, per finding: kept across refreshes.
+  drafts: {},
+  detailKey: "",
   failures: 0,
 };
+
+function statusOf(f) {
+  if (f.verdict === "false_positive") return "dismissed";
+  if (f.verdict === "true_positive") return "confirmed";
+  return "review";
+}
 
 // Builds an element: h("li", { class: "x", onclick: f }, "text", child...)
 function h(tag, attrs, ...children) {
@@ -84,6 +102,79 @@ function proposals(advice) {
   return steps;
 }
 
+// --- markdown, for the pentester's notes -------------------------------------
+// A small subset (headings, lists, code, bold, italic, links), built as DOM
+// nodes with text only: nothing is ever parsed as HTML.
+
+function inline(text) {
+  const out = [];
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const t = m[0];
+    if (t.startsWith("`")) out.push(h("code", null, t.slice(1, -1)));
+    else if (t.startsWith("**")) out.push(h("strong", null, t.slice(2, -2)));
+    else if (t.startsWith("*")) out.push(h("em", null, t.slice(1, -1)));
+    else out.push(h("a", { href: m[2], rel: "noopener noreferrer", target: "_blank" }, t.slice(1, t.indexOf("]"))));
+    last = m.index + t.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function markdown(src) {
+  const box = h("div", { class: "md" });
+  const lines = String(src || "").split("\n");
+  let list = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const code = [];
+      for (i++; i < lines.length && !/^```/.test(lines[i]); i++) code.push(lines[i]);
+      box.append(h("pre", null, code.join("\n")));
+      list = null;
+      continue;
+    }
+    const head = line.match(/^(#{1,3})\s+(.*)$/);
+    const item = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)$/);
+    if (head) {
+      box.append(h(`h${head[1].length + 3}`, null, ...inline(head[2])));
+      list = null;
+    } else if (item) {
+      if (!list) { list = h(/^\s*\d/.test(line) ? "ol" : "ul"); box.append(list); }
+      list.append(h("li", null, ...inline(item[1])));
+    } else if (line.trim() === "") {
+      list = null;
+    } else {
+      box.append(h("p", null, ...inline(line)));
+      list = null;
+    }
+  }
+  return box;
+}
+
+// --- writing back: verdicts and notes ------------------------------------------
+
+async function send(path, body) {
+  try {
+    const r = await fetch(path, {
+      method: "POST",
+      headers: { "X-Paraclet": "finding", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (r.ok) setTimeout(refresh, 150);
+    return r.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+function draft(id) {
+  if (!ui.drafts[id]) ui.drafts[id] = { note: "", comment: null };
+  return ui.drafts[id];
+}
+
 function pips(rank) {
   const box = h("span", { class: "pips", "aria-hidden": "true" });
   for (let i = 0; i < 5; i++) box.append(h("span", { class: i <= rank ? "pip on" : "pip" }));
@@ -92,28 +183,39 @@ function pips(rank) {
 
 // --- views ------------------------------------------------------------------
 
+function toggle(set, key) {
+  if (set.has(key)) set.delete(key); else set.add(key);
+  render();
+}
+
 function renderFilters(s) {
   const counts = s.counts || [0, 0, 0, 0, 0];
-  fill($("filters"), SEVERITIES.map((sev, i) =>
-    h("button", {
+  const byStatus = { review: 0, confirmed: 0, dismissed: 0 };
+  for (const f of s.findings || []) byStatus[statusOf(f)] += 1;
+  fill($("filters"),
+    SEVERITIES.map((sev, i) => h("button", {
       type: "button",
       class: "filter",
       "aria-pressed": ui.filter.has(sev) ? "true" : "false",
-      onclick: () => {
-        if (ui.filter.has(sev)) ui.filter.delete(sev); else ui.filter.add(sev);
-        render();
-      },
-    }, `${sev} ${counts[i]}`)));
+      onclick: () => toggle(ui.filter, sev),
+    }, `${sev} ${counts[i]}`)),
+    h("span", { class: "filter-gap", "aria-hidden": "true" }),
+    STATUSES.map(([key, label]) => h("button", {
+      type: "button",
+      class: "filter",
+      "aria-pressed": ui.status.has(key) ? "true" : "false",
+      onclick: () => toggle(ui.status, key),
+    }, `${label} ${byStatus[key]}`)));
 }
 
 function renderFindings(s) {
   const list = (s.findings || [])
-    .filter((f) => ui.filter.has(f.severity))
+    .filter((f) => ui.filter.has(f.severity) && ui.status.has(statusOf(f)))
     .sort((a, b) => b.rank - a.rank || b.id - a.id);
   if (list.length === 0) {
-    fill($("findings"), h("li", { class: "empty" }, (s.findings || []).length ? "No findings for these severities." : "No findings yet. Paraclet is watching."));
+    fill($("findings"), h("li", { class: "empty" }, (s.findings || []).length ? "No findings for these filters." : "No findings yet. Paraclet is watching."));
   } else {
-    fill($("findings"), list.map((f) => h("li", null,
+    fill($("findings"), list.map((f) => h("li", { class: `finding ${statusOf(f)}` },
       h("button", {
         type: "button",
         class: "row",
@@ -121,24 +223,85 @@ function renderFindings(s) {
         onclick: () => { ui.selected = f.id; render(); },
       },
         h("span", null, pips(f.rank), h("span", { class: "sev-label" }, f.severity)),
-        h("span", { class: "row-title" }, f.title, f.target ? h("span", { class: "row-target" }, f.target) : null),
-        h("span", { class: "row-when" }, f.seen > 1 ? `${f.last} · ${f.seen}×` : f.last)))));
+        h("span", { class: "row-title" }, f.title,
+          f.target ? h("span", { class: "row-target" }, f.target) : null),
+        h("span", { class: "row-when" },
+          statusOf(f) === "confirmed" ? h("span", { class: "verdict-tag" }, "confirmed") : null,
+          statusOf(f) === "dismissed" ? h("span", { class: "verdict-tag" }, "false positive") : null,
+          f.notes && f.notes.length ? h("span", { class: "verdict-tag" }, `${f.notes.length} note(s)`) : null,
+          f.seen > 1 ? `${f.last} · ${f.seen}×` : f.last)))));
   }
   const f = (s.findings || []).find((x) => x.id === ui.selected) || list[0];
   if (!f) {
+    ui.detailKey = "";
     fill($("finding-detail"), h("p", { class: "muted" }, "Pick a finding to see its details here."));
     return;
   }
   ui.selected = f.id;
+  // Rebuilt only when the finding changes: what is being typed stays put.
+  const key = JSON.stringify(f);
+  if (key === ui.detailKey) return;
+  ui.detailKey = key;
+  renderDetail(f);
+}
+
+function renderDetail(f) {
+  const d = draft(f.id);
+  if (d.comment === null) d.comment = f.verdict_comment || "";
+  const comment = h("textarea", {
+    class: "field",
+    rows: 2,
+    placeholder: "Why? (optional)",
+    "aria-label": "Comment on the verdict",
+    oninput: (e) => { d.comment = e.target.value; },
+  });
+  comment.value = d.comment;
+  const rule = (verdict) => () => {
+    send(`/api/findings/${f.id}/verdict`, { verdict, comment: d.comment.trim() }).then((ok) => {
+      if (ok) d.comment = null;
+    });
+  };
+  const note = h("textarea", {
+    class: "field",
+    rows: 3,
+    placeholder: "A note, in markdown. Ctrl+Enter to add it.",
+    "aria-label": "New note",
+    oninput: (e) => { d.note = e.target.value; },
+    onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) addNote(); },
+  });
+  note.value = d.note;
+  const addNote = () => {
+    const text = d.note.trim();
+    if (!text) return;
+    send(`/api/findings/${f.id}/notes`, { text }).then((ok) => {
+      if (ok) { d.note = ""; note.value = ""; }
+    });
+  };
+  const status = statusOf(f);
   fill($("finding-detail"),
     h("h3", null, f.title),
     h("dl", null,
       h("dt", null, "severity"), h("dd", null, pips(f.rank), " ", f.severity),
       h("dt", null, "target"), h("dd", null, f.target || "none"),
-      h("dt", null, "terminal"), h("dd", null, `${f.pane} ${f.label || ""}`),
+      h("dt", null, "terminal"), h("dd", null, `${f.label || f.pane}${f.run ? ` · run ${f.run}` : ""}`),
       h("dt", null, "seen"), h("dd", null, `${f.seen} time(s), from ${f.first} to ${f.last}`)),
     f.evidence ? [h("p", { class: "muted" }, "Evidence"), h("pre", null, f.evidence)] : null,
-    f.action ? [h("p", { class: "muted" }, "What to do"), h("p", null, ...withCode(f.action))] : null);
+    f.action ? [h("p", { class: "muted" }, "What to do"), h("p", null, ...withCode(f.action))] : null,
+    h("section", { class: "verdict" },
+      h("p", { class: "muted" }, "Your verdict"),
+      h("div", { class: "verdict-buttons" },
+        h("button", { type: "button", class: "filter", "aria-pressed": status === "confirmed" ? "true" : "false", onclick: rule("true_positive") }, "true positive"),
+        h("button", { type: "button", class: "filter", "aria-pressed": status === "dismissed" ? "true" : "false", onclick: rule("false_positive") }, "false positive"),
+        status !== "review" ? h("button", { type: "button", class: "filter", onclick: rule("") }, "reopen") : null),
+      comment,
+      null),
+    h("section", { class: "notes" },
+      h("p", { class: "muted" }, `Notes${f.notes && f.notes.length ? ` (${f.notes.length})` : ""}`),
+      (f.notes || []).length
+        ? h("ol", { class: "note-list" }, f.notes.map((n) => h("li", { class: "note" }, h("time", null, n.at), markdown(n.text))))
+        : h("p", { class: "muted small" }, "Paraclet reads your notes before each analysis."),
+      note,
+      h("div", { class: "actions" }, h("button", { type: "button", class: "filter", onclick: addNote }, "add note"))));
 }
 
 function renderAnalyses(s) {
@@ -282,6 +445,16 @@ function show(view) {
   try { localStorage.setItem("paraclet.view", view); } catch (_) { /* storage not available */ }
   if (location.hash !== `#${view}`) history.replaceState(null, "", `#${view}`);
   render();
+}
+
+// Fetches the state at once (after a verdict or a note), outside the poll.
+async function refresh() {
+  try {
+    const r = await fetch(`/api/state?since=${ui.rev}`, { cache: "no-store" });
+    if (!r.ok) return;
+    const s = await r.json();
+    if (!s.unchanged) { ui.state = s; ui.rev = s.rev; render(); }
+  } catch (_) { /* the poll will try again */ }
 }
 
 async function poll() {
