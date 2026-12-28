@@ -87,6 +87,8 @@
         band.append(rail, body);
       } else if (body) {
         body.append(el);
+      } else if (el.classList.contains("giant")) {
+        main.classList.add("has-giant");
       } else if (el.tagName !== "H1" && !el.classList.contains("gravure")) {
         if (!lede) {
           lede = document.createElement("div");

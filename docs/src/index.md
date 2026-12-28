@@ -1,9 +1,8 @@
 # Paraclet
 
-<figure class="gravure">
-  <img src="assets/paraclet-icone.png" alt="Engraving: a hooded figure, an eye in the empty hood, a red heart on its chest, seven spears around it like a crown">
-  <figcaption>The one you call to your side.</figcaption>
-</figure>
+<div class="giant" role="img" aria-label="Stippled engraving: a giant draped statue with a red halo rises behind a gothic cathedral, red threads running from its raised fist down to the lit windows"></div>
+
+<p class="tagline">The one you call to your side.</p>
 
 Paraclet stands behind you while you work on a pentest or a CTF. It watches
 your tmux session **read-only**, follows what you are doing (the terminal you

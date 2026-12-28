@@ -151,6 +151,56 @@ body {
 /* The paragraphs right under the title: the lede, a bit larger. */
 .content .lede { max-width: 760px; margin-bottom: 8px; }
 .content .lede > p:first-of-type { font-size: 17px; color: var(--bone); }
+.content .lede > p.tagline {
+  font-size: 13px;
+  color: var(--ash);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  margin: 0 0 1.6em;
+}
+
+/* --- the giant: on the first page, the engraving stands behind the text ----
+   paraclet.js flags main with .has-giant. The image sits on the right and
+   melts into the ground on its left and bottom edges, so the lede stays
+   readable on top of it. */
+.content main.has-giant { position: relative; isolation: isolate; }
+.content .giant {
+  position: absolute;
+  z-index: -1;
+  top: -24px;
+  right: -8px;
+  width: min(66%, 720px);
+  aspect-ratio: 4 / 5;
+  background: url("../assets/giant.png") center top / cover no-repeat;
+  image-rendering: pixelated;
+  -webkit-mask-image:
+    linear-gradient(to right, transparent 0%, #000 34%),
+    linear-gradient(to bottom, #000 62%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent 0%, #000 34%),
+    linear-gradient(to bottom, #000 62%, transparent 100%);
+  mask-composite: intersect;
+  pointer-events: none;
+}
+.has-giant .lede { max-width: 46%; min-height: 640px; }
+.has-giant .lede p { text-shadow: 0 0 6px var(--ground), 0 0 2px var(--ground); }
+
+/* Narrow screens: no room beside the text, the giant stands between the
+   title and the lede instead, still melting into the ground at the bottom. */
+@media (max-width: 1000px) {
+  .content .giant {
+    position: relative;
+    z-index: 0;
+    top: 0;
+    right: 0;
+    width: calc(100% + 16px);
+    margin: 8px -8px -6% -8px;
+    -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
+  }
+  .has-giant .lede { max-width: none; min-height: 0; position: relative; }
+}
 
 /* --- sections: title in the left rail, content on the right ----------------- */
 .band {
