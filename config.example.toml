@@ -1,6 +1,7 @@
 # Paraclet: example config.
 #
-# Copy it to ~/.config/paraclet/config.toml (or pass --config <file>).
+# `paraclet init` writes it to ~/.config/paraclet/config.toml; you can also
+# copy it there yourself, or pass --config <file>.
 # Every key is optional: the value shown is the default, unless stated
 # otherwise. An unknown key is rejected at startup.
 # Relative paths are resolved from the directory of this file.

@@ -60,8 +60,9 @@ dependencies, the flake or `web/` change.
 - **Language**: English for everything a human reads (messages, output, web
   UI, documentation, comments, commit messages). Write it plainly and
   naturally, and don't use the em dash or en dash.
-- **`web/` changed means `scripts/gen-assets.sh`**, then commit
-  `src/web/assets.blood` together with the source.
+- **`web/` or `config.example.toml` changed means `scripts/gen-assets.sh`**,
+  then commit `src/web/assets.blood` and `src/template.blood` together with
+  the source (`paraclet init` writes the embedded example).
 - **Blood dependencies changed means** `blood pkg lock` then
   `scripts/update-blood-receipts.sh` (needs the network), otherwise the
   offline Nix build fails.

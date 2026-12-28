@@ -23,6 +23,7 @@ Without Nix, grab the static binary from the
 [latest release](https://github.com/Yunor743/paraclet/releases), then:
 
 ```console
+$ ./paraclet init                   # optional: writes ~/.config/paraclet/config.toml
 $ ./paraclet check                  # tmux, curl, model: is everything ready?
 $ ./paraclet -e engagement.md       # in a tmux pane, next to your work
 ```

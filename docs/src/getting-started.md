@@ -9,7 +9,15 @@ the box it expects a **local Ollama server** running `qwen2.5-coder:14b`:
 $ ollama pull qwen2.5-coder:14b
 ```
 
-For another server or model, create `~/.config/paraclet/config.toml`:
+For another server or model, write a config file first:
+
+```console
+$ paraclet init
+paraclet: wrote /home/you/.config/paraclet/config.toml
+```
+
+It lists every key, commented out with its default. Then set the `[llm]`
+section, for example:
 
 ```toml
 [llm]
@@ -70,6 +78,10 @@ feed back into the next analysis.
 | `paraclet state` | Prints the rebuilt state of every pane, then exits. |
 | `paraclet prompt` | Prints the exact message that would be sent to the model for the watched pane, without calling it. |
 | `paraclet check` | Checks the config, tmux, curl, model access and the web port. |
+| `paraclet init` | Writes `~/.config/paraclet/config.toml` with every key and its default. Never overwrites an existing file unless you add `--force`; `-c FILE` writes somewhere else. |
+
+`paraclet --help` lists the commands and the options of `attach`;
+`paraclet <command> --help` shows the options of one command.
 
 Common options:
 

@@ -5,8 +5,11 @@ One TOML file, looked up at `$XDG_CONFIG_HOME/paraclet/config.toml` (or
 An **unknown key is an error**, so a typo never goes unnoticed. Relative
 paths are resolved from the folder of the file, and `~` from your home.
 
-The [`config.example.toml`](https://github.com/Yunor743/paraclet/blob/main/config.example.toml)
-file in the repository lists every key with its default value and a comment.
+`paraclet init` writes that file for you, with every key commented out next
+to its default value. It is the same text as
+[`config.example.toml`](https://github.com/Yunor743/paraclet/blob/main/config.example.toml)
+in the repository. It never replaces an existing file unless you add
+`--force`, and `-c FILE` writes it somewhere else.
 
 Command line options win over the file: `-e`, `-m`, `-t`, `-L`, `-S`,
 `--port`, `--journal`. `-L` also clears a `socket_path` from the file, and

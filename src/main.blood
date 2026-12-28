@@ -6,18 +6,18 @@ pub const VERSION: str = "0.1.1"
 /// Options shared by every command.
 @derive(cli.Command)
 pub struct Common {
-    @cli.Command(short: "c", help: "Config file (default: ~/.config/paraclet/config.toml)", default: "", value_name: "FILE")
-    config: str,
-    @cli.Command(short: "e", help: "Engagement file: scope, targets, goals (overrides context.engagement_path)", default: "", value_name: "FILE")
-    engagement: str,
-    @cli.Command(short: "m", help: "Model to ask (overrides llm.model)", default: "", value_name: "MODEL")
-    model: str,
+    @cli.Command(short: "c", help: "Config file (default: ~/.config/paraclet/config.toml)", value_name: "FILE")
+    config: Option<str>,
+    @cli.Command(short: "e", help: "Engagement file: scope, targets, goals (overrides context.engagement_path)", value_name: "FILE")
+    engagement: Option<str>,
+    @cli.Command(short: "m", help: "Model to ask (overrides llm.model)", value_name: "MODEL")
+    model: Option<str>,
     @cli.Command(short: "t", help: "tmux session to watch, by name or id (repeatable; default: all of them)", value_name: "SESSION")
     target: Vec<str>,
-    @cli.Command(short: "L", help: "tmux socket by name, like tmux -L", default: "", value_name: "NAME")
-    socket_name: str,
-    @cli.Command(short: "S", help: "tmux socket by path, like tmux -S", default: "", value_name: "PATH")
-    socket_path: str,
+    @cli.Command(short: "L", help: "tmux socket by name, like tmux -L", value_name: "NAME")
+    socket_name: Option<str>,
+    @cli.Command(short: "S", help: "tmux socket by path, like tmux -S", value_name: "PATH")
+    socket_path: Option<str>,
     @cli.Command(help: "Turn off secret redaction (CTFs only)")
     no_redact: bool,
 }
@@ -25,14 +25,14 @@ pub struct Common {
 /// Options for `attach`.
 @derive(cli.Command)
 pub struct AttachOpts {
-    @cli.Command(help: "Web UI port (overrides web.port)", default: "0", value_name: "PORT")
-    port: u64,
+    @cli.Command(help: "Web UI port (overrides web.port)", value_name: "PORT")
+    port: Option<u64>,
     @cli.Command(help: "No web UI")
     no_web: bool,
     @cli.Command(help: "Do everything except calling the model: print the context that would be sent")
     dry_run: bool,
-    @cli.Command(help: "JSON Lines journal of analyses and findings (overrides journal.path)", default: "", value_name: "FILE")
-    journal: str,
+    @cli.Command(help: "JSON Lines journal of analyses and findings (overrides journal.path)", value_name: "FILE")
+    journal: Option<str>,
     @cli.Command(help: "Print the raw control mode notifications (debugging)")
     events: bool,
 }
@@ -42,6 +42,15 @@ pub struct AttachOpts {
 pub struct SettleOpts {
     @cli.Command(help: "Seconds to watch before printing", default: "1.5", value_name: "SECONDS")
     settle: f64,
+}
+
+/// Options for `init`.
+@derive(cli.Command)
+pub struct InitOpts {
+    @cli.Command(short: "c", help: "Where to write it (default: ~/.config/paraclet/config.toml)", value_name: "FILE")
+    config: Option<str>,
+    @cli.Command(help: "Overwrite the file if it already exists")
+    force: bool,
 }
 
 /// Paraclet: it stands behind you. A pentest advisor that watches tmux, read-only.
@@ -56,6 +65,8 @@ pub enum Cmd {
     Prompt { common: Common, wait: SettleOpts }
     /// Check the config, tmux, curl and access to the model.
     Check { common: Common }
+    /// Write a config file with every key, its default and a comment.
+    Init { opts: InitOpts }
 }
 
 /// Startup error, with a message ready to print.
@@ -78,8 +89,9 @@ priv fn default_config_path() -> str needs { std.sys.Env } {
 /// file that was read, or "" when there was none.
 pub fn load_config(c: Common) -> (paraclet.config.Config, str) needs { std.sys.Env, std.sys.Fs } fails { StartError } {
     let home = home_dir()
-    let explicit = !c.config.is_empty()
-    let path = if explicit { paraclet.config.expand_path(c.config, "", home) } else { default_config_path() }
+    let config = c.config.clone() ?? ""
+    let explicit = !config.is_empty()
+    let path = if explicit { paraclet.config.expand_path(config, "", home) } else { default_config_path() }
     let exists = std.sys.Fs.exists(path) ?? false
     if explicit && !exists {
         fail StartError { msg: "config file not found: $path" }
@@ -94,19 +106,23 @@ pub fn load_config(c: Common) -> (paraclet.config.Config, str) needs { std.sys.E
     let cfg = paraclet.config.parse(text, base, home) catch {
         paraclet.config.ConfigError { msg } => fail StartError { msg: "${if exists { path } else { "config" }}: $msg" },
     }
-    if !c.engagement.is_empty() {
-        cfg.context.engagement_path = paraclet.config.expand_path(c.engagement, "", home)
+    let engagement = c.engagement.clone() ?? ""
+    if !engagement.is_empty() {
+        cfg.context.engagement_path = paraclet.config.expand_path(engagement, "", home)
     }
-    if !c.model.is_empty() {
-        cfg.llm.model = c.model.clone()
+    let model = c.model.clone() ?? ""
+    if !model.is_empty() {
+        cfg.llm.model = model
     }
     // The command line wins over the file, even from one kind of socket to the other.
-    if !c.socket_name.is_empty() {
-        cfg.tmux.socket_name = c.socket_name.clone()
+    let socket_name = c.socket_name.clone() ?? ""
+    if !socket_name.is_empty() {
+        cfg.tmux.socket_name = socket_name
         cfg.tmux.socket_path = ""
     }
-    if !c.socket_path.is_empty() {
-        cfg.tmux.socket_path = paraclet.config.expand_path(c.socket_path, "", home)
+    let socket_path = c.socket_path.clone() ?? ""
+    if !socket_path.is_empty() {
+        cfg.tmux.socket_path = paraclet.config.expand_path(socket_path, "", home)
         cfg.tmux.socket_name = ""
     }
     (cfg, if exists { path } else { "" })
@@ -124,6 +140,80 @@ pub fn api_key(cfg: paraclet.config.Config) -> str needs { std.sys.Env, std.sys.
     key
 }
 
+/// `paraclet init`: writes config.example.toml where the config is looked up,
+/// and never over an existing file unless asked to.
+priv fn init(opts: InitOpts) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let config = opts.config.clone() ?? ""
+    let path = if config.is_empty() { default_config_path() } else { paraclet.config.expand_path(config, "", home_dir()) }
+    if (std.sys.Fs.exists(path) ?? false) && !opts.force {
+        std.sys.Stdio.eprintln("paraclet: $path already exists, leaving it alone (--force overwrites it)")
+        return 1
+    }
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(paraclet.template.CONFIG_EXAMPLE), .Standard) catch {
+        _ => {
+            std.sys.Stdio.eprintln("paraclet: the embedded config template is damaged")
+            return 1
+        },
+    }
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) catch {
+            err => {
+                std.sys.Stdio.eprintln("paraclet: cannot create $dir (${err.kind})")
+                return 1
+            },
+        }
+    }
+    std.sys.Fs.write(path, bytes) catch {
+        err => {
+            std.sys.Stdio.eprintln("paraclet: cannot write $path (${err.kind})")
+            return 1
+        },
+    }
+    paraclet.app.emit("paraclet: wrote $path\n")
+    paraclet.app.emit("Every key is commented out with its default: set [llm] for your model, then run `paraclet check`.\n")
+    0
+}
+
+/// Help printed by the command line parser for these arguments.
+priv fn help_for(args: Vec<str>) -> str {
+    let parsed = cli.parse<Cmd>(args) catch {
+        u => return cli.show(u),
+    }
+    match parsed {
+        _ => "",
+    }
+}
+
+/// Top-level help. `paraclet [OPTIONS]` runs `attach`, so its options are
+/// listed here too instead of only under `paraclet attach --help`.
+priv fn root_help() -> str {
+    let out: Vec<str> = []
+    for line in help_for(["--help"]).lines() {
+        if line.starts_with("Usage:") {
+            out.push("Usage: paraclet [OPTIONS]            same as paraclet attach [OPTIONS]")
+            out.push("       paraclet <COMMAND> [OPTIONS]")
+        } else if line.starts_with("Options:") {
+            break
+        } else {
+            out.push(line.clone())
+        }
+    }
+    out.push("Options of attach, the default command:")
+    let in_options = false
+    for line in help_for(["attach", "--help"]).lines() {
+        if line.starts_with("Options:") {
+            in_options = true
+        } else if in_options {
+            out.push(line.clone())
+        }
+    }
+    out.push("  -V, --version             Print version")
+    out.push("")
+    out.push("Each command has its own options: paraclet <COMMAND> --help")
+    std.text.join(out, "\n")
+}
+
 priv fn color_wanted() -> bool needs { std.sys.Env, std.sys.Stdio } {
     let no_color = std.sys.Env.var("NO_COLOR") ?? ""
     no_color.is_empty() && std.sys.Stdio.is_tty(1)
@@ -135,6 +225,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     // start (tmux, curl) get the default behavior back.
     std.sys.Process.ignore_sigpipe()
     let args = std.os.args()
+    if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") {
+        paraclet.app.emit("${root_help()}\n")
+        return 0
+    }
     // `paraclet` alone, or followed directly by options, means `attach`.
     let first = if args.is_empty() { "" } else { args[0].clone() }
     if first.is_empty() || (first.starts_with("-") && first != "-h" && first != "--help" && first != "-V" && first != "--version") {
@@ -152,6 +246,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         .State { common, .. } => common.clone(),
         .Prompt { common, .. } => common.clone(),
         .Check { common } => common.clone(),
+        // `init` writes the config: it must not need one to start.
+        .Init { opts } => return init(opts),
     }
     let loaded = try load_config(common)
     let (cfg, path) = match loaded {
@@ -170,11 +266,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
             opts.dry_run = run.dry_run
             opts.web = !run.no_web && cfg.web.enabled
             opts.events = run.events
-            if !run.journal.is_empty() {
-                opts.journal = run.journal.clone()
+            let journal = run.journal.clone() ?? ""
+            if !journal.is_empty() {
+                opts.journal = journal
             }
-            if run.port > 0 {
-                cfg.web.port = run.port
+            match run.port {
+                .Some(port) => cfg.web.port = port,
+                .None => {},
             }
         },
         .State { wait, .. } => {
@@ -186,6 +284,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
             opts.settle_ms = (std.num.max(wait.settle, 0.0) * 1000.0).to_u64()
         },
         .Check { .. } => {},
+        .Init { .. } => {},
     }
     if cfg.web.port == 0 || cfg.web.port > 65535 {
         std.sys.Stdio.eprintln("paraclet: invalid web port: ${cfg.web.port}")

@@ -79,7 +79,7 @@
 
       checks.${system} = {
         inherit paraclet;
-        # Embedded files must match web/.
+        # Embedded files must match web/ and config.example.toml.
         assets =
           pkgs.runCommand "paraclet-assets-up-to-date"
             {
