@@ -1,0 +1,72 @@
+namespace paraclet.redact
+
+priv fn red() -> Redactor fails { BadPattern } {
+    Redactor.new(paraclet.config.RedactConfig {}, true)?
+}
+
+/// Vrai si `secret` disparaît de `input` au profit de `<SECRET_1>`.
+priv fn check_hidden(input: str, secret: str) -> bool fails { BadPattern } {
+    let r = red()?
+    let out = r.redact(input)
+    if out.contains(secret) || !out.contains("<SECRET_1>") {
+        dbg("non masqué : $out")
+        return false
+    }
+    true
+}
+
+test "common tokens" {
+    assert check_hidden("export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE")?
+    assert check_hidden("aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")?
+    assert check_hidden("git clone https://ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/x/y", "ghp_abcdefghijklmnopqrstuvwxyz0123456789")?
+    assert check_hidden("cookie: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", "dozjgNryP4J3jVmNHl0w5N")?
+    assert check_hidden("curl -H 'Authorization: Bearer abcdef123456789'", "abcdef123456789")?
+    assert check_hidden("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\nAAAA\n-----END OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXk")?
+}
+
+test "passwords on command lines" {
+    assert check_hidden("mysql -u root -pS3cr3t! -h db", "S3cr3t!")?
+    assert check_hidden("nxc smb 10.0.0.5 -u admin -p 'Winter2024!'", "Winter2024!")?
+    assert check_hidden("evil-winrm -i 10.0.0.5 -u bob --password hunter2", "hunter2")?
+    assert check_hidden("PASS=letmein ./run.sh", "letmein")?
+    assert check_hidden("DB_PASSWORD=\"p@ss w0rd\" app", "p@ss w0rd")?
+    assert check_hidden("[+] Found password: Summer2023", "Summer2023")?
+    assert check_hidden("smbclient //h/s -U alice%Passw0rd", "Passw0rd")?
+    assert check_hidden("psexec.py corp.local/admin:Secret123@10.0.0.5", "Secret123")?
+    assert check_hidden("ftp://anon:mypass@10.0.0.9/", "mypass")?
+    assert check_hidden("SMB  10.0.0.5  445  DC01  [+] corp.local\\admin:Winter2024! (Pwn3d!)", "Winter2024!")?
+}
+
+test "hashes" {
+    assert check_hidden("Administrator:500:aad3b435b51404eeaad3b435b51404ee:31d6cfe0d16ae931b73c59d7e0c089c0:::", "31d6cfe0d16ae931b73c59d7e0c089c0")?
+    assert check_hidden("evil-winrm -i 10.0.0.5 -u Administrator -H 31d6cfe0d16ae931b73c59d7e0c089c0", "31d6cfe0d16ae931b73c59d7e0c089c0")?
+    assert check_hidden("bob::CORP:1122334455667788:0123456789ABCDEF0123456789ABCDEF:0101000000000000AABBCCDDEEFF", "0101000000000000AABBCCDDEEFF")?
+    assert check_hidden(r"root:$6$saltsalt$abcdefghijklmnop:19000:0:99999:7:::", "abcdefghijklmnop")?
+}
+
+test "nmap ports and mkdir are kept" {
+    let r = red()?
+    for line in ["nmap -p 22,80,443 -sV 10.10.10.5", "nmap -p- --min-rate 5000 10.10.10.5", "mkdir -p /tmp/loot", "nmap -sU -p U:53,T:80 10.0.0.1", "ssh -p 2222 user@host"] {
+        assert r.redact(line) == line
+    }
+}
+
+test "placeholders are stable" {
+    let r = red()?
+    let a = r.redact("export PASS=hunter2")
+    let b = r.redact("later PASS=hunter2 and PASS=other1")
+    assert a.contains("<SECRET_1>")
+    assert b.contains("PASS=<SECRET_1>")
+    assert b.contains("PASS=<SECRET_2>")
+    assert r.secrets_seen() == 2
+    // Une sortie déjà masquée n'est pas masquée une seconde fois.
+    assert r.redact(b) == b
+}
+
+test "user patterns and disable" {
+    let cfg = paraclet.config.RedactConfig { patterns: [paraclet.config.UserPattern { name: "client", regex: r"(?i)acme-(\d{4})" }] }
+    let r = Redactor.new(cfg, true)?
+    assert r.redact("host ACME-1234") == "host ACME-<SECRET_1>"
+    let off = Redactor.new(cfg, false)?
+    assert off.redact("PASS=x123456") == "PASS=x123456"
+}

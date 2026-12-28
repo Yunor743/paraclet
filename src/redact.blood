@@ -1,0 +1,177 @@
+/// Redaction des secrets avant tout envoi au modèle. Chaque valeur distincte
+/// reçoit un placeholder stable (`<SECRET_1>`…) pour toute la durée du
+/// processus : le modèle peut raisonner (« le même mot de passe est réutilisé »)
+/// sans jamais voir la valeur.
+namespace paraclet.redact
+
+priv struct Builtin {
+    name: str
+    pattern: str
+}
+
+priv fn builtins() -> Vec<Builtin> {
+    [
+        Builtin { name: "pem_private_key", pattern: r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----" },
+        Builtin { name: "aws_access_key", pattern: r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b" },
+        Builtin { name: "aws_secret", pattern: r#"(?i)aws_secret_access_key["']?[ \t]*[=:][ \t]*["']?(?P<s>[A-Za-z0-9/+=]{40})"# },
+        Builtin { name: "github_token", pattern: r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})" },
+        Builtin { name: "api_key", pattern: r"\b(?:sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})" },
+        Builtin { name: "jwt", pattern: r"\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}" },
+        Builtin { name: "bearer", pattern: r"(?i)\b(?:bearer|basic)[ \t]+(?P<s>[A-Za-z0-9._~+/=-]{8,})" },
+        Builtin { name: "netntlmv2", pattern: r"\S+::\S+:[0-9a-fA-F]{16}:[0-9a-fA-F]{32}:[0-9a-fA-F]{20,}" },
+        Builtin { name: "netntlmv1", pattern: r"\S+::\S+:[0-9a-fA-F]{48}:[0-9a-fA-F]{48}:[0-9a-fA-F]{16}" },
+        Builtin { name: "ntlm_pair", pattern: r"\b[0-9a-fA-F]{32}:[0-9a-fA-F]{32}\b" },
+        Builtin { name: "pass_the_hash", pattern: r"(?:^|[ \t])(?:-H|-hashes|--hashes)[ \t]+(?P<s>(?:[0-9a-fA-F]{32})?:?[0-9a-fA-F]{32})\b" },
+        Builtin { name: "unix_hash", pattern: r"\$(?:1|2[abxy]?|5|6|y)\$[^\s:]{8,}" },
+        Builtin { name: "url_credentials", pattern: r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:(?P<s>[^\s@/]+)@" },
+        Builtin { name: "impacket_target", pattern: r"\b[\w.-]+/[\w.$-]+:(?P<s>[^\s@]+)@[\w.-]+" },
+        // Sortie nxc / crackmapexec : « [+] CORP\admin:Winter2024! (Pwn3d!) ».
+        Builtin { name: "domain_user_pass", pattern: r"\b[\w.-]+\\[\w.$-]+:(?P<s>[^\s()]+)" },
+        Builtin { name: "smb_user_pass", pattern: r#"(?:-U|--user)[ \t=]+['"]?[^\s%'"]+%(?P<s>[^\s'"]+)"# },
+        Builtin { name: "password_flag", pattern: r#"(?:^|[ \t])--?(?:password|passwd|pass|pwd)(?:=|[ \t]+)(?P<s>'[^']*'|"[^"]*"|\S+)"# },
+        Builtin { name: "password_assignment", pattern: r#"(?i)\b[a-z0-9_]*pass(?:wd|word)?[ \t]*[=:][ \t]*(?P<s>'[^']*'|"[^"]*"|[^\s;&|'"]+)"# },
+        Builtin { name: "secret_assignment", pattern: r#"(?i)\b(?:api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|secret|token)["']?[ \t]*[=:][ \t]*["']?(?P<s>[^\s"',;]{6,})"# },
+    ]
+}
+
+/// `-p` est ambigu (ports nmap, `mkdir -p`…) : on ne le traite comme un mot de
+/// passe que si la ligne contient aussi un utilisateur, et pas une liste de ports.
+priv const SHORT_P: str = r#"(?:^|[ \t])-p(?:[ \t]+|=)?(?P<s>'[^']*'|"[^"]*"|[^\s-]\S*)"#
+
+priv struct Rule {
+    name: str
+    re: regex.Matcher
+    short_p: bool = false
+}
+
+pub struct Redactor {
+    rules: Vec<Rule>
+    map: Map<str, str> = Map.new()
+    enabled: bool
+}
+
+/// Motif de redaction refusé par le moteur de regex.
+pub struct BadPattern {
+    name: str
+    why: str
+}
+
+priv fn compile(name: str, pattern: str) -> regex.Matcher fails { BadPattern } {
+    regex.Matcher.compile(pattern, regex.CompileOptions { budget: .Runtime }) catch {
+        regex.Refused { why, .. } => fail BadPattern { name: name.clone(), why: why.clone() },
+    }
+}
+
+pub fn Redactor.new(cfg: paraclet.config.RedactConfig, enabled: bool) -> Redactor fails { BadPattern } {
+    let rules = []
+    for b in builtins() {
+        rules.push(Rule { name: b.name.clone(), re: compile(b.name, b.pattern)? })
+    }
+    rules.push(Rule { name: "short_password_flag", re: compile("short_password_flag", SHORT_P)?, short_p: true })
+    for p in cfg.patterns {
+        rules.push(Rule { name: p.name.clone(), re: compile(p.name, p.regex)? })
+    }
+    Redactor { rules, enabled }
+}
+
+pub fn Redactor.enabled(r: Redactor) -> bool {
+    r.enabled
+}
+
+/// Nombre de secrets distincts vus depuis le démarrage.
+pub fn Redactor.secrets_seen(r: Redactor) -> u64 {
+    r.map.len()
+}
+
+pub fn Redactor.redact(mut r: Redactor, text: str) -> str {
+    if !r.enabled {
+        return text.clone()
+    }
+    let current = text.clone()
+    for i in 0..r.rules.len() {
+        current = r.apply(i, current)
+    }
+    current
+}
+
+priv fn Redactor.placeholder(mut r: Redactor, value: str) -> str {
+    if r.map.lookup(value) is .Some(p) {
+        return p.clone()
+    }
+    let p = "<SECRET_${r.map.len() + 1}>"
+    r.map.insert(value.clone(), p.clone())
+    p
+}
+
+priv fn Redactor.apply(mut r: Redactor, idx: u64, text: str) -> str {
+    let spans: Vec<(u64, u64)> = []
+    let last_end: u64 = 0
+    for caps in r.rules[idx].re.captures_all(text) {
+        let span: Option<(u64, u64)> = match caps.named("s") {
+            .Some(sp) => .Some(sp),
+            .None => match caps.group(1) {
+                .Some(sp) => .Some(sp),
+                .None => caps.group(0),
+            },
+        }
+        let .Some(sp) = span else { continue }
+        let (a, b) = sp
+        if a >= b || a < last_end {
+            continue
+        }
+        let value = paraclet.util.sub(text, a, b)
+        if value.contains("<SECRET_") {
+            continue
+        }
+        if r.rules[idx].short_p && !short_p_applies(line_around(text, a, b), value) {
+            continue
+        }
+        spans.push((a, b))
+        last_end = b
+    }
+    if spans.is_empty() {
+        return text.clone()
+    }
+    let out = ""
+    let last: u64 = 0
+    for sp in spans {
+        let (a, b) = sp
+        out.push(text[last..a])
+        out.push(r.placeholder(paraclet.util.sub(text, a, b)))
+        last = b
+    }
+    out.push(text[last..])
+    out
+}
+
+/// La ligne complète qui contient `text[a..b]`.
+priv fn line_around(text: str, a: u64, b: u64) -> str {
+    let start = a
+    while start > 0 && text.byte(start - 1) != '\n' {
+        start -= 1
+    }
+    let end = b
+    while end < text.len() && text.byte(end) != '\n' {
+        end += 1
+    }
+    paraclet.util.sub(text, start, end)
+}
+
+priv fn short_p_applies(line: str, value: str) -> bool {
+    let port_like = true
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !((c >= '0' && c <= '9') || c == ',' || c == '-' || c == 'T' || c == 'U' || c == ':') {
+            port_like = false
+        }
+    }
+    if port_like {
+        return false
+    }
+    for w in line.split_whitespace() {
+        if w == "-u" || w == "-U" || w == "-l" || w == "--user" || w == "--username" || w == "-user" || w.starts_with("--user=") || w.starts_with("--username=") {
+            return true
+        }
+    }
+    line.trim_start().starts_with("sshpass") || line.contains("mysql")
+}
