@@ -1,0 +1,109 @@
+namespace paraclet.trigger
+
+priv fn engine() -> Engine fails { BadPattern } {
+    Engine.new(paraclet.config.TriggerConfig {})?
+}
+
+priv fn s(n: u64) -> u64 { n * 1000 }
+
+test "command finished waits for idle" {
+    let e = engine()?
+    let t0: u64 = 1_000_000
+    e.on_focus("%1", t0)
+    e.mark_fired(t0)
+    let t = t0 + s(30)
+    e.on_command_finished("%1", t)
+    assert e.poll(t + 3900, false) is .None
+    // Une sortie tardive repousse le déclenchement.
+    e.on_output("%1", t + s(3))
+    assert e.poll(t + s(5), false) is .None
+    let trig = e.poll(t + s(7), false)
+    assert trig is .Some(tr) && tr.kind == Kind.CommandFinished && tr.pane == "%1"
+}
+
+test "command in an unfocused pane is ignored" {
+    let e = engine()?
+    let t0: u64 = 1_000_000
+    e.on_focus("%1", t0)
+    e.mark_fired(t0)
+    e.on_command_finished("%2", t0 + s(30))
+    assert e.poll(t0 + s(40), false) is .None
+}
+
+test "focus change must be stable" {
+    let e = engine()?
+    let t0: u64 = 1_000_000
+    e.on_focus("%1", t0)
+    e.mark_fired(t0)
+    e.on_focus("%2", t0 + s(25))
+    e.on_focus("%3", t0 + s(26))
+    assert e.poll(t0 + s(28), false) is .None
+    let trig = e.poll(t0 + 29500, false)
+    assert trig is .Some(tr) && tr.kind == Kind.FocusChanged && tr.pane == "%3"
+    e.mark_fired(t0 + 29500)
+    // Revenir sur le pane déjà analysé ne redéclenche pas.
+    e.on_focus("%3", t0 + s(60))
+    assert e.poll(t0 + s(70), false) is .None
+}
+
+test "min interval and merging while busy" {
+    let e = engine()?
+    let t0: u64 = 1_000_000
+    e.on_focus("%1", t0)
+    e.mark_fired(t0)
+    assert e.on_lines("%1", ["[+] admin:admin"]) == .Some(r"\[\+\]")
+    // Trop tôt (intervalle minimum de 20 s).
+    assert e.poll(t0 + s(5), false) is .None
+    // Appel en vol : en attente.
+    e.on_command_finished("%1", t0 + s(21))
+    assert e.poll(t0 + s(30), true) is .None
+    let trig = e.poll(t0 + s(30), false)
+    assert trig is .Some(tr) && tr.kind == Kind.Notable && tr.pattern == r"\[\+\]" && tr.merged == 2
+    e.mark_fired(t0 + s(30))
+    assert e.poll(t0 + s(60), false) is .None
+}
+
+test "heartbeat needs activity" {
+    let e = engine()?
+    let t0: u64 = 1_000_000
+    e.on_focus("%1", t0)
+    e.mark_fired(t0)
+    assert e.poll(t0 + s(500), false) is .None
+    e.on_output("%4", t0 + s(10))
+    assert e.poll(t0 + s(100), false) is .None
+    assert e.poll(t0 + s(121), false) is .Some(tr) && tr.kind == Kind.Heartbeat
+}
+
+test "skipped call does not loop" {
+    let e = engine()?
+    let t0: u64 = 1_000_000
+    e.on_focus("%1", t0)
+    let trig = e.poll(t0 + s(3), false)
+    assert trig is .Some(tr) && tr.kind == Kind.FocusChanged
+    e.mark_skipped()
+    assert e.poll(t0 + s(4), false) is .None
+}
+
+test "manual request bypasses the minimum interval" {
+    let e = engine()?
+    let t0: u64 = 1_000_000
+    e.on_focus("%1", t0)
+    e.mark_fired(t0)
+    e.request_manual()
+    assert e.poll(t0 + s(1), true) is .None
+    assert e.poll(t0 + s(1), false) is .Some(tr) && tr.kind == Kind.Manual && tr.pane == "%1"
+}
+
+test "notable patterns" {
+    let e = engine()?
+    assert e.on_lines("%1", ["nothing here"]) is .None
+    assert e.on_lines("%1", ["Nmap done: 1 IP address"]) is .Some(_)
+    assert e.on_lines("%1", ["HTB{x} flag{abc}"]) is .Some(_)
+    assert e.on_lines("%1", ["Password: "]) is .Some(_)
+}
+
+test "invalid pattern is reported" {
+    let cfg = paraclet.config.TriggerConfig { notable_patterns: ["(unclosed"] }
+    let r = try Engine.new(cfg)
+    assert r is .Err(b) && b.pattern == "(unclosed"
+}

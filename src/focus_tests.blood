@@ -1,0 +1,36 @@
+namespace paraclet.focus
+
+priv const SAMPLE: str = "/dev/pts/3\t/dev/pts/3\t0\t1700000100\t$0\trecon\t@1\t1\tnmap\t%3\tnmap\t/home/op\n/dev/pts/9\t/dev/pts/9\t1\t1700000200\t$0\trecon\t@0\t0\tbash\t%0\tbash\t/home/op\nclient-2\t/dev/pts/5\t0\t1700000150\t$1\tweb\t@4\t2\tffuf\t%7\tffuf\t/srv/a\tb\nmalformed line\n"
+
+test "parse list-clients output" {
+    let cs = parse_clients(SAMPLE)
+    assert cs.len() == 3
+    assert cs[0].name == "/dev/pts/3" && !cs[0].control && cs[0].activity == 1700000100
+    assert cs[1].control
+    assert cs[2].pane_id == "%7" && cs[2].window_index == 2
+    assert cs[2].path == "/srv/a\tb"
+}
+
+test "human client excludes control clients" {
+    let cs = parse_clients(SAMPLE)
+    // Le client de contrôle (%0) est le plus actif mais n'est pas humain.
+    assert pick_human(cs) == .Some(2)
+    assert pick_human([]) is .None
+}
+
+test "timeline records stays" {
+    let cs = parse_clients(SAMPLE)
+    let t = Timeline.new(2)
+    assert t.update(cs[0], 1000)
+    assert !t.update(cs[0], 2000)
+    assert t.update(cs[2], 5000)
+    let cur = t.current()
+    assert cur is .Some(e) && e.pane_id == "%7" && e.label() == "web:ffuf"
+    assert t.entries[0].duration_ms(9000) == 4000
+    t.clear(7000)
+    assert t.current() is .None
+    assert t.update(cs[0], 8000)
+    // Capacité 2 : le plus ancien séjour est oublié.
+    assert t.entries.len() == 2
+    assert t.since(7500).len() == 1
+}

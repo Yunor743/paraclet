@@ -1,0 +1,214 @@
+/// Décide quand consulter le modèle. Logique pure : l'horloge (millisecondes
+/// monotones) est passée en paramètre, ce qui permet de la simuler en test.
+///
+/// Priorités : motif notable, puis fin de commande, puis changement de focus,
+/// puis heartbeat. Pendant un appel, ou avant l'intervalle minimum, les
+/// déclencheurs restent en attente et sont fusionnés dans l'appel suivant.
+namespace paraclet.trigger
+
+@derive(Copy, Eq)
+pub enum Kind {
+    CommandFinished
+    FocusChanged
+    Notable
+    Heartbeat
+    Manual
+}
+
+pub fn Kind.label(k: Kind) -> str {
+    match k {
+        .CommandFinished => "command_finished",
+        .FocusChanged => "focus_changed",
+        .Notable => "notable",
+        .Heartbeat => "heartbeat",
+        .Manual => "manual",
+    }
+}
+
+pub struct Trigger {
+    kind: Kind
+    pane: str
+    /// Motif notable qui a déclenché, le cas échéant.
+    pattern: str = ""
+    /// Nombre de déclencheurs fusionnés dans celui-ci.
+    merged: u64 = 1
+}
+
+pub struct Engine {
+    on_command: bool
+    idle_ms: u64
+    on_focus: bool
+    focus_stable_ms: u64
+    /// 0 = pas de heartbeat.
+    heartbeat_ms: u64
+    min_interval_ms: u64
+    notable: Vec<regex.Matcher>
+    notable_src: Vec<str>
+
+    focus_pane: str = ""
+    focus_since: u64 = 0
+    last_analyzed_pane: str = ""
+    pending_command_pane: str = ""
+    pending_command_at: u64 = 0
+    pending_notable_pane: str = ""
+    pending_notable_pattern: str = ""
+    pending_manual: bool = false
+    last_output: Map<str, u64> = Map.new()
+    activity_since: Option<u64> = .None
+    last_call: Option<u64> = .None
+}
+
+priv fn ms(secs: f64) -> u64 {
+    if secs <= 0.0 { 0 } else { (secs * 1000.0).to_u64() }
+}
+
+/// Erreur de motif notable invalide.
+pub struct BadPattern {
+    pattern: str
+    why: str
+}
+
+pub fn Engine.new(cfg: paraclet.config.TriggerConfig) -> Engine fails { BadPattern } {
+    let notable = []
+    for p in cfg.notable_patterns {
+        let m = regex.Matcher.compile(p, regex.CompileOptions { budget: .Runtime }) catch {
+            regex.Refused { why, .. } => fail BadPattern { pattern: p.clone(), why: why.clone() },
+        }
+        notable.push(m)
+    }
+    Engine {
+        on_command: cfg.on_command_finished,
+        idle_ms: ms(cfg.idle_secs),
+        on_focus: cfg.on_focus_change,
+        focus_stable_ms: ms(cfg.focus_stable_secs),
+        heartbeat_ms: ms(cfg.heartbeat_secs),
+        min_interval_ms: ms(cfg.min_interval_secs),
+        notable,
+        notable_src: cfg.notable_patterns.clone(),
+    }
+}
+
+pub fn Engine.focus_pane(e: Engine) -> str {
+    e.focus_pane.clone()
+}
+
+pub fn Engine.on_output(mut e: Engine, pane: str, now: u64) {
+    e.last_output.insert(pane.clone(), now)
+    if e.activity_since is .None {
+        e.activity_since = .Some(now)
+    }
+}
+
+/// Cherche un motif notable dans des lignes finalisées. Renvoie le motif trouvé.
+pub fn Engine.on_lines(mut e: Engine, pane: str, lines: Vec<str>) -> Option<str> {
+    for i in 0..e.notable.len() {
+        for l in lines {
+            if regex.is_match(e.notable[i], l) {
+                let hit = e.notable_src[i].clone()
+                if e.pending_notable_pane.is_empty() {
+                    e.pending_notable_pane = pane.clone()
+                    e.pending_notable_pattern = hit.clone()
+                }
+                return .Some(hit)
+            }
+        }
+    }
+    .None
+}
+
+pub fn Engine.on_command_finished(mut e: Engine, pane: str, now: u64) {
+    if e.activity_since is .None {
+        e.activity_since = .Some(now)
+    }
+    if e.on_command && e.focus_pane == pane {
+        e.pending_command_pane = pane.clone()
+        e.pending_command_at = now
+    }
+}
+
+pub fn Engine.on_focus(mut e: Engine, pane: str, now: u64) {
+    if e.focus_pane != pane {
+        e.focus_pane = pane.clone()
+        e.focus_since = now
+        if e.activity_since is .None {
+            e.activity_since = .Some(now)
+        }
+    }
+}
+
+/// Analyse demandée explicitement (interface web).
+pub fn Engine.request_manual(mut e: Engine) {
+    e.pending_manual = true
+}
+
+priv fn Engine.candidates(e: Engine, now: u64) -> Vec<Trigger> {
+    let out = []
+    if e.pending_manual {
+        out.push(Trigger { kind: .Manual, pane: e.focus_pane.clone() })
+    }
+    if !e.pending_notable_pane.is_empty() {
+        out.push(Trigger { kind: .Notable, pane: e.pending_notable_pane.clone(), pattern: e.pending_notable_pattern.clone() })
+    }
+    if !e.pending_command_pane.is_empty() {
+        let pane = e.pending_command_pane.clone()
+        let last = e.last_output.lookup(pane) ?? 0
+        let quiet_since = std.num.max(last, e.pending_command_at)
+        if e.focus_pane == pane && now >= quiet_since + e.idle_ms {
+            out.push(Trigger { kind: .CommandFinished, pane })
+        }
+    }
+    if e.on_focus && !e.focus_pane.is_empty() && e.last_analyzed_pane != e.focus_pane && now >= e.focus_since + e.focus_stable_ms {
+        out.push(Trigger { kind: .FocusChanged, pane: e.focus_pane.clone() })
+    }
+    if e.heartbeat_ms > 0 {
+        if e.activity_since is .Some(active) {
+            let reference = e.last_call ?? active
+            if now >= reference + e.heartbeat_ms {
+                out.push(Trigger { kind: .Heartbeat, pane: e.focus_pane.clone() })
+            }
+        }
+    }
+    out
+}
+
+/// Le déclencheur à exécuter maintenant, s'il y en a un. Une demande manuelle
+/// ignore l'intervalle minimum, jamais un appel en vol.
+pub fn Engine.poll(e: Engine, now: u64, busy: bool) -> Option<Trigger> {
+    if busy {
+        return .None
+    }
+    if !e.pending_manual {
+        if e.last_call is .Some(last) {
+            if now < last + e.min_interval_ms {
+                return .None
+            }
+        }
+    }
+    let all = e.candidates(now)
+    if all.is_empty() {
+        return .None
+    }
+    let first = all[0].clone()
+    first.merged = all.len()
+    .Some(first)
+}
+
+/// Un appel part : tout ce qui était en attente est absorbé.
+pub fn Engine.mark_fired(mut e: Engine, now: u64) {
+    e.last_call = .Some(now)
+    e.clear_pending()
+}
+
+/// Contexte inchangé : rien n'est envoyé, mais on ne redéclenche pas en boucle.
+pub fn Engine.mark_skipped(mut e: Engine) {
+    e.clear_pending()
+}
+
+priv fn Engine.clear_pending(mut e: Engine) {
+    e.last_analyzed_pane = e.focus_pane.clone()
+    e.pending_command_pane = ""
+    e.pending_notable_pane = ""
+    e.pending_notable_pattern = ""
+    e.pending_manual = false
+    e.activity_since = .None
+}

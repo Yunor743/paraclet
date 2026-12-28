@@ -1,0 +1,166 @@
+/// Focus de l'humain : déduit de `list-clients` en excluant les clients de
+/// contrôle (dont ceux de Paraclet, qui ont leur propre focus sans rapport),
+/// et chronologie de ses déplacements entre panes.
+namespace paraclet.focus
+
+/// Champs séparés par des tabulations, dans l'ordre de `Client`.
+pub const LIST_CLIENTS_FORMAT: str = "#{client_name}\t#{client_tty}\t#{client_control_mode}\t#{client_activity}\t#{session_id}\t#{session_name}\t#{window_id}\t#{window_index}\t#{window_name}\t#{pane_id}\t#{pane_current_command}\t#{pane_current_path}"
+
+pub struct Client {
+    name: str
+    tty: str
+    control: bool
+    /// Secondes depuis l'époque Unix de la dernière activité.
+    activity: u64
+    session_id: str
+    session_name: str
+    window_id: str
+    window_index: u64
+    window_name: str
+    pane_id: str
+    command: str
+    path: str
+}
+
+pub fn parse_clients(output: str) -> Vec<Client> {
+    let out = []
+    for line in output.lines() {
+        let f = line.split("\t")
+        if f.len() < 12 {
+            continue
+        }
+        // Le chemin, dernier champ, peut lui-même contenir une tabulation.
+        let path = f[11].clone()
+        for i in 12..f.len() {
+            path.push("\t")
+            path.push(f[i])
+        }
+        out.push(Client {
+            name: f[0].clone(),
+            tty: f[1].clone(),
+            control: f[2] == "1",
+            activity: std.num.parse_u64(f[3]) ?? 0,
+            session_id: f[4].clone(),
+            session_name: f[5].clone(),
+            window_id: f[6].clone(),
+            window_index: std.num.parse_u64(f[7]) ?? 0,
+            window_name: f[8].clone(),
+            pane_id: f[9].clone(),
+            command: f[10].clone(),
+            path,
+        })
+    }
+    out
+}
+
+/// Index du client humain le plus récemment actif.
+pub fn pick_human(clients: Vec<Client>) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..clients.len() {
+        let c = clients[i].clone()
+        if c.control || c.pane_id.is_empty() {
+            continue
+        }
+        let better = match best {
+            .Some(b) => c.activity > clients[b].activity,
+            .None => true,
+        }
+        if better {
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+/// Un séjour de l'humain sur un pane.
+pub struct Entry {
+    started_ms: i64
+    /// 0 tant que le séjour est en cours.
+    ended_ms: i64 = 0
+    pane_id: str
+    session_name: str
+    window_index: u64
+    window_name: str
+    command: str
+    path: str
+}
+
+pub fn Entry.label(e: Entry) -> str {
+    "${e.session_name}:${e.window_name}"
+}
+
+pub fn Entry.duration_ms(e: Entry, now_ms: i64) -> i64 {
+    let end = if e.ended_ms > 0 { e.ended_ms } else { now_ms }
+    if end > e.started_ms { end - e.started_ms } else { 0 }
+}
+
+/// Chronologie bornée des séjours.
+pub struct Timeline {
+    entries: Vec<Entry> = []
+    cap: u64
+}
+
+pub fn Timeline.new(cap: u64) -> Timeline {
+    Timeline { cap: std.num.max(cap, 1) }
+}
+
+/// Enregistre le client humain courant. Renvoie vrai si le pane en focus a changé.
+pub fn Timeline.update(mut t: Timeline, c: Client, now_ms: i64) -> bool {
+    let n = t.entries.len()
+    if n > 0 && t.entries[n - 1].ended_ms == 0 {
+        if t.entries[n - 1].pane_id == c.pane_id {
+            // Même pane : on rafraîchit ce qui a pu changer (commande, fenêtre).
+            t.entries[n - 1].command = c.command.clone()
+            t.entries[n - 1].window_name = c.window_name.clone()
+            t.entries[n - 1].path = c.path.clone()
+            return false
+        }
+        t.entries[n - 1].ended_ms = now_ms
+    }
+    t.entries.push(Entry {
+        started_ms: now_ms,
+        pane_id: c.pane_id.clone(),
+        session_name: c.session_name.clone(),
+        window_index: c.window_index,
+        window_name: c.window_name.clone(),
+        command: c.command.clone(),
+        path: c.path.clone(),
+    })
+    if t.entries.len() > t.cap {
+        let kept = []
+        for i in (t.entries.len() - t.cap)..t.entries.len() {
+            kept.push(t.entries[i].clone())
+        }
+        t.entries = kept
+    }
+    true
+}
+
+/// Plus aucun client humain : le séjour en cours se termine.
+pub fn Timeline.clear(mut t: Timeline, now_ms: i64) {
+    let n = t.entries.len()
+    if n > 0 && t.entries[n - 1].ended_ms == 0 {
+        t.entries[n - 1].ended_ms = now_ms
+    }
+}
+
+/// Le séjour en cours.
+pub fn Timeline.current(t: Timeline) -> Option<Entry> {
+    let n = t.entries.len()
+    if n > 0 && t.entries[n - 1].ended_ms == 0 {
+        .Some(t.entries[n - 1].clone())
+    } else {
+        .None
+    }
+}
+
+/// Séjours commencés ou encore en cours depuis `since_ms`.
+pub fn Timeline.since(t: Timeline, since_ms: i64) -> Vec<Entry> {
+    let out = []
+    for e in t.entries {
+        if e.ended_ms == 0 || e.ended_ms >= since_ms {
+            out.push(e.clone())
+        }
+    }
+    out
+}
