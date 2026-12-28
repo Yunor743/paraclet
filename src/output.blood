@@ -1,0 +1,121 @@
+/// Sortie terminal. La charte vaut aussi ici : le rouge signale une seule
+/// chose, l'intervention de Paraclet. Couleurs en vraies couleurs (24 bits),
+/// désactivées hors terminal ou avec `NO_COLOR`.
+namespace paraclet.output
+
+/// Sang `#C81420`, Os `#E2D8C4`, cendre `#9C9282`.
+const RED: str = "\x1b[38;2;200;20;32m"
+const BONE: str = "\x1b[38;2;226;216;196m"
+const ASH: str = "\x1b[38;2;156;146;130m"
+const BOLD: str = "\x1b[1m"
+const RESET: str = "\x1b[0m"
+
+pub struct Printer {
+    color: bool
+    /// Ligne en cours de réception (le flux arrive par fragments).
+    line: str = ""
+    /// Dans le bloc ```paraclet, masqué à l'affichage.
+    in_block: bool = false
+}
+
+pub fn Printer.new(color: bool) -> Printer {
+    Printer { color }
+}
+
+priv fn Printer.paint(p: Printer, style: str, text: str) -> str {
+    if p.color { "$style$text$RESET" } else { text.clone() }
+}
+
+/// En-tête d'une analyse : `[14:02:13] paraclet · command_finished · %12 (recon:nmap)`.
+pub fn Printer.header(p: Printer, time: str, trigger: str, pane: str, label: str, merged: u64) -> str {
+    let where_ = if pane.is_empty() { "" } else if label.is_empty() { " · $pane" } else { " · $pane ($label)" }
+    let more = if merged > 1 { " · +${merged - 1} fusionnés" } else { "" }
+    "\n${p.paint("$RED$BOLD", "[$time] paraclet · $trigger$where_$more")}\n"
+}
+
+/// Reçoit un fragment ; renvoie les lignes complètes à afficher.
+pub fn Printer.feed(mut p: Printer, delta: str) -> str {
+    p.line.push(delta)
+    let out = ""
+    while paraclet.util.find(p.line, "\n", 0) is .Some(i) {
+        let l = paraclet.util.sub(p.line, 0, i)
+        p.line = paraclet.util.from(p.line, i + 1)
+        out.push(p.render_line(l))
+    }
+    out
+}
+
+/// Fin de la réponse : dernière ligne incomplète.
+pub fn Printer.finish(mut p: Printer) -> str {
+    let rest = std.mem.replace(mut p.line, "")
+    let out = if rest.is_empty() { "" } else { p.render_line(rest) }
+    p.in_block = false
+    out
+}
+
+priv fn Printer.render_line(mut p: Printer, line: str) -> str {
+    let t = line.trim()
+    if t.starts_with("```paraclet") || (t.starts_with("```json") && !p.in_block) {
+        p.in_block = true
+        return ""
+    }
+    if p.in_block {
+        if t.starts_with("```") {
+            p.in_block = false
+        }
+        return ""
+    }
+    "${p.style_line(line)}\n"
+}
+
+/// Rubriques en gras, ATTENTION en rouge, commandes entre accents graves en os.
+pub fn Printer.style_line(p: Printer, line: str) -> str {
+    if !p.color {
+        return line.clone()
+    }
+    let t = line.trim_start()
+    for label in ["CONTEXTE", "HYPOTHÈSE", "PROCHAINES ÉTAPES"] {
+        if t.starts_with(label) {
+            let n = line.len() - t.len() + label.len()
+            return "$BOLD${paraclet.util.sub(line, 0, n)}$RESET${highlight_code(paraclet.util.from(line, n))}"
+        }
+    }
+    if t.starts_with("ATTENTION") {
+        return "$RED$BOLD$line$RESET"
+    }
+    highlight_code(line)
+}
+
+/// Met en valeur le texte entre accents graves.
+priv fn highlight_code(s: str) -> str {
+    let parts = s.split("`")
+    if parts.len() < 3 {
+        return s.clone()
+    }
+    let out = ""
+    for i in 0..parts.len() {
+        if i % 2 == 1 && i + 1 < parts.len() {
+            out.push("$BONE$BOLD`${parts[i]}`$RESET")
+        } else {
+            // Texte ordinaire, ou dernier segment après un accent grave orphelin.
+            if i % 2 == 1 {
+                out.push("`")
+            }
+            out.push(parts[i])
+        }
+    }
+    out
+}
+
+/// Ligne d'un constat : `  + [haute] titre — cible` (nouveau) ou `~` (revu).
+pub fn Printer.finding(p: Printer, is_new: bool, severity: str, title: str, target: str, seen: u64) -> str {
+    let mark = if is_new { "+" } else { "~" }
+    let tail = if target.is_empty() { "" } else { " — $target" }
+    let again = if !is_new && seen > 1 { " (vu $seen fois)" } else { "" }
+    "  ${p.paint(RED, "$mark [$severity]")} $title$tail${p.paint(ASH, again)}\n"
+}
+
+/// Ligne discrète (information de fonctionnement sur la sortie standard).
+pub fn Printer.note(p: Printer, text: str) -> str {
+    "${p.paint(ASH, text)}\n"
+}

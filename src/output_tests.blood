@@ -1,0 +1,25 @@
+namespace paraclet.output
+
+test "stream is line buffered and hides the data block" {
+    let p = Printer.new(false)
+    assert p.feed("CONTEXTE: scan ") == ""
+    assert p.feed("fini\nHYPO") == "CONTEXTE: scan fini\n"
+    assert p.feed("THÈSE: ftp\n```paraclet\n{\"constats\": []}\n```\nATTENTION: x") == "HYPOTHÈSE: ftp\n"
+    assert p.finish() == "ATTENTION: x\n"
+}
+
+test "colors only on demand" {
+    let plain = Printer.new(false)
+    assert plain.header("14:02:13", "command_finished", "%12", "recon:nmap", 1) == "\n[14:02:13] paraclet · command_finished · %12 (recon:nmap)\n"
+    assert plain.finding(true, "haute", "SMB signing off", "10.0.0.5", 1) == "  + [haute] SMB signing off — 10.0.0.5\n"
+    assert plain.finding(false, "info", "x", "", 3) == "  ~ [info] x (vu 3 fois)\n"
+    let c = Printer.new(true)
+    assert c.style_line("ATTENTION: hors scope").contains("\x1b[38;2;200;20;32m")
+    assert c.style_line("1. Tester — `ftp 10.0.0.1`").contains("\x1b[1m`ftp 10.0.0.1`")
+    assert c.style_line("sans code") == "sans code"
+}
+
+test "orphan backtick is kept" {
+    let c = Printer.new(true)
+    assert c.style_line("a `b` c `d").ends_with("c `d")
+}
