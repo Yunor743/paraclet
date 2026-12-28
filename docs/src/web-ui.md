@@ -5,11 +5,6 @@ As soon as it starts, `paraclet attach` serves a local UI at
 output, laid out for browsing: findings sorted by severity, the history of
 analyses, the state of each terminal, and your own path through them.
 
-<figure class="gravure">
-  <img src="assets/paraclet.png" alt="Engraving: two hooded figures side by side share one red halo; the second one has a red slit where its face should be">
-  <figcaption>The human and their paraclet, under the same halo.</figcaption>
-</figure>
-
 ## Layout
 
 - **On the right, Paraclet**: its name under the halo, its status

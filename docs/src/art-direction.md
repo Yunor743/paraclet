@@ -23,17 +23,16 @@ Working shades: ash `#9C9282` (secondary text), lines `#2C2523` and
 
 ## Typography
 
-- **Jacquard 24**, a pixel blackletter: the name and the big titles, **never
+- **Jacquard 24**, a pixel blackletter: the name in the web UI, **never
   below 40 px**.
+- **Playfair** (opsz 12, wdth 87.5, wght 430): the titles of this
+  documentation, in capitals and stretched to almost twice their height.
 - **IBM Plex Mono**: everything else, terminal, documentation, UI.
 
-The titles of this documentation follow the "Ten names" board: the title in
-Jacquard 24 on a band of blood with torn edges, each title with its own tear.
-
-The page layout borrows from the [Blood website](https://blood-lang.org/):
-section titles sit in a quiet left rail with their content on the right,
-words in bold are inked red like a marker, rules are hatched and the
-background has a fine paper grain.
+This documentation is dressed after
+[BloodLoss](https://levitateos.org/bloodloss/): the same black, bone and red,
+tall titles, lower-case navigation, bold words filled in red, and sections
+cut by a red pulse line.
 
 ## Rules
 

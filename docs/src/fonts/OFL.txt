@@ -8,6 +8,11 @@ Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
 Files downloaded unchanged from Google Fonts (latin subset).
 
+playfair-titles.woff2 (Playfair, documentation titles only)
+Copyright 2005 The Playfair Project Authors (https://github.com/googlefonts/Playfair)
+Modified: the variable font from Google Fonts, fixed at opsz 12, wdth 87.5,
+wght 430, and reduced to Latin-1.
+
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 https://openfontlicense.org

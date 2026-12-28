@@ -105,7 +105,7 @@ dependencies, the flake or `web/` change.
 ## Art direction
 
 Soot `#090808`, Bone `#E2D8C4`, Blood `#C81420`, Clot `#600C12`. Jacquard 24
-for the name and big titles (never below 40 px), IBM Plex Mono for
-everything else. **Red means one thing only: the AI is stepping in.**
+for the name in the web UI (never below 40 px), stretched Playfair capitals
+for the documentation titles, IBM Plex Mono for everything else. **Red means one thing only: the AI is stepping in.**
 Shadows are drawn with lines, never gradients. Details:
 `docs/src/art-direction.md`.

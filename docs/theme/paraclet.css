@@ -1,12 +1,12 @@
-/* Paraclet: liturgical engraving, laid out like the Blood website.
-   Soot #0a0a0a, Bone #E2D8C4, Blood #C81420, Clot #600C12.
-   Layout ideas from blood-lang.org: a quiet left rail for section titles,
-   the content on the right, red marker highlights with ragged ink edges,
-   hatched rules and a grainy ground. */
+/* Paraclet documentation, dressed after levitateos.org/bloodloss.
+   Ground #0a0909, Bone #f1eeea, Red #dc2440, rules #3b3533.
+   Titles: Playfair 5pt SemiExpanded Light, upper case, stretched to almost
+   twice their height (paraclet.js sizes the box around the stretch).
+   Everything else: IBM Plex Mono. Sections are cut by a red pulse line. */
 
 @font-face {
-  font-family: "Jacquard 24";
-  src: url("../fonts/jacquard-24.woff2") format("woff2");
+  font-family: "Playfair Titles";
+  src: url("../fonts/playfair-titles.woff2") format("woff2");
   font-display: swap;
 }
 @font-face {
@@ -24,51 +24,54 @@
 
 /* One theme, whichever is picked: the art direction is dark. */
 html.coal, html.light, html.rust, html.navy, html.ayu {
-  --ground: #0a0a0a;
-  --bone: #e2d8c4;
-  --ash: #8f8679;
-  --line: #2a2523;
-  --blood: #c81420;
-  --clot: #600c12;
-  --rail: 240px;
+  --ground: #0a0909;
+  --bone: #f1eeea;
+  --quiet-bone: #c9c4bf;
+  --muted: #99938e;
+  --rule: #3b3533;
+  --red: #dc2440;
+  --red-fill: #e82f4a;
+  --clot: #5a0f1a;
+  --stretch: 1.9;
+  --pulse: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 420 60' width='420' height='60'%3E%3Cpath d='M0 36 L170 36 Q177 29 184 36 L191 36 L194 41 L200 6 L206 47 L210 36 L218 36 Q227 27 236 36 L420 36' fill='none' stroke='%23dc2440' stroke-width='2'/%3E%3C/svg%3E");
   --bg: var(--ground);
-  --fg: var(--bone);
+  --fg: var(--quiet-bone);
   --sidebar-bg: var(--ground);
-  --sidebar-fg: var(--ash);
-  --sidebar-non-existant: #4a403b;
-  --sidebar-active: var(--bone);
-  --sidebar-spacer: var(--line);
+  --sidebar-fg: var(--muted);
+  --sidebar-non-existant: #4a4441;
+  --sidebar-active: var(--red);
+  --sidebar-spacer: var(--rule);
   --sidebar-header-border-color: transparent;
-  --scrollbar: #3a3330;
-  --icons: var(--ash);
+  --scrollbar: var(--rule);
+  --icons: var(--muted);
   --icons-hover: var(--bone);
-  --links: #e8323c;
+  --links: var(--bone);
   --inline-code-color: var(--bone);
-  --theme-popup-bg: #121010;
-  --theme-popup-border: var(--line);
-  --theme-hover: var(--line);
-  --quote-bg: #110f0e;
-  --quote-border: var(--line);
-  --warning-border: var(--blood);
-  --table-border-color: var(--line);
+  --theme-popup-bg: var(--ground);
+  --theme-popup-border: var(--rule);
+  --theme-hover: var(--rule);
+  --quote-bg: transparent;
+  --quote-border: var(--rule);
+  --warning-border: var(--red);
+  --table-border-color: var(--rule);
   --table-header-bg: transparent;
   --table-alternate-bg: transparent;
-  --searchbar-border-color: var(--line);
-  --searchbar-bg: #121010;
+  --searchbar-border-color: var(--rule);
+  --searchbar-bg: var(--ground);
   --searchbar-fg: var(--bone);
   --searchbar-shadow-color: transparent;
-  --searchresults-header-fg: var(--ash);
-  --searchresults-border-color: var(--line);
-  --searchresults-li-bg: #121010;
+  --searchresults-header-fg: var(--muted);
+  --searchresults-border-color: var(--rule);
+  --searchresults-li-bg: var(--ground);
   --search-mark-bg: var(--clot);
   --color-scheme: dark;
-  --footnote-highlight: var(--blood);
-  --overlay-bg: rgba(10, 10, 10, 0.7);
-  --blockquote-note-color: var(--ash);
-  --blockquote-tip-color: var(--ash);
+  --footnote-highlight: var(--red);
+  --overlay-bg: rgba(10, 9, 9, 0.75);
+  --blockquote-note-color: var(--muted);
+  --blockquote-tip-color: var(--muted);
   --blockquote-important-color: var(--bone);
-  --blockquote-warning-color: var(--blood);
-  --blockquote-caution-color: #ff5a5f;
+  --blockquote-warning-color: var(--red);
+  --blockquote-caution-color: var(--red-fill);
   --mono-font: "IBM Plex Mono", ui-monospace, monospace;
   --code-font-size: 0.88em;
   color-scheme: dark;
@@ -77,86 +80,98 @@ html.coal, html.light, html.rust, html.navy, html.ayu {
 html, body, .content, .sidebar {
   font-family: "IBM Plex Mono", ui-monospace, monospace;
 }
+body { background: var(--ground); }
 
-/* Grainy ground, like printed paper: fine noise, no gradient. */
-body {
-  background-color: var(--ground);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-
-.content { line-height: 1.7; font-size: 15px; }
-.content main { max-width: 1060px; padding: 0 8px 96px; }
-.content p, .content li { color: #d6ccb8; }
+.content { line-height: 1.75; font-size: 15px; }
+.content main { max-width: 1060px; padding: 0 8px 120px; }
+.content p, .content li { color: var(--quiet-bone); }
+.content main p, .content main ul, .content main ol { max-width: 76ch; }
 
 /* The theme picker has nothing left to pick. */
 #mdbook-theme-toggle { display: none; }
 
-/* --- top bar --------------------------------------------------------------- */
-#mdbook-menu-bar { background: transparent; border-bottom: 0; }
-.menu-title {
-  font-family: "Jacquard 24", serif;
-  font-size: 40px;
-  font-weight: 400;
-  color: var(--blood);
+/* --- top bar: the name in red, a thin red line under it --------------------- */
+#mdbook-menu-bar {
+  background: var(--ground);
+  border-bottom: 1px solid var(--red);
 }
-.icon-button { color: var(--ash); }
+.icon-button { color: var(--muted); }
+.icon-button:hover { color: var(--bone); }
+.menu-title { color: var(--red); font-size: 24px; }
 
-/* --- left navigation: a quiet rail ------------------------------------------ */
-.sidebar { background: transparent; border-right: 1px solid var(--line); }
-.sidebar .sidebar-scrollbox { padding: 28px 18px; }
-.chapter { line-height: 2.1; }
-.chapter li a {
-  color: var(--ash);
+/* --- tall titles ---------------------------------------------------------------
+   paraclet.js wraps the text of h1, h2 and the menu title in .tall-in and
+   sets the height of the heading to the stretched height. */
+.tall {
+  font-family: "Playfair Titles", Georgia, serif;
+  font-weight: 400;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 12.5px;
-  position: relative;
-  display: inline-block;
+  letter-spacing: 0;
+  line-height: 0.7;
+  overflow: visible;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
 }
-.chapter li a:hover { color: var(--bone); text-decoration: none; }
-.chapter li a.active { color: var(--bone); }
-/* Active page: a ragged red underline, inked like a stamp. */
-.chapter li a.active::after {
+.tall > .tall-in {
+  display: block;
+  transform: scaleY(var(--stretch));
+  transform-origin: 0 0;
+}
+.tall a.header:link, .tall a.header:visited { color: inherit; text-decoration: none; }
+
+.content h1 {
+  margin: 48px 0 36px -0.03em;
+  padding: 0;
+  font-size: clamp(38px, 4.6vw, 60px);
+  color: var(--red);
+}
+.content h2 {
+  margin: 0 0 26px -0.03em;
+  padding: 0;
+  border: 0;
+  font-size: clamp(24px, 2.4vw, 32px);
+  color: var(--bone);
+}
+
+/* The name in the top bar: small, centered on the bar. */
+.menu-title.tall {
+  font-size: 22px;
+  line-height: var(--menu-bar-height);
+  overflow: visible;
+  height: auto !important;
+}
+.menu-title.tall > .tall-in { transform-origin: 50% 50%; }
+.content h2 code { background: none; padding: 0; font-size: 1em; color: inherit; font-family: inherit; }
+.content h3 {
+  font-weight: 400;
+  font-size: 15px;
+  color: var(--bone);
+  margin: 2.4em 0 0.7em;
+}
+.content h3 a.header:link, .content h3 a.header:visited { color: inherit; }
+.content h4 { color: var(--bone); font-weight: 400; }
+
+/* --- sections: each h2 opens a band, cut from the previous one by a pulse --- */
+.band { position: relative; padding-top: 72px; margin-top: 48px; }
+.band::before {
   content: "";
   position: absolute;
+  top: 0;
   left: 0;
   right: 0;
-  bottom: 3px;
-  height: 3px;
-  background: var(--blood);
-  filter: url(#paraclet-ink);
+  height: 30px;
+  background: var(--pulse) left center / auto 30px repeat-x;
 }
-.chapter li.chapter-item ol.section a { text-transform: none; letter-spacing: 0.02em; font-size: 12.5px; }
-.chapter li a.active::before { content: none; }
-
-/* --- "Ten names" titles --------------------------------------------------------
-   Pixel blackletter on a band of blood with torn edges. The torn outline is
-   computed by paraclet.js, once per title. Jacquard 24 is never used below
-   40 px. */
-.content h1 {
-  display: inline-block;
-  margin: 0.4em 0 0.4em -6px;
-  padding: 0.14em 26px 10px;
-  font-family: "Jacquard 24", serif;
-  font-weight: 400;
-  font-size: 76px;
-  line-height: 0.92;
-  letter-spacing: 0;
-  background: var(--blood);
-  color: var(--ground);
-  clip-path: polygon(0% 3%, 25% 0%, 50% 7%, 75% 2%, 100% 5%, 99% 50%, 100% 96%, 75% 100%, 50% 90%, 25% 98%, 0% 92%, 1% 50%);
-}
-.content h1 a.header, .content h1 a.header:link, .content h1 a.header:visited { color: var(--ground); }
+.band > :first-child { margin-top: 0; }
 
 /* The paragraphs right under the title: the lede, a bit larger. */
-.content .lede { max-width: 760px; margin-bottom: 8px; }
 .content .lede > p:first-of-type { font-size: 17px; color: var(--bone); }
 .content .lede > p.tagline {
-  font-size: 13px;
-  color: var(--ash);
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  margin: 0 0 1.6em;
+  font-size: 20px;
+  color: var(--bone);
+  letter-spacing: 0.04em;
+  margin: 0 0 1.4em;
 }
 
 /* --- the giant: on the first page, the engraving stands behind the text ----
@@ -183,7 +198,7 @@ body {
   mask-composite: intersect;
   pointer-events: none;
 }
-.has-giant .lede { max-width: 46%; min-height: 640px; }
+.has-giant .lede { max-width: 46%; min-height: 600px; }
 .has-giant .lede p { text-shadow: 0 0 6px var(--ground), 0 0 2px var(--ground); }
 
 /* Narrow screens: no room beside the text, the giant stands between the
@@ -201,153 +216,79 @@ body {
   }
   .has-giant .lede { max-width: none; min-height: 0; position: relative; }
 }
-
-/* --- sections: title in the left rail, content on the right ----------------- */
-.band {
-  display: grid;
-  grid-template-columns: var(--rail) minmax(0, 1fr);
-  column-gap: 56px;
-  padding: 56px 0 8px;
-  border-top: 1px solid var(--line);
-  margin-top: 48px;
-}
-.band > .band-rail { min-width: 0; }
-.band > .band-body { min-width: 0; }
-.band > .band-body > :first-child { margin-top: 0; }
-
-.content h2 {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-weight: 600;
-  font-size: 17px;
-  line-height: 1.35;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--bone);
-  position: sticky;
-  top: 72px;
-}
-.content h3 {
-  font-weight: 600;
-  font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--ash);
-  margin: 2.2em 0 0.8em;
-}
-.content h2 code { background: none; padding: 0; font-size: 1em; color: inherit; }
-.content h2 a.header:link, .content h2 a.header:visited,
-.content h3 a.header:link, .content h3 a.header:visited { color: inherit; }
-
-@media (max-width: 1100px) {
-  .band { grid-template-columns: minmax(0, 1fr); row-gap: 18px; }
-  .content h2 { position: static; }
-}
 @media (max-width: 600px) {
-  .content h1 { font-size: 52px; padding: 0.14em 18px 8px; }
-  .band { padding-top: 36px; margin-top: 32px; }
+  .band { padding-top: 70px; margin-top: 40px; }
 }
 
-/* --- marker highlights: bold words are inked in red, like the Blood site ----
-   The red sits in a pseudo-element so the ink filter roughens its edges
-   without blurring the letters. A highlight that wraps over several lines
-   gets a plain background instead (paraclet.js adds .multi). */
+/* --- left navigation: lower case, the current page in red ------------------- */
+.sidebar { background: var(--ground); border-right: 1px solid var(--rule); }
+.sidebar .sidebar-scrollbox { padding: 28px 20px; }
+.chapter { line-height: 2.2; }
+.chapter li a { color: var(--bone); text-transform: lowercase; font-size: 14px; }
+.chapter li a:hover { color: var(--red); text-decoration: none; }
+.chapter li a.active { color: var(--red); }
+.chapter li.chapter-item ol.section a { color: var(--muted); font-size: 13px; text-transform: none; }
+.chapter li.chapter-item ol.section a:hover { color: var(--bone); }
+.sidebar code { background: none; padding: 0; color: inherit; }
+
+/* --- red marks: bold words are filled in red, like the site's buttons ------- */
 .content strong {
-  position: relative;
-  z-index: 0;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--ground);
-  padding: 0 0.32em;
-  margin: 0 0.06em;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-size: 0.9em;
-}
-.content strong::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -0.08em 0 -0.04em;
-  background: var(--blood);
-  filter: url(#paraclet-ink);
-}
-.content strong.multi {
-  background: var(--blood);
+  background: var(--red-fill);
+  padding: 0.06em 0.4em;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
-.content strong.multi::before { content: none; }
 .content strong code { background: none; color: inherit; padding: 0; }
-.content h1 strong, .content th strong { color: inherit; padding: 0; text-transform: none; }
-.content h1 strong::before, .content th strong::before { content: none; }
+.content th strong, .content h1 strong, .content h2 strong { background: none; color: inherit; padding: 0; }
 
-/* --- links: red, with an arrow when they leave the site ---------------------- */
-.content a:link, .content a:visited { color: #e8323c; text-decoration: none; }
-.content a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.content a.external::after { content: " ↗"; font-size: 0.85em; }
+/* --- links: bone, underlined; red when hovered -------------------------------- */
+.content a:link, .content a:visited {
+  color: var(--bone);
+  text-decoration: underline;
+  text-decoration-color: var(--muted);
+  text-underline-offset: 4px;
+}
+.content a:hover { color: var(--red); text-decoration-color: var(--red); }
 
-/* --- code -------------------------------------------------------------------- */
+/* --- code: a framed window, like the desktop on the site ----------------------- */
 code { font-family: "IBM Plex Mono", ui-monospace, monospace; }
-:not(pre) > code { background: #171413; padding: 0.08em 0.35em; color: var(--bone); }
+:not(pre) > code { background: #171515; padding: 0.08em 0.35em; color: var(--bone); }
 pre, .hljs { background: transparent !important; }
 pre {
-  border: 0;
-  border-left: 1px solid var(--line);
-  padding: 2px 0 2px 22px !important;
-  margin: 1.4em 0;
+  border: 1px solid var(--rule);
+  padding: 16px 20px !important;
+  margin: 1.6em 0;
 }
-.hljs { color: #e6dccb; }
-.hljs-keyword, .hljs-built_in, .hljs-selector-tag, .hljs-literal { color: #e8323c; }
-.hljs-string, .hljs-attr, .hljs-template-variable { color: #e8cfa4; }
-.hljs-comment, .hljs-quote, .hljs-meta { color: #6f675d; font-style: normal; }
-.hljs-number, .hljs-variable { color: #f0e6d6; }
-.hljs-title, .hljs-section, .hljs-name { color: var(--bone); }
+.hljs { color: var(--quiet-bone); }
+.hljs-keyword, .hljs-built_in, .hljs-selector-tag, .hljs-literal { color: var(--red); }
+.hljs-string, .hljs-attr, .hljs-template-variable { color: var(--bone); }
+.hljs-comment, .hljs-quote, .hljs-meta { color: var(--muted); font-style: normal; }
+.hljs-number, .hljs-variable, .hljs-title, .hljs-section, .hljs-name { color: var(--bone); }
 
 /* --- tables: thin rules, quiet headers ---------------------------------------- */
-table { font-size: 0.92em; border-collapse: collapse; margin: 1.2em 0; width: 100%; }
-table thead tr { border-bottom: 1px solid #4a403b; }
-table th {
-  text-align: left;
-  font-weight: 400;
-  color: var(--ash);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 12px;
-}
-.content table td, .content table th { vertical-align: top; padding: 8px 16px 8px 0; border: 0; }
-table tbody tr { border-bottom: 1px solid var(--line); }
+table { font-size: 0.92em; border-collapse: collapse; margin: 1.4em 0; width: 100%; }
+table thead tr { border-bottom: 1px solid var(--bone); }
+table th { text-align: left; font-weight: 400; color: var(--muted); }
+.content table td, .content table th { vertical-align: top; padding: 9px 16px 9px 0; border: 0; }
+table tbody tr { border-bottom: 1px solid var(--rule); }
 table tbody tr:nth-child(2n) { background: transparent; }
 
-/* --- rules and quotes: hatched lines, never gradients ------------------------ */
-hr {
-  border: 0;
-  height: 8px;
-  background: repeating-linear-gradient(135deg, #3a3330 0 1px, transparent 1px 6px);
-  margin: 40px 0;
-}
+/* --- rules and quotes ---------------------------------------------------------- */
+hr { border: 0; height: 30px; background: var(--pulse) left center / auto 30px repeat-x; margin: 48px 0; }
 blockquote {
-  border-left: 0;
+  border: 0;
+  border-left: 2px solid var(--red);
   background: transparent;
-  padding: 2px 0 2px 22px;
-  position: relative;
-  color: var(--ash);
-}
-blockquote::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 4px;
-  bottom: 4px;
-  width: 6px;
-  background: repeating-linear-gradient(135deg, var(--blood) 0 1px, transparent 1px 4px);
+  padding: 2px 0 2px 20px;
+  color: var(--quiet-bone);
 }
 
 /* --- engravings: one symbol, centered, facing you ---------------------------- */
-.gravure { text-align: center; margin: 2em 0; }
-.gravure img { max-width: min(100%, 420px); height: auto; display: inline-block; }
-.gravure figcaption { color: var(--ash); font-size: 0.85em; margin-top: 0.8em; letter-spacing: 0.04em; }
+.gravure { text-align: center; margin: 2.4em 0; }
+.gravure img { max-width: min(100%, 460px); height: auto; display: inline-block; }
+.gravure figcaption { color: var(--muted); font-size: 0.88em; margin-top: 0.8em; }
 
 /* No previous / next arrows: the left rail is the only navigation.
    The keyboard arrows still turn the pages. */
