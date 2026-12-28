@@ -2,8 +2,8 @@
 // - tall titles: h1, h2 and the name in the top bar are stretched upward;
 //   the stretch is a transform, so the heading box is sized to match it;
 // - sections: each h2 and what follows it, up to the next h2, become a band
-//   cut by a red pulse line; what comes before the first h2 is the lede;
-// - the first page carries the giant engraving behind its lede.
+//   under a separator; what comes before the first h2 is the lede;
+// - the first page (and Philosophy) carry an engraving behind their lede.
 (function () {
   "use strict";
 

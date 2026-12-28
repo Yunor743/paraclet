@@ -1,5 +1,12 @@
 # Philosophy
 
+<div class="giant vitrail" role="img" aria-label="Stippled engraving set in a red stained glass window under a gothic arch: an angel in heavy drapery, wings raised, in front of a pale halo"></div>
+
+<p class="tagline">An AI that watches the pentester, instead of a pentester who watches an AI.</p>
+
+Why Paraclet exists, what it changes in the way you work, and why it bets
+on the human rather than against them.
+
 ## The question everyone is asking
 
 AI is about to change computing as a whole, and offensive security with it.

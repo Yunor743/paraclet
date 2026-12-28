@@ -2,8 +2,8 @@
    Ground #0a0909, Bone #f1eeea, Red #dc2440, rules #3b3533.
    Titles: Playfair (opsz 12, wdth 87.5, wght 430), upper case, stretched to almost
    twice their height (paraclet.js sizes the box around the stretch).
-   Everything else: IBM Plex Mono. Sections are cut by an engraved chain, in
-   dark grey. */
+   Everything else: IBM Plex Mono. Sections are cut by a crown of thorns, small
+   and in dark grey. */
 
 @font-face {
   font-family: "Playfair Titles";
@@ -34,7 +34,7 @@ html.coal, html.light, html.rust, html.navy, html.ayu {
   --red-fill: #e82f4a;
   --clot: #5a0f1a;
   --stretch: 1.9;
-  --chain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 52 20' width='52' height='20'%3E%3Crect x='1' y='4' width='32' height='12' rx='6' fill='none' stroke='%235f5752' stroke-width='1.6'/%3E%3Cpath d='M26 10H52M0 10H8' stroke='%234a4441' stroke-width='3.2'/%3E%3C/svg%3E");
+  --thorns: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 40' width='100' height='40'%3E%3Cpath d='M0 20Q25 14 50 20T100 20' fill='none' stroke='%23524a46' stroke-width='1.6'/%3E%3Cpath d='M0 22Q25 28 50 22T100 22' fill='none' stroke='%233b3533' stroke-width='1.4'/%3E%3Cpath d='M25 17L31 8M37 18L33 10M75 25L81 33M87 24L83 31' stroke='%23524a46' stroke-width='1.5'/%3E%3C/svg%3E");
   --bg: var(--ground);
   --fg: var(--quiet-bone);
   --sidebar-bg: var(--ground);
@@ -153,7 +153,7 @@ body { background: var(--ground); }
 .content h3 a.header:link, .content h3 a.header:visited { color: inherit; }
 .content h4 { color: var(--bone); font-weight: 400; }
 
-/* --- sections: each h2 opens a band, under an engraved chain ------------------ */
+/* --- sections: each h2 opens a band, under a crown of thorns ----------------- */
 .band { position: relative; padding-top: 72px; margin-top: 48px; }
 .band::before {
   content: "";
@@ -162,7 +162,7 @@ body { background: var(--ground); }
   left: 0;
   right: 0;
   height: 30px;
-  background: var(--chain) left center / 52px 20px repeat-x;
+  background: var(--thorns) left center / 45px 18px repeat-x;
 }
 .band > :first-child { margin-top: 0; }
 /* On the first page the giant already closes the lede: no rule there. */
@@ -202,6 +202,9 @@ body { background: var(--ground); }
   mask-composite: intersect;
   pointer-events: none;
 }
+/* The same, with the stained glass window, on the Philosophy page. */
+.content .giant.vitrail { background-image: url("../assets/vitrail.png"); width: min(44%, 440px); top: 0; }
+.has-giant:has(.vitrail) .lede { max-width: 52%; min-height: 520px; }
 .has-giant .lede { max-width: 46%; min-height: 600px; }
 .has-giant .lede p { text-shadow: 0 0 6px var(--ground), 0 0 2px var(--ground); }
 
@@ -219,6 +222,8 @@ body { background: var(--ground); }
     mask-image: linear-gradient(to bottom, #000 70%, transparent 100%);
   }
   .has-giant .lede { max-width: none; min-height: 0; position: relative; }
+  .content .giant.vitrail { width: 70%; margin: 8px auto -4%; }
+  .has-giant:has(.vitrail) .lede { max-width: none; min-height: 0; }
 }
 @media (max-width: 600px) {
   .band { padding-top: 70px; margin-top: 40px; }
@@ -280,7 +285,7 @@ table tbody tr { border-bottom: 1px solid var(--rule); }
 table tbody tr:nth-child(2n) { background: transparent; }
 
 /* --- rules and quotes ---------------------------------------------------------- */
-hr { border: 0; height: 30px; background: var(--chain) left center / 52px 20px repeat-x; margin: 48px 0; }
+hr { border: 0; height: 30px; background: var(--thorns) left center / 45px 18px repeat-x; margin: 48px 0; }
 blockquote {
   border: 0;
   border-left: 2px solid var(--red);
