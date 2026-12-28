@@ -51,7 +51,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
     }
     o.push_str(",\"engagement\":{\"path\":${js(a.cfg.context.engagement_path)},\"text\":${js(a.engagement)}}")
     let c = a.findings.counts()
-    o.push_str(",\"counts\":[${c[0]},${c[1]},${c[2]},${c[3]},${c[4]}]")
+    o.push_str(",\"counts\":[${c[0]},${c[1]},${c[2]},${c[3]},${c[4]},${c[5]}]")
 
     o.push_str(",\"findings\":[")
     for i in 0..a.findings.findings.len() {
@@ -62,7 +62,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
             notes.push("{\"at\":${js(paraclet.app.date_time(n.at_ms, a.tz_offset))},\"text\":${js(n.text)}}")
         }
         o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"rank\":${f.severity.rank()},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(if f.label.is_empty() { a.label_of(f.pane) } else { f.label.clone() })},\"run\":${f.run},\"first\":${js(a.clock(f.first_ms))},\"last\":${js(a.clock(f.last_ms))},\"seen\":${f.seen},\"analysis\":${f.analysis}")
-        o.push_str(",\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"notes\":[${std.text.join(notes, ",")}]}")
+        o.push_str(",\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"locked\":${jb(f.severity_locked)},\"notes\":[${std.text.join(notes, ",")}]}")
     }
     o.push_str("]")
 

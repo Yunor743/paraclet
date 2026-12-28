@@ -152,7 +152,7 @@ pub fn encode_engagement(e: EngagementState) -> str {
         for n in f.notes {
             notes.push("{\"at_ms\":${n.at_ms},\"text\":${js(n.text)}}")
         }
-        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis},\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"verdict_ms\":${f.verdict_ms},\"notes\":[${std.text.join(notes, ",")}]}")
+        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis},\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"verdict_ms\":${f.verdict_ms},\"severity_locked\":${if f.severity_locked { "true" } else { "false" }},\"notes\":[${std.text.join(notes, ",")}]}")
     }
     o.push_str("]}}\n")
     o.to_str() ?? ""
@@ -186,6 +186,7 @@ pub fn parse_engagement(text: str) -> EngagementState fails { SaveError } {
                         verdict: if paraclet.findings.valid_verdict(text_of(f, "verdict")) { text_of(f, "verdict") } else { "" },
                         verdict_comment: text_of(f, "verdict_comment"),
                         verdict_ms: i64_of(f, "verdict_ms"),
+                        severity_locked: bool_of(f, "severity_locked"),
                     })
                     if f.get_view("notes") is .Some(ns) {
                         let last = e.findings.findings.len() - 1

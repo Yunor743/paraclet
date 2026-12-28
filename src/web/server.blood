@@ -32,6 +32,8 @@ pub enum WebAction {
     Verdict { id: u64, verdict: str, comment: str }
     /// Adds a note (markdown) to a finding.
     Note { id: u64, text: str }
+    /// Sets a finding's severity; the model no longer changes it.
+    Severity { id: u64, severity: str }
 }
 
 pub struct Request {
@@ -193,11 +195,18 @@ priv fn finding_route(r: Request) -> (Response, WebAction) {
     }
     let parts = paraclet.util.from(r.path, "/api/findings/".len()).split("/")
     let id = if parts.len() == 2 { std.num.parse_u64(parts[0]) ?? 0 } else { 0 }
-    if id == 0 || (parts[1] != "verdict" && parts[1] != "notes") {
+    if id == 0 || (parts[1] != "verdict" && parts[1] != "notes" && parts[1] != "severity") {
         return (Response.text(404, "Not Found", "not found\n"), .Nothing)
     }
     let v = std.json.Value.parse(r.body.trim()) catch {
         std.json.Bad { .. } => return (Response.text(400, "Bad Request", "JSON body expected\n"), .Nothing),
+    }
+    if parts[1] == "severity" {
+        let severity = json_text(v, "severity") ?? ""
+        if paraclet.findings.severity_of_label(severity) is .None {
+            return (Response.text(400, "Bad Request", "severity: ${std.text.join(paraclet.findings.SEVERITY_LABELS.to_vec(), ", ")}\n"), .Nothing)
+        }
+        return (Response.json(202, "Accepted", "{\"ok\":true}"), .Severity { id, severity })
     }
     if parts[1] == "verdict" {
         let verdict = json_text(v, "verdict") ?? ""

@@ -206,12 +206,16 @@ api() { curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Paraclet: finding' 
 # shellcheck disable=SC2016 # the backticks are markdown, not a command
 [[ "$(api /api/findings/1/notes '{"text":"## Checked\n- `nmap -sV` again: **filtered**"}')" == 202 ]] || fail "note refused"
 [[ "$(api /api/findings/1/verdict '{"verdict":"maybe"}')" == 400 ]] || fail "a bad verdict was accepted"
+[[ "$(api /api/findings/1/severity '{"severity":"low"}')" == 202 ]] || fail "severity change refused"
+[[ "$(api /api/findings/1/severity '{"severity":"apocalyptic"}')" == 400 ]] || fail "a bad severity was accepted"
 for _ in $(seq 50); do
-  grep -q '"verdict":"false_positive"' "$save/engagement.json" && grep -q 'Checked' "$save/engagement.json" && break
+  grep -q '"verdict":"false_positive"' "$save/engagement.json" && grep -q 'Checked' "$save/engagement.json" && grep -q '"severity_locked":true' "$save/engagement.json" && break
   sleep 0.1
 done
 grep -q '"verdict":"false_positive"' "$save/engagement.json" || fail "the verdict was not saved"
 grep -q 'nmap -sV' "$save/engagement.json" || fail "the note was not saved"
+grep -q '"severity":"low"' "$save/engagement.json" || fail "the severity set by the pentester was not saved"
+grep -q '"severity_locked":true' "$save/engagement.json" || fail "the severity is not locked against the model"
 # The state is published again at most every 250 ms.
 for _ in $(seq 30); do
   curl -s "http://127.0.0.1:$web_port/api/state" >"$work/state3.json"

@@ -88,5 +88,21 @@ test "store deduplicates and escalates" {
     let (id3, new3) = s.upsert(Reported { title: "other", severity: .Info }, "%1", 3, 6000)
     assert new3 && id3 == 2
     let c = s.counts()
-    assert c[0] == 1 && c[3] == 1
+    assert c[1] == 1 && c[4] == 1
+}
+
+test "hypotheses sit below info, and a severity set by the human sticks" {
+    assert parse_severity("hypothesis") == Severity.Hypothesis
+    assert Severity.Hypothesis < Severity.Info && Severity.Hypothesis.rank() == 0 && Severity.Critical.rank() == 5
+    assert severity_of_label("high") is .Some(Severity.High)
+    assert severity_of_label("hypothesis") is .Some(Severity.Hypothesis)
+    assert severity_of_label("HIGH") is .None && severity_of_label("bad") is .None
+    let s = Store {}
+    let (id, _) = s.upsert(Reported { title: "lead", target: "t", severity: .Hypothesis }, "%1", 1, 1000)
+    for f in mut s.findings {
+        f.severity = Severity.Low
+        f.severity_locked = true
+    }
+    let _ = s.upsert(Reported { title: "lead", target: "t", severity: .Critical }, "%1", 2, 2000)
+    assert s.get(id) is .Some(x) && x.severity == Severity.Low
 }

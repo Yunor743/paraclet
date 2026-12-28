@@ -52,6 +52,10 @@ has its own **notes**, in markdown: what you tried, what you found. Paraclet
 reads your verdicts and notes before every analysis, so it knows what you
 already know.
 
+Severities go from **hypothesis** (a lead the model imagined, not a fact it
+saw) to info, low, medium, high and critical. You can change a finding's
+severity from its details; once you have, the model no longer changes it.
+
 ## API
 
 | Method and path | Answer |
@@ -61,6 +65,7 @@ already know.
 | `POST /api/analyze` | Asks for an analysis. Requires the header `X-Paraclet: analyze`. Answers `202`. |
 | `POST /api/findings/ID/verdict` | Body `{"verdict": "true_positive" \| "false_positive" \| "", "comment": "..."}`. Requires an `X-Paraclet` header. |
 | `POST /api/findings/ID/notes` | Body `{"text": "markdown"}`. Requires an `X-Paraclet` header. |
+| `POST /api/findings/ID/severity` | Body `{"severity": "hypothesis" \| "info" \| ... \| "critical"}`. Requires an `X-Paraclet` header. |
 
 ```console
 $ curl -s http://127.0.0.1:6660/api/state | jq '.findings[] | {severity, title, target}'

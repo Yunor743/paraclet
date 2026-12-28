@@ -869,6 +869,16 @@ pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys
                 }
             }
         },
+        .Severity { id, severity } => {
+            if paraclet.findings.severity_of_label(severity) is .Some(s) {
+                for f in mut a.findings.findings {
+                    if f.id == id {
+                        f.severity = s
+                        f.severity_locked = true
+                    }
+                }
+            }
+        },
         _ => {},
     }
     a.dirty = true

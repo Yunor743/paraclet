@@ -177,6 +177,20 @@ a:hover { color: #ff6a6a; }
 .pips { display: inline-flex; gap: 3px; }
 .pip { width: 9px; height: 9px; border: 1px solid var(--line-strong); }
 .pip.on { background: var(--blood); border-color: var(--blood); }
+/* A hypothesis: a lead, not a fact. Dotted marks, nothing filled. */
+.pips.hypo .pip { border-style: dotted; border-color: var(--blood); }
+.severity-pick { display: flex; flex-wrap: wrap; gap: 4px; }
+.sev-choice {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ash);
+  background: none;
+  border: 1px solid var(--line);
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.sev-choice:hover { color: var(--bone); border-color: var(--line-strong); }
+.sev-choice[aria-pressed="true"] { color: var(--bone); border-color: var(--blood); }
 .sev-label { display: block; font-size: 12px; color: var(--ash); margin-top: 2px; }
 
 .detail {

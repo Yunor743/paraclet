@@ -69,6 +69,14 @@ test "finding updates are refused when malformed or without the header" {
     assert not_json.status == 400
     let (bad_id, _) = post("/api/findings/x/notes", "{\"text\":\"x\"}", true)
     assert bad_id.status == 404
+    let (sev, s) = post("/api/findings/3/severity", "{\"severity\":\"hypothesis\"}", true)
+    assert sev.status == 202
+    match s {
+        .Severity { id, severity } => assert id == 3 && severity == "hypothesis",
+        _ => assert false,
+    }
+    let (bad_sev, _) = post("/api/findings/3/severity", "{\"severity\":\"apocalyptic\"}", true)
+    assert bad_sev.status == 400
     let (bad_kind, _) = post("/api/findings/3/delete", "{}", true)
     assert bad_kind.status == 404
     let (get, _) = route(req("GET", "/api/findings/3/notes", "127.0.0.1:6660", ""), "127.0.0.1", 6660, 1, "{}")

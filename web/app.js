@@ -5,7 +5,9 @@
 // is never used with data.
 "use strict";
 
-const SEVERITIES = ["info", "low", "medium", "high", "critical"];
+// From the least to the most serious: a hypothesis is a lead the model
+// imagined, below anything actually seen.
+const SEVERITIES = ["hypothesis", "info", "low", "medium", "high", "critical"];
 const PHASES = ["recon", "enum", "exploit", "post", "report"];
 const POLL_MS = 1000;
 
@@ -175,9 +177,10 @@ function draft(id) {
   return ui.drafts[id];
 }
 
+// Five marks, one per level above hypothesis; a hypothesis has none filled.
 function pips(rank) {
-  const box = h("span", { class: "pips", "aria-hidden": "true" });
-  for (let i = 0; i < 5; i++) box.append(h("span", { class: i <= rank ? "pip on" : "pip" }));
+  const box = h("span", { class: rank === 0 ? "pips hypo" : "pips", "aria-hidden": "true" });
+  for (let i = 0; i < 5; i++) box.append(h("span", { class: i < rank ? "pip on" : "pip" }));
   return box;
 }
 
@@ -189,7 +192,7 @@ function toggle(set, key) {
 }
 
 function renderFilters(s) {
-  const counts = s.counts || [0, 0, 0, 0, 0];
+  const counts = s.counts || [0, 0, 0, 0, 0, 0];
   const byStatus = { review: 0, confirmed: 0, dismissed: 0 };
   for (const f of s.findings || []) byStatus[statusOf(f)] += 1;
   fill($("filters"),
@@ -213,9 +216,9 @@ function renderFindings(s) {
     .filter((f) => ui.filter.has(f.severity) && ui.status.has(statusOf(f)))
     .sort((a, b) => b.rank - a.rank || b.id - a.id);
   if (list.length === 0) {
-    fill($("findings"), h("li", { class: "empty" }, (s.findings || []).length ? "No findings for these filters." : "No findings yet. Paraclet is watching."));
+    fill($("findings-list"), h("li", { class: "empty" }, (s.findings || []).length ? "No findings for these filters." : "No findings yet. Paraclet is watching."));
   } else {
-    fill($("findings"), list.map((f) => h("li", { class: `finding ${statusOf(f)}` },
+    fill($("findings-list"), list.map((f) => h("li", { class: `finding ${statusOf(f)}` },
       h("button", {
         type: "button",
         class: "row",
@@ -281,7 +284,16 @@ function renderDetail(f) {
   fill($("finding-detail"),
     h("h3", null, f.title),
     h("dl", null,
-      h("dt", null, "severity"), h("dd", null, pips(f.rank), " ", f.severity),
+      h("dt", null, "severity"), h("dd", null,
+        h("div", { class: "severity-pick", role: "group", "aria-label": "Set the severity" },
+          SEVERITIES.map((sev) => h("button", {
+            type: "button",
+            class: "sev-choice",
+            "aria-pressed": sev === f.severity ? "true" : "false",
+            title: sev === f.severity && f.locked ? "set by you: the model no longer changes it" : `set to ${sev}`,
+            onclick: () => { if (sev !== f.severity) send(`/api/findings/${f.id}/severity`, { severity: sev }); },
+          }, sev))),
+        f.locked ? h("span", { class: "muted small" }, "set by you") : null),
       h("dt", null, "target"), h("dd", null, f.target || "none"),
       h("dt", null, "terminal"), h("dd", null, `${f.label || f.pane}${f.run ? ` · run ${f.run}` : ""}`),
       h("dt", null, "seen"), h("dd", null, `${f.seen} time(s), from ${f.first} to ${f.last}`)),
@@ -307,10 +319,10 @@ function renderDetail(f) {
 function renderAnalyses(s) {
   const list = (s.analyses || []).slice().reverse();
   if (list.length === 0) {
-    fill($("analyses"), h("li", { class: "empty" }, "No analyses yet."));
+    fill($("analyses-list"), h("li", { class: "empty" }, "No analyses yet."));
     return;
   }
-  fill($("analyses"), list.map((a) => {
+  fill($("analyses-list"), list.map((a) => {
     const quiet = a.status === "skipped" || a.status === "unchanged";
     const body = a.status === "error"
       ? h("p", { class: "error" }, a.error)
@@ -356,11 +368,11 @@ function renderPanes(s) {
 function renderTimeline(s) {
   const t = (s.timeline || []).slice().reverse();
   if (t.length === 0) {
-    fill($("timeline"), h("li", { class: "empty" }, "No human client seen yet."));
+    fill($("timeline-list"), h("li", { class: "empty" }, "No human client seen yet."));
     return;
   }
   const max = Math.max(...t.map((x) => x.secs), 1);
-  fill($("timeline"), t.map((x) => {
+  fill($("timeline-list"), t.map((x) => {
     // Width through the CSSOM: the CSP refuses style attributes.
     const bar = h("div", { class: "stay-bar" });
     bar.style.width = `${Math.max(2, Math.round(100 * x.secs / max))}%`;
@@ -374,7 +386,7 @@ function renderTimeline(s) {
 function renderEngagement(s) {
   const e = s.engagement || {};
   $("engagement-path").textContent = e.path ? e.path : "No engagement file: the scope is unknown.";
-  $("engagement").textContent = e.text || "";
+  $("engagement-text").textContent = e.text || "";
 }
 
 function renderSide(s) {

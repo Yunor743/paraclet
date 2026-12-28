@@ -7,8 +7,11 @@
 /// feeds the findings list.
 namespace paraclet.findings
 
+/// From the least to the most serious. `Hypothesis` is below everything: a
+/// lead the model imagined, not a fact seen in an output.
 @derive(Copy, Eq, Ord)
 pub enum Severity {
+    Hypothesis
     Info
     Low
     Medium
@@ -16,8 +19,12 @@ pub enum Severity {
     Critical
 }
 
+/// Every severity, from the least to the most serious.
+pub const SEVERITY_LABELS: [str; 6] = ["hypothesis", "info", "low", "medium", "high", "critical"]
+
 pub fn Severity.label(s: Severity) -> str {
     match s {
+        .Hypothesis => "hypothesis",
         .Info => "info",
         .Low => "low",
         .Medium => "medium",
@@ -28,18 +35,31 @@ pub fn Severity.label(s: Severity) -> str {
 
 pub fn Severity.rank(s: Severity) -> u64 {
     match s {
-        .Info => 0,
-        .Low => 1,
-        .Medium => 2,
-        .High => 3,
-        .Critical => 4,
+        .Hypothesis => 0,
+        .Info => 1,
+        .Low => 2,
+        .Medium => 3,
+        .High => 4,
+        .Critical => 5,
     }
+}
+
+/// An exact severity label, as the web UI sends it.
+pub fn severity_of_label(label: str) -> Option<Severity> {
+    for l in SEVERITY_LABELS {
+        if l == label {
+            return .Some(parse_severity(label))
+        }
+    }
+    .None
 }
 
 /// Lenient reading: English or French, accents optional.
 pub fn parse_severity(raw: str) -> Severity {
     let s = raw.trim().lower()
-    if s.starts_with("crit") {
+    if s.starts_with("hypo") {
+        Severity.Hypothesis
+    } else if s.starts_with("crit") {
         Severity.Critical
     } else if s.starts_with("high") || s.starts_with("haut") || s.starts_with("élev") || s.starts_with("elev") {
         Severity.High
@@ -206,6 +226,8 @@ pub struct Finding {
     verdict: str = ""
     verdict_comment: str = ""
     verdict_ms: i64 = 0
+    /// The pentester set the severity: the model no longer changes it.
+    severity_locked: bool = false
     /// The pentester's notes on this finding (markdown), oldest first.
     notes: Vec<Note> = []
 }
@@ -241,7 +263,7 @@ pub fn Store.upsert(mut s: Store, r: Reported, pane: str, analysis: u64, now_ms:
             f.seen += 1
             f.last_ms = now_ms
             f.analysis = analysis
-            if r.severity > f.severity {
+            if r.severity > f.severity && !f.severity_locked {
                 f.severity = r.severity
             }
             if !r.evidence.is_empty() {
@@ -302,9 +324,9 @@ pub fn Store.get(s: Store, id: u64) -> Option<Finding> {
     .None
 }
 
-/// Number of findings per severity, from info to critical.
-pub fn Store.counts(s: Store) -> [u64; 5] {
-    let c: [u64; 5] = [0, 0, 0, 0, 0]
+/// Number of findings per severity, from hypothesis to critical.
+pub fn Store.counts(s: Store) -> [u64; 6] {
+    let c: [u64; 6] = [0, 0, 0, 0, 0, 0]
     for f in s.findings {
         let r = f.severity.rank()
         c[r] += 1
