@@ -264,6 +264,9 @@ pub fn status_error(status: u64, body: str, retry_after_secs: u64) -> LlmError {
     if status == 0 {
         return LlmError { msg: "no HTTP answer: $detail", retryable: true }
     }
+    if status == 401 || status == 403 {
+        return LlmError { msg: "HTTP $status: $detail (the API refused the key: check api_key_env in [llm], and that the variable is exported in the shell that starts paraclet; `paraclet check` tells which)" }
+    }
     LlmError { msg: "HTTP $status: $detail" }
 }
 

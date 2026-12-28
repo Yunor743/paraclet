@@ -179,6 +179,26 @@ pub fn validate(cfg: Config) fails { ConfigError } {
     if cfg.llm.temperature < 0.0 || cfg.llm.temperature > 2.0 {
         fail bad("[llm] temperature must be between 0 and 2")
     }
+    // A key pasted here by mistake would end up in error messages: refuse it
+    // without repeating it.
+    if !cfg.llm.api_key_env.is_empty() && !is_env_name(cfg.llm.api_key_env) {
+        fail bad("[llm] api_key_env must be the NAME of an environment variable, like OPENROUTER_API_KEY, not the key itself")
+    }
+}
+
+/// An environment variable name: letters, digits and `_`, not starting with
+/// a digit.
+pub fn is_env_name(s: str) -> bool {
+    let first = true
+    for c in s.chars() {
+        let letter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || c == 0x5f
+        let digit = c >= 0x30 && c <= 0x39
+        if !letter && !(digit && !first) {
+            return false
+        }
+        first = false
+    }
+    !first
 }
 
 /// Resolves `~/`, and paths relative to `base_dir`.

@@ -131,6 +131,10 @@ pub fn load_config(c: Common) -> (paraclet.config.Config, str) needs { std.sys.E
 /// API key read from the variable named by `api_key_env`.
 pub fn api_key(cfg: paraclet.config.Config) -> str needs { std.sys.Env, std.sys.Stdio } {
     if cfg.llm.api_key_env.is_empty() {
+        // A local server (Ollama) needs no key; a remote one almost always does.
+        if cfg.llm.base_url.starts_with("https://") {
+            std.sys.Stdio.eprintln("paraclet: warning: no api_key_env in [llm], requests to ${paraclet.app.host_of(cfg.llm.base_url)} go out without an API key")
+        }
         return ""
     }
     let key = (std.sys.Env.var(cfg.llm.api_key_env) ?? "").trim()

@@ -29,6 +29,12 @@ model = "anthropic/claude-sonnet-4.5"
 then export the key in your shell: `export OPENROUTER_API_KEY=...`. A key
 written in plain text in the file (`api_key = ...`) is refused at startup.
 
+An `HTTP 401` from the API (OpenRouter says "No cookie auth credentials
+found") means no key reached it. Either `api_key_env` is missing, or the
+variable isn't exported in the shell that starts Paraclet. A tmux pane
+opened before your `export` doesn't have it. `paraclet check` shows which
+of the two it is.
+
 Every option is described in [Configuration](configuration.md).
 
 ## 2. Write the engagement file

@@ -45,6 +45,14 @@ test "plaintext api key is refused" {
     assert error_of("[llm]\napi_key = \"sk-123\"\n").contains("api_key_env")
 }
 
+test "a key pasted into api_key_env is refused without being repeated" {
+    let err = error_of("[llm]\napi_key_env = \"sk-or-v1-0123abcd\"\n")
+    assert err.contains("NAME of an environment variable")
+    assert !err.contains("sk-or-v1")
+    assert is_env_name("OPENROUTER_API_KEY") && is_env_name("_k1")
+    assert !is_env_name("") && !is_env_name("1KEY") && !is_env_name("MY-KEY") && !is_env_name("sk or")
+}
+
 test "paths are resolved" {
     let cfg = parse_ok("[context]\nengagement_path = \"~/htb/box.md\"\n[journal]\npath = \"logs/run.jsonl\"\n")?
     assert cfg.context.engagement_path == "/home/op/htb/box.md"

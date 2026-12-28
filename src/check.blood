@@ -73,7 +73,9 @@ pub fn run(cfg: paraclet.config.Config, path: str) -> u8 needs { std.sys.Env, st
     }
     let key = paraclet.api_key(cfg)
     if !cfg.llm.api_key_env.is_empty() {
-        line(!key.is_empty() || !cfg.llm.base_url.starts_with("https://"), "API key", if key.is_empty() { "variable ${cfg.llm.api_key_env} is empty or missing" } else { "read from ${cfg.llm.api_key_env}" })
+        line(!key.is_empty() || !cfg.llm.base_url.starts_with("https://"), "API key", if key.is_empty() { "variable ${cfg.llm.api_key_env} is empty or not exported in this shell" } else { "read from ${cfg.llm.api_key_env}" })
+    } else if cfg.llm.base_url.starts_with("https://") {
+        line(false, "API key", "none: set api_key_env in [llm] to the name of the variable that holds it")
     }
     match try paraclet.llm.probe_models(cfg.llm.base_url, key, cfg.llm.curl, cfg.llm.connect_timeout_secs) {
         .Ok(r) => {

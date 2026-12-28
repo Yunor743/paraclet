@@ -68,5 +68,7 @@ test "trailer and status classification" {
     assert status_error(429, "", 3).retryable && status_error(429, "", 3).retry_after_ms == 3000
     assert status_error(503, "", 0).retryable
     assert !status_error(401, "", 0).retryable
+    assert status_error(401, "{}", 0).msg.contains("api_key_env")
+    assert !status_error(404, "{}", 0).msg.contains("api_key_env")
     assert curl_exit_retryable(7) && !curl_exit_retryable(1)
 }
