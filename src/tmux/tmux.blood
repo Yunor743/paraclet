@@ -90,6 +90,8 @@ pub fn Tmux.describe(t: Tmux) -> str {
 
 priv fn Tmux.command(t: Tmux, args: Vec<str>) -> std.sys.Command {
     let cmd = std.sys.command(t.program)
+    // -u : sortie en UTF-8 quelle que soit la locale (sinon les accents deviennent `_`).
+    std.sys.arg(mut cmd, "-u")
     for a in t.server_args() {
         std.sys.arg(mut cmd, a)
     }
@@ -175,6 +177,7 @@ pub fn parse_version(s: str) -> Option<(u64, u64)> {
 /// de l'humain n'est jamais redimensionné.
 pub fn Tmux.control_command(t: Tmux, session_id: str, read_only: bool) -> std.sys.Command {
     let cmd = std.sys.command(t.program)
+    std.sys.arg(mut cmd, "-u")
     for a in t.server_args() {
         std.sys.arg(mut cmd, a)
     }
@@ -187,8 +190,12 @@ pub fn Tmux.control_command(t: Tmux, session_id: str, read_only: bool) -> std.sy
     cmd
 }
 
+/// Séparateur des champs des formats `-F`. Une tabulation serait plus naturelle,
+/// mais tmux la remplace par `_` en locale C : il faut un séparateur imprimable.
+pub const SEP: str = "|=|"
+
 /// Format de `list-sessions`.
-pub const SESSION_FORMAT: str = "#{session_id}\t#{session_name}"
+pub const SESSION_FORMAT: str = "#{session_id}|=|#{session_name}"
 
 pub struct Session {
     id: str
@@ -198,11 +205,11 @@ pub struct Session {
 pub fn parse_sessions(out: str) -> Vec<Session> {
     let v = []
     for line in out.lines() {
-        let f = line.split("\t")
+        let f = line.split(paraclet.tmux.SEP)
         if f.len() >= 2 && f[0].starts_with("$") {
             let name = f[1].clone()
             for i in 2..f.len() {
-                name.push("\t")
+                name.push(paraclet.tmux.SEP)
                 name.push(f[i])
             }
             v.push(Session { id: f[0].clone(), name })

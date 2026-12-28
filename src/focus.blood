@@ -3,8 +3,8 @@
 /// et chronologie de ses déplacements entre panes.
 namespace paraclet.focus
 
-/// Champs séparés par des tabulations, dans l'ordre de `Client`.
-pub const LIST_CLIENTS_FORMAT: str = "#{client_name}\t#{client_tty}\t#{client_control_mode}\t#{client_activity}\t#{session_id}\t#{session_name}\t#{window_id}\t#{window_index}\t#{window_name}\t#{pane_id}\t#{pane_current_command}\t#{pane_current_path}"
+/// Champs séparés par `paraclet.tmux.SEP`, dans l’ordre de `Client`.
+pub const LIST_CLIENTS_FORMAT: str = "#{client_name}|=|#{client_tty}|=|#{client_control_mode}|=|#{client_activity}|=|#{session_id}|=|#{session_name}|=|#{window_id}|=|#{window_index}|=|#{window_name}|=|#{pane_id}|=|#{pane_current_command}|=|#{pane_current_path}"
 
 pub struct Client {
     name: str
@@ -25,14 +25,14 @@ pub struct Client {
 pub fn parse_clients(output: str) -> Vec<Client> {
     let out = []
     for line in output.lines() {
-        let f = line.split("\t")
+        let f = line.split(paraclet.tmux.SEP)
         if f.len() < 12 {
             continue
         }
         // Le chemin, dernier champ, peut lui-même contenir une tabulation.
         let path = f[11].clone()
         for i in 12..f.len() {
-            path.push("\t")
+            path.push(paraclet.tmux.SEP)
             path.push(f[i])
         }
         out.push(Client {

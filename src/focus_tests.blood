@@ -1,6 +1,6 @@
 namespace paraclet.focus
 
-priv const SAMPLE: str = "/dev/pts/3\t/dev/pts/3\t0\t1700000100\t$0\trecon\t@1\t1\tnmap\t%3\tnmap\t/home/op\n/dev/pts/9\t/dev/pts/9\t1\t1700000200\t$0\trecon\t@0\t0\tbash\t%0\tbash\t/home/op\nclient-2\t/dev/pts/5\t0\t1700000150\t$1\tweb\t@4\t2\tffuf\t%7\tffuf\t/srv/a\tb\nmalformed line\n"
+priv const SAMPLE: str = "/dev/pts/3|=|/dev/pts/3|=|0|=|1700000100|=|$0|=|recon|=|@1|=|1|=|nmap|=|%3|=|nmap|=|/home/op\n/dev/pts/9|=|/dev/pts/9|=|1|=|1700000200|=|$0|=|recon|=|@0|=|0|=|bash|=|%0|=|bash|=|/home/op\nclient-2|=|/dev/pts/5|=|0|=|1700000150|=|$1|=|web|=|@4|=|2|=|ffuf|=|%7|=|ffuf|=|/srv/a|=|b\nmalformed line\n"
 
 test "parse list-clients output" {
     let cs = parse_clients(SAMPLE)
@@ -8,7 +8,7 @@ test "parse list-clients output" {
     assert cs[0].name == "/dev/pts/3" && !cs[0].control && cs[0].activity == 1700000100
     assert cs[1].control
     assert cs[2].pane_id == "%7" && cs[2].window_index == 2
-    assert cs[2].path == "/srv/a\tb"
+    assert cs[2].path == "/srv/a|=|b"
 }
 
 test "human client excludes control clients" {
