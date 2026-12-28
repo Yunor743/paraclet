@@ -9,6 +9,7 @@
 - [Engagement file](engagement.md)
 - [Shell marks (OSC 133)](shell.md)
 - [Web UI](web-ui.md)
+- [Brain and introspection](brain.md)
 - [How it works](how-it-works.md)
 - [Security and privacy](security.md)
 - [Known limitations](limitations.md)

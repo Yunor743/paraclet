@@ -1,15 +1,13 @@
 # Engagement file
 
-The engagement file is free text (Markdown works well) that Paraclet puts
-**at the top** of every message sent to the model. Think of it as your
-mission letter: what you are allowed to touch, what you are looking for,
-and what you have already figured out.
+Free text (Markdown works well) placed **at the top** of every message to the
+model: your mission letter.
 
 ```console
 $ paraclet -e engagement.md
 ```
 
-or once and for all in the config:
+or in the config:
 
 ```toml
 [context]
@@ -18,17 +16,15 @@ engagement_path = "~/audits/lantern/engagement.md"
 
 ## What to put in it
 
-- **The scope**, as precisely as you can: addresses, ranges, domain names,
-  and what is explicitly forbidden. The system prompt asks the model to never
-  suggest anything out of scope and to flag it under WARNING.
+- **The scope**, precisely: addresses, ranges, domains, and what is
+  forbidden. The model is told to suggest nothing out of scope and to flag
+  it under WARNING.
 - **The goals**: flags, accounts, data to reach.
 - **The constraints**: no denial of service, brute force limits, time
   windows, VPN address.
-- **Your notes**: what you already saw or ruled out, so it is not suggested
-  to you again.
+- **Your notes**: what you already saw or ruled out.
 
-A full example ships with the repository:
-[`engagement.example.md`](https://github.com/Yunor743/paraclet/blob/main/engagement.example.md).
+Full example: [`engagement.example.md`](https://github.com/Yunor743/paraclet/blob/main/engagement.example.md).
 
 ```markdown
 # Engagement: Lantern (Hack The Box)
@@ -42,24 +38,17 @@ A full example ships with the repository:
 2. root.txt
 ```
 
-## Live reload
+## Live reload and size
 
-Paraclet reads the file again every two seconds. A change is picked up by the
-next trigger and shows up in the feed of the web UI. If the file becomes
-unreadable, the previous content is kept and the error is reported once.
+The file is read again every two seconds; a change reaches the next trigger
+and the web UI's feed. If it becomes unreadable, the previous content is kept
+and the error reported once. It takes about 18% of the message budget (more
+when other sections leave room) and is cut in the middle when too long.
 
-## Size and redaction
-
-The file counts toward the message budget (about 18% by default, more when
-the other sections leave room). A file that is too long gets cut in the
-middle.
-
-It goes through **redaction** like everything else: a password written in
-your notes (`password: Winter2024!`) is sent masked. It stays readable in
-plain text in the Engagement tab of the local web UI.
+It is **redacted** like everything else: `password: Winter2024!` is sent
+masked, though the local web UI's Engagement tab shows it in clear.
 
 ## Without an engagement file
 
-Paraclet still works, but the model doesn't know the scope: the section is
-replaced with "no engagement file: scope unknown, be careful".
-`paraclet check` reminds you about it.
+Paraclet still works, but the model doesn't know the scope ("no engagement
+file: scope unknown, be careful"), and `paraclet check` reminds you.

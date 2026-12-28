@@ -4,21 +4,14 @@
 
 <p class="tagline">The one you call to your side.</p>
 
-Paraclet stands behind you while you work on a pentest or a CTF. It watches
-your tmux session **read-only**, follows what you are doing (the terminal you
-are looking at, the commands that finish, what they print) and, at the right
-moment, asks a language model what an experienced pentester would do next.
+Paraclet stands behind you during a pentest or a CTF. It watches your tmux
+session **read-only**, follows what you do and, at the right moment, asks a
+language model what an experienced pentester would do next. Its advice shows
+up **on its standard output** and **in a local web UI**
+(`http://127.0.0.1:6660`).
 
-Its advice shows up in two places:
-
-- **on its standard output**, in a pane next to yours: context, hypothesis,
-  next steps with the exact commands, and things to watch out for;
-- **in a local web UI** (`http://127.0.0.1:6660`), where findings, past
-  analyses, terminals and your own path are easier to browse than in a
-  terminal.
-
-It never types anything for you. It can't: only read-only tmux commands are
-allowed, and the code checks that before running anything.
+It never types anything for you, and it can't: only read-only tmux commands
+are allowed, checked by the code.
 
 ## In one minute
 
@@ -39,18 +32,16 @@ WARNING: 10.10.12.7 is out of scope.
 
 ## What it does
 
-- It attaches to every tmux session through a **control client** (`tmux -C`)
-  that never changes the size or the state of your windows.
-- It **rebuilds the text** of each pane and **finds the commands** using the
-  OSC 133 marks from your shell, or a prompt regex when there are none.
-- It follows **your focus**: which pane you are looking at, and for how long.
-- It **decides when to speak**: a command finished and the pane went quiet,
-  you settled on a new pane, a notable pattern showed up (`[+]`, `password`,
-  `flag{`...), or you asked for it from the web UI.
-- It **masks secrets** (passwords, hashes, tokens, keys) before anything is
-  sent to the model, using stable placeholders like `<SECRET_N>`.
-- It **keeps the list of findings** reported by the model, without
-  duplicates, each with its severity, target, evidence and suggested action.
+- Attaches to every tmux session through a **control client** (`tmux -C`)
+  that never resizes or changes your windows.
+- **Finds the commands** in each pane, from your shell's OSC 133 marks or a
+  prompt regex, and follows **your focus**.
+- **Speaks when it matters**: a command finished, you settled on a pane, a
+  notable pattern showed up (`[+]`, `password`, `flag{`...), or you asked.
+- **Masks secrets** before anything reaches the model (`<SECRET_N>`).
+- **Keeps the findings**, without duplicates, with your verdicts and notes.
+- **Keeps a brain**: its own notes, which it learns from and thinks over
+  when you leave it a quiet moment.
 
 ## Where to go next
 
@@ -59,6 +50,7 @@ WARNING: 10.10.12.7 is out of scope.
 - [Installation](installation.md): Nix, static binary, from source.
 - [Getting started](getting-started.md): first run, choosing a model,
   commands.
+- [Brain and introspection](brain.md): Paraclet's notes, learning and hypotheses.
 - [Security and privacy](security.md): what is sent to the model, and what
   never is.
 

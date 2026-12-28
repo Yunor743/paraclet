@@ -28,11 +28,22 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    or the web snapshot.
 4. **Web UI.** No `innerHTML` with data (it comes from the audited targets),
    no outside resources (CSP `default-src 'none'`), `Host` header check,
-   `X-Paraclet` header on the POST. The server only reads a snapshot and
-   counts analysis requests.
-5. **No Blood TLS.** HTTP goes through curl: Blood's authors say its TLS stack
+   `X-Paraclet` header on every POST. The server reads snapshots and queues
+   actions (analyze, verdict, note, severity, think) for the main loop; none
+   of them reaches tmux.
+5. **What reaches the disk is redacted and private.** The engagement folder
+   (`src/app/save.blood`) and the brain's vault (`src/app/brain.blood`) only
+   hold redacted text, mode 600, written through a temporary file and a
+   rename (or appended, for the journals). The model writes the vault only
+   through the checked `brain` block: `paraclet.brain.safe_path` keeps paths
+   inside it, nothing is deleted.
+6. **Background work never starves the analyses**, and its "something new?"
+   marks (`learn_mark`, `introspect_mark`) only count knowledge, never a
+   counter a thought moves on, or learning and introspection set each other
+   off.
+7. **No Blood TLS.** HTTP goes through curl: Blood's authors say its TLS stack
    is unaudited.
-6. **Paraclet's own pane** (`$TMUX_PANE`) is never watched, otherwise its
+8. **Paraclet's own pane** (`$TMUX_PANE`) is never watched, otherwise its
    advice feeds back into new analyses.
 
 ## Commands
@@ -73,7 +84,9 @@ dependencies, the flake or `web/` change.
   change goes into `docs/src/` (and into `config.example.toml` for a key).
 - **Tests next to the code** (`foo_tests.blood`). Pure logic is tested
   without the system (injected clock in `trigger.blood`, pure functions in
-  `context.blood`, `findings.blood`, `web/server.blood`).
+  `context.blood`, `findings.blood`, `brain.blood`, `app/save.blood`,
+  `web/server.blood`). `scripts/mock-llm.sh` also answers the learning and
+  introspection prompts, so `scripts/e2e.sh` covers the brain end to end.
 
 ## Tests that touch the system
 

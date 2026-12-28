@@ -11,6 +11,10 @@ and findings show up on its standard output and in a local web UI at
 `http://127.0.0.1:6660`. It never types anything for you, and it masks
 secrets before anything is sent to the model.
 
+It also keeps its own notes on the engagement, an Obsidian-style vault, and
+when you step away it rereads everything and proposes attack paths you may
+have missed. You rule each finding a true or false positive, and it listens.
+
 ## Run it
 
 With Nix:
@@ -38,5 +42,6 @@ that is Ollama running locally with `qwen2.5-coder:14b`.
 ## Documentation
 
 Everything else lives at **<https://yunor743.github.io/paraclet/>**:
-installation, configuration, shell marks, web UI, security and development.
+installation, configuration, shell marks, web UI, the brain, security and
+development.
 The sources of the documentation are in [`docs/`](docs/src).

@@ -1,9 +1,8 @@
 # Shell marks (OSC 133)
 
-**OSC 133** marks are invisible sequences a shell prints around its prompt
-and around each command. Many terminals already use them (jumping between
-commands, showing their status). For Paraclet, they mark out each command
-with no guesswork:
+**OSC 133** marks are invisible sequences your shell prints around the prompt
+and each command. tmux passes them through, and Paraclet reads them to mark
+out each command with no guesswork:
 
 | Mark | When | What Paraclet gets from it |
 |---|---|---|
@@ -12,12 +11,9 @@ with no guesswork:
 | `133;C` | the command starts | where the output starts; `cmdline_url=` gives the exact command |
 | `133;D;code` | the command is done | the **exit code** |
 
-They go through tmux without being displayed: Paraclet reads them in the raw
-output of each pane.
-
 ## zsh
 
-At the end of `~/.zshrc` (after your prompt is set):
+At the end of `~/.zshrc`, after your prompt is set:
 
 ```zsh
 # OSC 133 marks for Paraclet.
@@ -40,10 +36,8 @@ add-zsh-hook preexec _paraclet_preexec
 PS1="${PS1}%{"$'\e]133;B\a'"%}"
 ```
 
-`precmd` has to read `$?` before any other command runs. If you have other
-`precmd` hooks, `_paraclet_precmd` must come first: `add-zsh-hook` appends it
-at the end, so either put these lines before your other hooks, or add it with
-`precmd_functions=(_paraclet_precmd $precmd_functions)`.
+`_paraclet_precmd` must run before your other `precmd` hooks to read `$?`:
+put these lines first, or use `precmd_functions=(_paraclet_precmd $precmd_functions)`.
 
 ## bash
 
@@ -60,15 +54,13 @@ PS1="${PS1}"'\[\e]133;B\a\]'
 PS0=$'\e]133;C\a'
 ```
 
-`_paraclet_prompt` goes **first** in `PROMPT_COMMAND` so it reads the exit
-code before another command overwrites it. bash doesn't hand the command to
-`PS0`, so Paraclet rebuilds it from the text typed after the B mark.
-
-Both snippets were tested with zsh 5.9 and bash 5.3.
+`_paraclet_prompt` comes **first** so it reads the exit code untouched. bash
+doesn't give `PS0` the command, so Paraclet rebuilds it from what was typed
+after the B mark. Both snippets were tested with zsh 5.9 and bash 5.3.
 
 ## Check that it works
 
-In a pane, type a command or two, then:
+Type a command or two in a pane, then:
 
 ```console
 $ paraclet state --settle 3
@@ -79,14 +71,12 @@ $ paraclet state --settle 3
    14:02:04 exit 0 · echo ok
 ```
 
-`detection: osc133` means the marks are seen. `regex` means Paraclet is using
-the prompt regex fallback (marks only show up after the first command run
-since Paraclet started).
+`osc133`: the marks are seen. `regex`: the fallback is in use (marks only
+show up from the first command after Paraclet started).
 
 ## Without marks
 
-The fallback recognizes a prompt line with
-[`prompt_regex`](configuration.md#state): the text after the prompt is the
-command, and the output runs until the next prompt. It is less reliable (an
-output line that looks like a prompt fools it) and the exit code is unknown.
-If your prompt is unusual, adjust the regex or, better, turn on the marks.
+The fallback spots prompt lines with [`prompt_regex`](configuration.md#state):
+the text after the prompt is the command, the output runs to the next
+prompt. A prompt-like output line fools it and there is no exit code. Adjust
+the regex for an unusual prompt, or better, turn on the marks.

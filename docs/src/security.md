@@ -1,57 +1,46 @@
 # Security and privacy
 
-Paraclet watches pentest terminals: they hold credentials, hashes and client
-data. It is built to **change nothing** and to **send the model only what it
-needs, with secrets masked**.
+Pentest terminals hold credentials, hashes and client data. Paraclet
+**changes nothing** and **sends the model only what it needs, secrets
+masked**.
 
 ## Read-only, enforced by the code
 
-Paraclet **never** sends keys or commands that change the state of tmux: no
-`send-keys`, no `pipe-pane`, no `kill-*`, no `select-*`, no `resize-*`.
+Paraclet never sends tmux anything that changes its state (`send-keys`,
+`pipe-pane`, `kill-*`, `select-*`, `resize-*`...).
 
-- Every tmux command goes through an **allowlist** checked before it runs:
-  `list-sessions`, `list-windows`, `list-panes`, `list-clients`,
-  `capture-pane`, `display-message`, `show-options`, `show-window-options`.
-  `capture-pane` and `display-message` are only accepted with `-p` (output
-  to stdout, nothing written into tmux). An argument ending in `;` (which
-  would chain a second command), the `-I` option of `display-message` (which
-  writes into a pane) and `#(...)` in a format (which runs a shell) are
-  refused.
-- Control clients attach with `ignore-size`: they never resize your windows.
-  Nothing is written to their input.
-- The web UI has a single action: asking for an analysis. It cannot run
-  anything.
+- Every tmux command is checked against an **allowlist**: `list-sessions`,
+  `list-windows`, `list-panes`, `list-clients`, `capture-pane`,
+  `display-message`, `show-options`, `show-window-options`. `capture-pane`
+  and `display-message` need `-p`. Refused: an argument ending in `;` (a
+  chained command), `display-message -I` (writes into a pane), `#(...)` in a
+  format (runs a shell).
+- Control clients attach with `ignore-size` and nothing is written to them.
+- The web UI's actions (analyze, think, verdicts, notes, severity) never
+  reach tmux.
 
-The model suggests commands; you decide whether to type them.
-
-Its answer is filtered before it reaches your terminal: control characters
-(escape sequences) are removed. A booby-trapped target output that pushes the
-model into printing, say, an OSC 52 sequence (writing to your clipboard)
-cannot drive your terminal.
+The model suggests; you decide what to type. Its answer is stripped of
+control characters, so a booby-trapped output that makes it print, say, an
+OSC 52 sequence (clipboard write) cannot drive your terminal.
 
 ## What is sent to the model
 
-On each call, and only then: the system prompt, and a message with the
-engagement, the visible screen of the watched pane, its recent commands and
-their output, your recent path, a few lines from the other panes, the
-previous analyses and the known findings (details in
-[How it works](how-it-works.md#building-the-context)).
+Only on a call: the system prompt, then the engagement, the watched pane's
+screen, recent commands and output, your recent path, a few lines from other
+panes, previous analyses, findings with your verdicts and notes, and the
+brain's notes ([details](how-it-works.md#building-the-context)).
 
 - `paraclet prompt` prints **exactly** that message, without sending it.
-- `--dry-run` prints it on every trigger, without sending anything.
-- `--journal` keeps a (redacted) copy of it next to each answer.
+- `--dry-run` prints it on every trigger, sending nothing.
+- `--journal` keeps a redacted copy next to each answer.
 
 With a local model (Ollama, llama.cpp, vLLM), nothing leaves your machine.
 
 ## Secret redaction
 
-Before sending, every part of the message goes through a set of patterns.
-Each distinct value becomes a **stable** placeholder for the whole session:
-`<SECRET_1>`, `<SECRET_2>`... The model can still reason ("the same password
-is reused on SSH") without ever seeing the value, and it is asked to reuse
-the placeholders as they are in its commands.
-
-Built-in patterns:
+Each distinct secret becomes a placeholder **stable** for the session
+(`<SECRET_1>`, `<SECRET_2>`...): the model can still see that a password is
+reused, never its value.
 
 | Pattern | Masked example |
 |---|---|
@@ -70,7 +59,7 @@ Built-in patterns:
 | Password options | `--password x`, `-p 'x'` (with a user, never a port list) |
 | Assignments | `PASS=...`, `DB_PASSWORD="..."`, `api_key: ...`, `token=...` |
 
-You can add your own (client name, internal domain names):
+Add your own (client name, internal domains):
 
 ```toml
 [[redact.patterns]]
@@ -78,60 +67,52 @@ name = "client"
 regex = '(?i)\bacme[-_ ]?corp\b'
 ```
 
-A last pass masks, anywhere in the message, any value already recognized
-elsewhere: a password seen in a command is also masked in an output where no
-pattern would have caught it. When a whole PEM key is masked, each of its
-lines is remembered too, so a piece of it still on screen is masked as well.
-Session, window and command names are redacted too, since a client name often
-shows up there.
+A last pass masks any value already recognized wherever it appears, and
+remembers each line of a masked PEM key. Session, window and command names
+are redacted too. `--no-redact` turns it all off (CTF only); Paraclet says so
+at startup.
 
-`--no-redact` turns all of this off (for a CTF with nothing at stake);
-Paraclet says so at startup.
-
-Redaction is a **best effort**, not a guarantee: a secret with no recognizable
-context (a bare `admin:Winter2024`, a key in a format the patterns don't
-know) can get through. For a sensitive engagement, prefer a local model and
-check with `paraclet prompt`. See also [Known limitations](limitations.md).
+It is a **best effort**: a secret with no recognizable context (a bare
+`admin:Winter2024`, an unknown key format) can get through. For a sensitive
+engagement, use a local model and check with `paraclet prompt`
+([limitations](limitations.md)).
 
 ## The API key
 
-- Never in the config file: `api_key = ...` is refused at startup. Only the
-  **name** of the environment variable goes there (`api_key_env`).
-- Never on a process command line: curl gets its configuration (URL,
-  headers, body) on its standard input, and `-q` keeps it from reading your
-  `~/.curlrc`.
+- Never in the config file: `api_key = ...` is refused; only the variable's
+  **name** goes there (`api_key_env`).
+- Never on a command line: curl reads URL, headers and body on its standard
+  input, and `-q` ignores your `~/.curlrc`.
 - Never in the journals or the web UI.
 
 ## The web UI
 
-It listens on `127.0.0.1` and shows your terminals **in clear text**. Its
-protections (a `Host` header check against DNS rebinding, a required header
-against CSRF, a strict CSP, data inserted as text) are detailed in
-[Web UI](web-ui.md#security). On a shared machine, any local user can reach
-`127.0.0.1:6660`: turn it off (`--no-web`) if that is a problem.
+It listens on `127.0.0.1` and shows your terminals **in clear text**; its
+protections are in [Web UI](web-ui.md#security). On a shared machine any
+local user can reach it: `--no-web` if that is a problem.
 
-## The journal
+## The journal and the engagement folder
 
-`--journal` writes, for each analysis, the **redacted** context that was sent
-and the answer; for each finding, its details. Secrets are not in it in
-clear text, but the journal holds audit data: keep it with the rest of your
-engagement files.
+`--journal` and `paraclet.save/` ([Stopping and resuming](getting-started.md#stopping-and-resuming))
+hold redacted data only: commands and outputs are redacted before they are
+written. Files are mode 600; `engagement.json` and `run.json` are replaced
+through a temporary file and a rename, and the journals only grow, so a
+crash never leaves them half written. It is still audit data: don't commit
+it.
 
-## The engagement folder
+## The brain
 
-`paraclet.save/` (see [Stopping and resuming](getting-started.md#stopping-and-resuming))
-holds the findings, the analyses and the commands typed. Commands and their
-output go through the same redaction as the context sent to the model before
-they are written, so a secret typed in a terminal ends up there as
-`<SECRET_1>`. Its files are readable by you only (mode 600); `engagement.json`
-and `run.json` are written through a temporary file and a rename, and the
-journals only grow, so a crash never leaves them half written. It still
-holds audit data: don't commit it.
+The vault in `paraclet.save/brain/` ([Brain and introspection](brain.md)) is
+written **only by the model**, through a block Paraclet checks: paths stay
+inside the vault, markdown only, nothing deleted. Its text is redacted and
+its files are mode 600. Learning and introspection send the engagement, the
+findings, your verdicts and notes, earlier recaps and the vault, redacted,
+and no terminal content beyond what analyses send (commands and exit codes,
+no screens).
 
 ## Dependencies
 
 - **tmux** and **curl**: well-proven system tools.
-- **Blood** 0.0.25: a pre-alpha language. Paraclet uses neither its
-  cryptography nor its TLS (unaudited according to its authors). The `regex`
-  and `toml` packages are pinned by hash (`package.lock`) and checked again
-  at build time.
+- **Blood** 0.0.25: pre-alpha. Paraclet uses neither its cryptography nor its
+  TLS (unaudited according to its authors). The `regex` and `toml` packages
+  are pinned by hash (`package.lock`) and checked at build time.

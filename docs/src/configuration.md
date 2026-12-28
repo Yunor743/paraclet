@@ -1,19 +1,17 @@
 # Configuration
 
-One TOML file, looked up at `$XDG_CONFIG_HOME/paraclet/config.toml` (or
-`~/.config/paraclet/config.toml`), or given with `-c`. Every key is optional.
-An **unknown key is an error**, so a typo never goes unnoticed. Relative
-paths are resolved from the folder of the file, and `~` from your home.
+One TOML file: `$XDG_CONFIG_HOME/paraclet/config.toml` (or
+`~/.config/paraclet/config.toml`), or `-c FILE`. Every key is optional, an
+**unknown key is an error**, relative paths start from the file's folder
+and `~` is your home.
 
-`paraclet init` writes that file for you, with every key commented out next
-to its default value. It is the same text as
-[`config.example.toml`](https://github.com/Yunor743/paraclet/blob/main/config.example.toml)
-in the repository. It never replaces an existing file unless you add
-`--force`, and `-c FILE` writes it somewhere else.
+`paraclet init` writes it with every key commented out next to its default
+(the text of
+[`config.example.toml`](https://github.com/Yunor743/paraclet/blob/main/config.example.toml));
+it never replaces a file unless you add `--force`.
 
 Command line options win over the file: `-e`, `-m`, `-t`, `-L`, `-S`,
-`--port`, `--journal`. `-L` also clears a `socket_path` from the file, and
-`-S` clears a `socket_name`.
+`--port`, `--journal`. `-L` clears a `socket_path`, `-S` a `socket_name`.
 
 ## `[tmux]`
 
@@ -28,12 +26,10 @@ Command line options win over the file: `-e`, `-m`, `-t`, `-L`, `-S`,
 | `reconnect_max_ms` | `30000` | Longest delay (exponential backoff). |
 | `reconcile_secs` | `15` | Periodic re-read of the sessions, as a safety net. |
 
-**Why `read_only_client = false`?** When a control client is the only client
-attached, tmux picks it as the "current client" for commands run from outside
-tmux. With the `read-only` flag, your own scripts (`tmux send-keys ...`)
-would then fail with "client is read-only". Paraclet **never** writes to its
-control clients anyway, and only runs read commands (see
-[Security](security.md)).
+**Why `read_only_client = false`?** When a control client is the only one
+attached, tmux uses it for commands run from outside tmux, and with the
+`read-only` flag your own `tmux send-keys ...` would fail. Paraclet
+**never** writes to its control clients anyway (see [Security](security.md)).
 
 ## `[state]`
 
@@ -127,14 +123,12 @@ Examples of `base_url`: Ollama `http://127.0.0.1:11434/v1`, llama.cpp
 `http://127.0.0.1:8080/v1`, vLLM `http://127.0.0.1:8000/v1`, OpenRouter
 `https://openrouter.ai/api/v1`.
 
-**The gate.** With `gate_model`, every trigger (except a manual request)
-first goes through this small model, which answers
-`{"significant": true|false}`. The advisor is only called when there is
-something new. If the gate fails, the advisor is called anyway.
+**The gate.** With `gate_model`, every trigger except a manual one first asks
+this small model whether anything is new (`{"significant": true|false}`);
+the advisor is only called if so, or if the gate fails.
 
 **The system prompt.** If you replace it, keep the answer format (the four
-sections and the final ```` ```paraclet ```` block): that is what feeds the
-findings.
+sections and the final ```` ```paraclet ```` block): it feeds the findings.
 
 ## `[web]`
 
@@ -142,7 +136,7 @@ findings.
 |---|---|---|
 | `enabled` | `true` | Web UI. `--no-web` turns it off. |
 | `bind` | `127.0.0.1` | Listen address. Don't expose the UI to the network. |
-| `port` | `6660` | First port tried. `--port` overrides it. When it is taken (another Paraclet watching another session, or another user), the next free one is used: 6661, 6662... up to 20 tries, skipping the ports browsers refuse (6665 to 6669 are IRC ports). The startup line gives the address in use. |
+| `port` | `6660` | First port tried; `--port` overrides it. If taken, the next free one (up to 20 tries, skipping 6665 to 6669, which browsers refuse). The startup line gives the address. |
 
 ## `[journal]`
 
@@ -150,7 +144,22 @@ findings.
 |---|---|---|
 | `path` | `""` | JSON Lines journal. Empty: no journal. |
 
-Each line is an object `{"type": "analysis", ...}` (trigger, pane, the
-**redacted** context that was sent, the answer, the findings) or
-`{"type": "finding", ...}`. Analyses skipped by the gate and dry runs are
-logged too. This is the audit trail of what Paraclet sent and received.
+One line per analysis (trigger, pane, the **redacted** context sent, the
+answer, the findings), including gate skips and dry runs, and per finding:
+the audit trail of what Paraclet sent and received.
+
+## `[brain]`
+
+See [Brain and introspection](brain.md).
+
+| Key | Default | Role |
+|---|---|---|
+| `enabled` | `true` | Keep and read the vault (needs the engagement folder). |
+| `mode` | `"idle"` | When learning and introspection run: `"idle"` (after `idle_minutes` without activity), `"scheduled"` (at their intervals anyway) or `"off"`. |
+| `model` | `""` | Model for this background work. Empty: the `[llm]` model. |
+| `parallel` | `true` | Next to the analyses. `false`: only when no analysis runs (kinder to a small local model). |
+| `idle_minutes` | `5.0` | Inactivity (no command, no focus change) before `"idle"` work starts. |
+| `learn_every_minutes` | `30.0` | Shortest time between two learnings, and only if something is new. |
+| `introspect_every_minutes` | `60.0` | Same for introspections. |
+| `max_load` | `0.0` | Skip while the 1-minute load per CPU is above this. `0`: never skip. |
+| `max_tokens` | `2500` | Longest answer for this work. |

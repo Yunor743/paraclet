@@ -1,32 +1,19 @@
 # Installation
 
-At runtime, Paraclet needs:
-
-- **tmux 3.2 or newer** (control clients use `attach-session -f ignore-size`);
-- **curl**, which carries the requests to the model;
-- an **x86-64-v3** CPU (Intel Haswell, AMD Zen or newer), the default target
-  of the Blood compiler;
-- a model reachable through an OpenAI-compatible API (Ollama, llama.cpp,
-  vLLM, OpenRouter...), except for `paraclet state` and `paraclet prompt`.
+Paraclet needs **tmux 3.2+**, **curl**, an **x86-64-v3** CPU (Haswell, Zen
+or newer) and, except for `state` and `prompt`, a model behind an
+OpenAI-compatible API (Ollama, llama.cpp, vLLM, OpenRouter...).
 
 ## NixOS and Nix
 
-The repository is a flake. To try it without installing anything:
+The repository is a flake, packaged with tmux and curl in its `PATH`:
 
 ```console
-$ nix run github:Yunor743/paraclet -- --help
 $ nix run github:Yunor743/paraclet -- -e engagement.md
-```
-
-The package is wrapped with tmux and curl in its `PATH`. To install it in
-your profile:
-
-```console
 $ nix profile install github:Yunor743/paraclet
 ```
 
-Or in your NixOS (or Home Manager) configuration, by adding the flake to your
-inputs:
+Or in a NixOS (or Home Manager) configuration:
 
 ```nix
 {
@@ -45,13 +32,11 @@ inputs:
 }
 ```
 
-The build runs fully offline in the Nix sandbox, tests included (see
-[Development](development.md)).
+The build runs offline in the Nix sandbox, tests included.
 
-## Other Linux distributions: static binary
+## Other distributions: static binary
 
-Each release ships an archive with a **static binary** (musl) that does not
-depend on any system library:
+Each release ships a static (musl) binary:
 
 ```console
 $ VERSION=0.1.1
@@ -62,35 +47,22 @@ $ tar -xzf paraclet-$VERSION-x86_64-linux.tar.gz
 $ install -m 755 paraclet-$VERSION-x86_64-linux/paraclet ~/.local/bin/
 ```
 
-Install tmux and curl with your distribution's package manager
-(`apt install tmux curl`, `dnf install tmux curl`, `pacman -S tmux curl`...).
-
-The archive also contains `config.example.toml`, `engagement.example.md` and
-the license of the fonts embedded in the web UI.
-
-To build this archive yourself (from any machine with Nix):
-
-```console
-$ nix build github:Yunor743/paraclet#release
-$ ls result/
-paraclet-0.1.1-x86_64-linux.tar.gz  paraclet-0.1.1-x86_64-linux.tar.gz.sha256
-```
+Install tmux and curl with your package manager. The archive also holds
+`config.example.toml`, `engagement.example.md` and the fonts' license. To
+build it yourself: `nix build github:Yunor743/paraclet#release`.
 
 ## From source
-
-With Nix, the development shell brings everything (Blood toolchain, Clang,
-tmux, curl, socat, mdBook):
 
 ```console
 $ git clone https://github.com/Yunor743/paraclet
 $ cd paraclet
 $ nix develop
 $ blood build -o paraclet
-$ ./paraclet --version
 ```
 
-Without Nix, install the Blood 0.0.25 toolchain (see
-[blood-lang.org](https://blood-lang.org)) and Clang 16 or newer, then run
+The development shell brings the Blood toolchain, Clang, tmux, curl, socat
+and mdBook. Without Nix: the Blood 0.0.25 toolchain
+([blood-lang.org](https://blood-lang.org)), Clang 16+, then
 `blood pkg fetch && blood build -o paraclet`.
 
 ## Check your setup
