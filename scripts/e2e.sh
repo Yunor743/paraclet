@@ -50,7 +50,9 @@ pids+=($!)
 mkfifo "$work/stdin"
 sleep 600 >"$work/stdin" &
 pids+=($!)
-script -qfec "stty cols 160 rows 40; tmux -S '$sock' attach -t recon" /dev/null <"$work/stdin" >/dev/null 2>&1 &
+# CI runners have no usable TERM (unset or "dumb"), and tmux refuses to attach
+# to such a terminal: the simulated human always gets a real one.
+TERM=xterm-256color script -qfec "stty cols 160 rows 40; tmux -S '$sock' attach -t recon" /dev/null <"$work/stdin" >/dev/null 2>&1 &
 pids+=($!)
 
 cat >"$work/engagement.md" <<'EOF'
