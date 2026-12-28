@@ -1,0 +1,9 @@
+/// Paraclet : point d'entrée.
+namespace paraclet
+
+pub const VERSION: str = "0.1.0"
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("paraclet $VERSION")
+    0
+}

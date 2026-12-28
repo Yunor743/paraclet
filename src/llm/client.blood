@@ -1,0 +1,270 @@
+/// Client d'API compatible OpenAI (`/chat/completions`) : Ollama, llama.cpp,
+/// vLLM, OpenRouter… Streaming SSE, délais, reprises avec backoff et gestion
+/// des 429.
+///
+/// Le transport est confié à `curl` : la pile TLS de Blood est déclarée non
+/// auditée par ses auteurs. La configuration de la requête (URL, en-têtes, clé
+/// API, corps) passe par l'entrée standard de curl (`--config -`), jamais par
+/// ses arguments, visibles de tous dans `ps`.
+namespace paraclet.llm
+
+pub struct Msg {
+    role: str
+    content: str
+}
+
+pub fn Msg.system(content: str) -> Msg {
+    Msg { role: "system", content: content.clone() }
+}
+
+pub fn Msg.user(content: str) -> Msg {
+    Msg { role: "user", content: content.clone() }
+}
+
+/// Paramètres d'un appel.
+pub struct Call {
+    url: str
+    api_key: str = ""
+    model: str
+    messages: Vec<Msg>
+    stream: bool
+    temperature: f64
+    max_tokens: u64
+    connect_timeout_secs: u64
+    timeout_secs: u64
+    curl: str = "curl"
+}
+
+/// Échec d'un appel, avec ce qu'il faut pour décider d'une reprise.
+pub struct LlmError {
+    msg: str
+    retryable: bool = false
+    /// Délai demandé par le serveur (`Retry-After`), en millisecondes.
+    retry_after_ms: u64 = 0
+}
+
+impl std.Show for LlmError {
+    fn show(e: LlmError, mut s: str) {
+        s.push(e.msg)
+    }
+}
+
+/// Point d'entrée `/chat/completions` d'une URL de base.
+pub fn endpoint(base_url: str) -> str {
+    let b = base_url.trim()
+    while b.ends_with("/") {
+        b = paraclet.util.sub(b, 0, b.len() - 1)
+    }
+    if b.ends_with("/chat/completions") { b } else { "$b/chat/completions" }
+}
+
+/// Corps JSON de la requête.
+pub fn request_body(c: Call) -> str {
+    let out = "{\"model\":${paraclet.util.json_str(c.model)},\"messages\":["
+    for i in 0..c.messages.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        let m = c.messages[i].clone()
+        out.push("{\"role\":${paraclet.util.json_str(m.role)},\"content\":${paraclet.util.json_str(m.content)}}")
+    }
+    out.push("],\"stream\":${if c.stream { "true" } else { "false" }}")
+    out.push(",\"temperature\":${format_temperature(c.temperature)}")
+    out.push(",\"max_tokens\":${c.max_tokens}}")
+    out
+}
+
+/// Température avec deux décimales au plus, sans notation exponentielle.
+priv fn format_temperature(t: f64) -> str {
+    let hundredths = (t * 100.0 + 0.5).to_u64()
+    let frac = hundredths % 100
+    "${hundredths / 100}.${paraclet.util.two(frac)}"
+}
+
+/// Chaîne entre guillemets pour un fichier de configuration curl.
+pub fn curl_quote(s: str) -> str {
+    let out = "\""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            out.push("\\\\")
+        } else if c == '"' {
+            out.push("\\\"")
+        } else if c == '\n' {
+            out.push("\\n")
+        } else if c == '\r' {
+            out.push("\\r")
+        } else if c == '\t' {
+            out.push("\\t")
+        } else {
+            out.push(paraclet.util.sub(s, i, i + 1))
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// Marqueur ajouté par curl après le corps : statut HTTP et `Retry-After`.
+pub const STATUS_MARKER: str = "\n@@paraclet-status@@ "
+
+/// Configuration curl complète de l'appel, à écrire sur son entrée standard.
+pub fn curl_config(c: Call) -> str {
+    let lines: Vec<str> = [
+        "url = ${curl_quote(c.url)}",
+        "request = \"POST\"",
+        "header = \"Content-Type: application/json\"",
+        "header = \"User-Agent: paraclet/${paraclet.VERSION}\"",
+    ]
+    if c.stream {
+        lines.push("header = \"Accept: text/event-stream\"")
+    }
+    if !c.api_key.is_empty() {
+        lines.push("header = ${curl_quote("Authorization: Bearer ${c.api_key}")}")
+    }
+    lines.push("data-binary = ${curl_quote(request_body(c))}")
+    lines.push("silent")
+    lines.push("show-error")
+    lines.push("no-buffer")
+    lines.push("connect-timeout = ${std.num.max(c.connect_timeout_secs, 1)}")
+    // Délai d'inactivité : moins d'un octet par seconde pendant timeout_secs.
+    lines.push("speed-limit = 1")
+    lines.push("speed-time = ${std.num.max(c.timeout_secs, 5)}")
+    lines.push("write-out = ${curl_quote("${STATUS_MARKER}%{http_code} %header{retry-after}\n")}")
+    "${std.text.join(lines, "\n")}\n"
+}
+
+/// Ce qu'une ligne SSE apporte.
+pub enum SseLine {
+    Delta(str)
+    Done
+    Error(str)
+    Ignore
+}
+
+/// Analyse une ligne d'un flux SSE (`data: {...}`).
+pub fn parse_sse_line(line: str) -> SseLine {
+    let l = line.trim()
+    if !l.starts_with("data:") {
+        return SseLine.Ignore
+    }
+    let payload = paraclet.util.from(l, 5).trim()
+    if payload == "[DONE]" {
+        return SseLine.Done
+    }
+    let v = std.json.Value.parse(payload) catch {
+        std.json.Bad { .. } => return SseLine.Ignore,
+    }
+    if v.get_view("error") is .Some(err) {
+        return SseLine.Error(error_text(err))
+    }
+    if v.get_view("choices") is .Some(choices) {
+        if choices.at_view(0) is .Some(first) {
+            if first.get_view("delta") is .Some(delta) {
+                if delta.get_view("content") is .Some(c) {
+                    if c.as_str() is .Some(text) {
+                        return SseLine.Delta(text.clone())
+                    }
+                }
+            }
+        }
+    }
+    SseLine.Ignore
+}
+
+priv fn error_text(err: std.json.Value) -> str {
+    if err.as_str() is .Some(s) {
+        return s.clone()
+    }
+    if err.get_view("message") is .Some(m) {
+        if m.as_str() is .Some(s) {
+            return s.clone()
+        }
+    }
+    err.encode()
+}
+
+/// Contenu d'une réponse JSON non streamée.
+pub fn parse_completion(body: str) -> str fails { LlmError } {
+    let v = std.json.Value.parse(body.trim()) catch {
+        std.json.Bad { .. } => fail LlmError { msg: "réponse illisible : ${paraclet.util.clip(body.trim(), 300)}" },
+    }
+    if v.get_view("error") is .Some(err) {
+        fail LlmError { msg: "erreur de l'API : ${error_text(err)}" }
+    }
+    if v.get_view("choices") is .Some(choices) {
+        if choices.at_view(0) is .Some(first) {
+            if first.get_view("message") is .Some(m) {
+                if m.get_view("content") is .Some(c) {
+                    if c.as_str() is .Some(text) {
+                        return text.clone()
+                    }
+                }
+            }
+        }
+    }
+    fail LlmError { msg: "réponse sans contenu : ${paraclet.util.clip(body.trim(), 300)}" }
+}
+
+/// Verdict du portier.
+pub struct Verdict {
+    significant: bool
+    reason: str = ""
+}
+
+/// Lit `{"significant": bool, "reason": "..."}`, même entouré de texte.
+pub fn parse_gate(text: str) -> Verdict fails { LlmError } {
+    let start = paraclet.util.find(text, "{", 0)
+    let end = (try text.rfind("}")).ok()
+    if start is .Some(a) && end is .Some(b) && b > a {
+        let v = std.json.Value.parse(paraclet.util.sub(text, a, b + 1)) catch {
+            std.json.Bad { .. } => fail LlmError { msg: "verdict du portier illisible" },
+        }
+        if v.get_view("significant") is .Some(sig) {
+            if sig.as_bool() is .Some(flag) {
+                let reason = ""
+                if v.get_view("reason") is .Some(r) {
+                    reason = r.as_str() ?? ""
+                }
+                return Verdict { significant: flag, reason }
+            }
+        }
+    }
+    fail LlmError { msg: "verdict du portier illisible : ${paraclet.util.clip(text, 200)}" }
+}
+
+/// Fin de la sortie de curl : statut HTTP et `Retry-After` en secondes.
+pub struct Trailer {
+    body: str
+    status: u64
+    retry_after_secs: u64
+}
+
+pub fn split_trailer(raw: str) -> Trailer {
+    let at = (try raw.rfind(STATUS_MARKER)).ok()
+    let .Some(i) = at else { return Trailer { body: raw.clone(), status: 0, retry_after_secs: 0 } }
+    let tail = paraclet.util.from(raw, i + STATUS_MARKER.len()).trim()
+    let words = tail.split_whitespace()
+    let status: u64 = if words.len() > 0 { std.num.parse_u64(words[0]) ?? 0 } else { 0 }
+    let retry: u64 = if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 }
+    Trailer { body: paraclet.util.sub(raw, 0, i), status, retry_after_secs: retry }
+}
+
+/// Classe un statut HTTP en erreur, reprenable ou non.
+pub fn status_error(status: u64, body: str, retry_after_secs: u64) -> LlmError {
+    let detail = paraclet.util.clip(body.trim(), 300)
+    if status == 429 {
+        return LlmError { msg: "HTTP 429 (trop de requêtes) : $detail", retryable: true, retry_after_ms: retry_after_secs * 1000 }
+    }
+    if status >= 500 {
+        return LlmError { msg: "HTTP $status : $detail", retryable: true, retry_after_ms: retry_after_secs * 1000 }
+    }
+    if status == 0 {
+        return LlmError { msg: "pas de réponse HTTP : $detail", retryable: true }
+    }
+    LlmError { msg: "HTTP $status : $detail" }
+}
+
+/// Codes de sortie de curl qui valent une nouvelle tentative (réseau, délai).
+pub fn curl_exit_retryable(code: u8) -> bool {
+    code == 5 || code == 6 || code == 7 || code == 18 || code == 28 || code == 35 || code == 52 || code == 55 || code == 56
+}

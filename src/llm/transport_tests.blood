@@ -1,0 +1,121 @@
+namespace paraclet.llm
+
+/// Lit une requête HTTP complète (en-têtes et corps annoncé par Content-Length).
+priv fn read_request(fd: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(fd, mut buf, 65536)?
+        let text = std.text.from_utf8_lossy(buf.view_of())
+        if paraclet.util.find(text, "\r\n\r\n", 0) is .Some(end) {
+            let len: u64 = 0
+            for line in paraclet.util.sub(text, 0, end).lines() {
+                if line.lower().starts_with("content-length:") {
+                    len = std.num.parse_u64(paraclet.util.from(line, 15).trim()) ?? 0
+                }
+            }
+            if buf.len() >= end + 4 + len {
+                return text
+            }
+        }
+        if n == 0 {
+            return text
+        }
+    }
+}
+
+/// Sert les réponses dans l'ordre, une par connexion. Renvoie les requêtes reçues.
+priv fn serve(listener: std.os.Fd, responses: Vec<str>) -> Vec<str> needs { std.sys.Net } fails { std.sys.IoError } {
+    let seen = []
+    for resp in responses {
+        let client = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move client)
+        seen.push(read_request(client)?)
+        std.sys.Net.send(client, std.bytes.of_str(resp))?
+    }
+    seen
+}
+
+priv fn http(status: str, headers: Vec<str>, body: str) -> str {
+    let r = "HTTP/1.1 $status\r\nconnection: close\r\ncontent-length: ${body.len()}\r\n"
+    for h in headers {
+        r.push("$h\r\n")
+    }
+    r.push("\r\n")
+    r.push(body)
+    r
+}
+
+priv fn mock_call(port: u16, stream: bool) -> Call {
+    Call {
+        url: "http://127.0.0.1:$port/v1/chat/completions",
+        api_key: "sk-secret-in-header",
+        model: "mock",
+        messages: [Msg.system("s"), Msg.user("u")],
+        stream,
+        temperature: 0.2,
+        max_tokens: 50,
+        connect_timeout_secs: 2,
+        timeout_secs: 10,
+    }
+}
+
+priv const SSE: str = ": keep-alive\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"CONTEXTE: \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"scan fini\"}}]}\r\n\r\ndata: [DONE]\n\n"
+
+test "retries a 429 then streams through curl" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let responses: Vec<str> = [
+            http("429 Too Many Requests", ["retry-after: 0"], "{\"error\":\"slow down\"}"),
+            http("200 OK", ["content-type: text/event-stream"], SSE),
+        ]
+        scope {
+            let server = fork { serve(listener, responses)? }
+            let deltas: Vec<str> = []
+            let r = try chat(mock_call(port, true), 2, 100, { d => deltas.push(d.clone()) })
+            let joined = server.join()
+            let text = r?
+            let seen = joined?
+            assert text == "CONTEXTE: scan fini"
+            assert deltas.len() == 2 && deltas[0] == "CONTEXTE: " && deltas[1] == "scan fini"
+            assert seen.len() == 2
+            assert seen[1].starts_with("POST /v1/chat/completions HTTP/1.1")
+            assert seen[1].contains("Authorization: Bearer sk-secret-in-header")
+            assert seen[1].contains("\"stream\":true")
+        }
+    }
+}
+
+test "non streamed answer and fatal error" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let body = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"{\\\"significant\\\": false, \\\"reason\\\": \\\"rien\\\"}\"}}]}"
+        let responses: Vec<str> = [
+            http("200 OK", ["content-type: application/json"], body),
+            http("401 Unauthorized", [], "{\"error\":\"bad key\"}"),
+        ]
+        scope {
+            let server = fork { serve(listener, responses)? }
+            let first = try chat(mock_call(port, false), 2, 100, { _ => {} })
+            let r = try chat(mock_call(port, true), 3, 100, { _ => {} })
+            let joined = server.join()
+            let v = parse_gate(first?)?
+            assert !v.significant && v.reason == "rien"
+            assert r is .Err(e) && e.msg.contains("401") && !e.retryable
+            // 401 n'est pas repris : le serveur n'a vu que deux requêtes.
+            let seen = joined?
+            assert seen.len() == 2
+        }
+    }
+}
+
+test "unreachable server is reported" {
+    provide { std.sys.Host } {
+        let c = mock_call(1, false)
+        let r = try call_once(c, { _ => {} })
+        assert r is .Err(e) && e.retryable && e.msg.contains("curl")
+    }
+}

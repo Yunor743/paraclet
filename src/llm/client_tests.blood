@@ -1,0 +1,69 @@
+namespace paraclet.llm
+
+priv fn sample_call(url: str) -> Call {
+    Call {
+        url: url.clone(),
+        api_key: "sk-test-key",
+        model: "m",
+        messages: [Msg.system("s"), Msg.user("ligne 1\n\"guillemets\" et \\ barre")],
+        stream: true,
+        temperature: 0.2,
+        max_tokens: 100,
+        connect_timeout_secs: 2,
+        timeout_secs: 10,
+    }
+}
+
+test "endpoint normalisation" {
+    assert endpoint("http://127.0.0.1:11434/v1") == "http://127.0.0.1:11434/v1/chat/completions"
+    assert endpoint("https://openrouter.ai/api/v1/ ") == "https://openrouter.ai/api/v1/chat/completions"
+    assert endpoint("http://h/v1/chat/completions") == "http://h/v1/chat/completions"
+}
+
+test "request body is valid JSON" {
+    let body = request_body(sample_call("http://x"))
+    let v = std.json.Value.parse(body)?
+    assert v.get_view("model") is .Some(m) && m.as_str() == .Some("m")
+    assert v.get_view("stream") is .Some(s) && s.as_bool() == .Some(true)
+    assert v.get_view("max_tokens") is .Some(n) && n.as_u64() == .Some(100)
+    assert v.get_view("temperature") is .Some(t) && t.as_f64() == .Some(0.2)
+    let msgs = v.get_view("messages")
+    assert msgs is .Some(ms) && ms.len() == 2
+}
+
+test "curl config keeps the key off the command line" {
+    let cfg = curl_config(sample_call("http://127.0.0.1:9/v1/chat/completions"))
+    assert cfg.contains("url = \"http://127.0.0.1:9/v1/chat/completions\"\n")
+    assert cfg.contains("header = \"Authorization: Bearer sk-test-key\"\n")
+    assert cfg.contains("no-buffer\n")
+    // Le corps JSON est échappé pour curl : \n devient \\n, " devient \".
+    assert cfg.contains("ligne 1\\\\n\\\\\\\"guillemets\\\\\\\" et \\\\\\\\ barre")
+    assert curl_quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+}
+
+test "sse lines" {
+    assert parse_sse_line("data: {\"choices\":[{\"delta\":{\"content\":\"CONTEXTE\"}}]}") is .Delta(d) && d == "CONTEXTE"
+    assert parse_sse_line("data: [DONE]") is .Done
+    assert parse_sse_line(": keep-alive") is .Ignore
+    assert parse_sse_line("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}") is .Ignore
+    assert parse_sse_line("data: {\"error\":{\"message\":\"quota\"}}") is .Error(e) && e == "quota"
+}
+
+test "completion and gate parsing" {
+    assert parse_completion("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}")? == "ok"
+    assert (try parse_completion("{\"error\":\"bad key\"}")) is .Err(e) && e.msg.contains("bad key")
+    let v = parse_gate("Voici : {\"significant\": false, \"reason\": \"rien\"} fin")?
+    assert !v.significant && v.reason == "rien"
+    assert (try parse_gate("oui")) is .Err(_)
+}
+
+test "trailer and status classification" {
+    let t = split_trailer("{\"x\":1}\n@@paraclet-status@@ 429 7\n")
+    assert t.body == "{\"x\":1}" && t.status == 429 && t.retry_after_secs == 7
+    let t2 = split_trailer("body\n@@paraclet-status@@ 200 \n")
+    assert t2.status == 200 && t2.retry_after_secs == 0
+    assert status_error(429, "", 3).retryable && status_error(429, "", 3).retry_after_ms == 3000
+    assert status_error(503, "", 0).retryable
+    assert !status_error(401, "", 0).retryable
+    assert curl_exit_retryable(7) && !curl_exit_retryable(1)
+}

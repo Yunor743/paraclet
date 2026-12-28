@@ -1,0 +1,149 @@
+/// Exécution d'un appel via curl : écriture de la configuration sur l'entrée
+/// standard, lecture du flux de sortie, découpage SSE et reprises.
+namespace paraclet.llm
+
+/// Plafond de la sortie conservée d'un appel (corps et trailer).
+const MAX_RAW: u64 = 4_194_304
+
+priv struct Pumped {
+    raw: str
+    content: str
+    streamed: bool
+    stream_error: str
+}
+
+/// Un appel unique, sans reprise. `on_delta` reçoit chaque fragment streamé.
+pub fn call_once(c: Call, on_delta: str -> ()) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
+    let cmd = std.sys.command(c.curl)
+    std.sys.arg(mut cmd, "--config")
+    std.sys.arg(mut cmd, "-")
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }) catch {
+        std.sys.IoError { kind, .. } => fail LlmError { msg: "impossible de lancer « ${c.curl} » : $kind" },
+    }
+    let outcome = try pump(mut child, c, on_delta)
+    let errors = std.bytes.Bytes.new()
+    let _ = try child.read_stderr_within(mut errors, 100_000_000)
+    let code: u8 = 0
+    if outcome is .Err(_) {
+        child.abort()
+    } else {
+        let exit = std.sys.IoChild.wait(move child) catch {
+            std.sys.IoError { .. } => std.sys.Exit.Unknown,
+        }
+        code = match exit {
+            .Code { code } => code,
+            .Signal { .. } => 255,
+            .Unknown => 255,
+        }
+    }
+    let p = match outcome {
+        .Ok(v) => v,
+        .Err(e) => fail e,
+    }
+    let trailer = split_trailer(p.raw)
+    if !p.stream_error.is_empty() {
+        fail LlmError { msg: "erreur dans le flux : ${p.stream_error}" }
+    }
+    if code != 0 && trailer.status == 0 {
+        let why = std.text.from_utf8_lossy(errors.view_of()).trim()
+        fail LlmError { msg: "curl a échoué (code $code) : ${paraclet.util.clip(why, 300)}", retryable: curl_exit_retryable(code) }
+    }
+    if trailer.status != 200 {
+        fail status_error(trailer.status, trailer.body, trailer.retry_after_secs)
+    }
+    if p.streamed {
+        return p.content
+    }
+    // Serveur qui ignore `stream` ou appel non streamé : réponse JSON classique.
+    let text = parse_completion(trailer.body)?
+    if c.stream {
+        on_delta(text)
+    }
+    text
+}
+
+priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> ()) -> Pumped needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
+    child.write_all(std.bytes.of_str(curl_config(c))) catch {
+        std.sys.IoError { kind, .. } => fail LlmError { msg: "écriture vers curl impossible : $kind" },
+    }
+    child.close_stdin()
+    let out = Pumped { raw: "", content: "", streamed: false, stream_error: "" }
+    let pending = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.with_capacity(16384)
+    let raw = std.bytes.Bytes.new()
+    let idle_limit_ns = (c.timeout_secs + c.connect_timeout_secs + 15) * 1_000_000_000
+    let last_data = std.sys.Clock.now()
+    let done = false
+    while !done {
+        chunk.clear()
+        let n = child.read_stdout_within(mut chunk, 250_000_000) catch {
+            std.sys.IoError { kind, .. } if kind is .TimedOut => {
+                if std.sys.Clock.now() - last_data > idle_limit_ns {
+                    fail LlmError { msg: "délai dépassé sans réponse du modèle", retryable: true }
+                }
+                continue
+            },
+            std.sys.IoError { kind, .. } => fail LlmError { msg: "lecture de la sortie de curl : $kind" },
+        }
+        if n == 0 {
+            done = true
+            continue
+        }
+        last_data = std.sys.Clock.now()
+        if raw.len() < MAX_RAW {
+            raw.push_bytes(chunk.view_of())
+        }
+        if !c.stream {
+            continue
+        }
+        pending.push_bytes(chunk.view_of())
+        // Lignes complètes du flux SSE.
+        let view = pending.view_of()
+        let start: u64 = 0
+        while paraclet.tmux.index_of(view, '\n', start) is .Some(end) {
+            let line = std.text.from_utf8_lossy(view[start..end])
+            match parse_sse_line(line) {
+                .Delta(d) => {
+                    out.streamed = true
+                    out.content.push(d)
+                    on_delta(d)
+                },
+                .Done => { out.streamed = true },
+                .Error(e) => { out.stream_error = e.clone() },
+                .Ignore => {},
+            }
+            start = end + 1
+        }
+        let rest: Vec<u8> = view[start..].to_vec()
+        pending.clear()
+        pending.push_bytes(rest)
+    }
+    out.raw = std.text.from_utf8_lossy(raw.view_of())
+    out
+}
+
+/// Appel avec reprises : 429, 5xx et erreurs réseau, backoff exponentiel,
+/// `Retry-After` respecté. Pas de reprise une fois du texte streamé.
+pub fn chat(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> ()) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
+    let attempt: u64 = 0
+    let delay = std.num.max(retry_initial_ms, 100)
+    loop {
+        let streamed = false
+        let r = try call_once(c, { d =>
+            streamed = true
+            on_delta(d)
+        })
+        match r {
+            .Ok(text) => return text,
+            .Err(e) => {
+                if !e.retryable || streamed || attempt >= max_retries {
+                    fail e
+                }
+                let wait = if e.retry_after_ms > 0 { std.num.min(e.retry_after_ms, 120_000) } else { delay }
+                std.sys.Clock.sleep(std.time.millis(wait.to_i64()))
+                delay = std.num.min(delay * 2, 30_000)
+                attempt += 1
+            },
+        }
+    }
+}
