@@ -105,17 +105,23 @@ function proposals(advice) {
 }
 
 // --- markdown, for the pentester's notes -------------------------------------
-// A small subset (headings, lists, code, bold, italic, links), built as DOM
-// nodes with text only: nothing is ever parsed as HTML.
+// A small subset (headings, lists, code, bold, italic, links, [[wikilinks]]),
+// built as DOM nodes with text only: nothing is ever parsed as HTML.
 
 function inline(text) {
   const out = [];
-  const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
+  const re = /(\[\[[^\]\n]+\]\]|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
   let last = 0;
   for (const m of text.matchAll(re)) {
     if (m.index > last) out.push(text.slice(last, m.index));
     const t = m[0];
-    if (t.startsWith("`")) out.push(h("code", null, t.slice(1, -1)));
+    if (t.startsWith("[[")) {
+      const inside = t.slice(2, -2);
+      const bar = inside.indexOf("|");
+      const target = (bar >= 0 ? inside.slice(0, bar) : inside).trim();
+      const label = bar >= 0 ? inside.slice(bar + 1).trim() : target;
+      out.push(h("button", { type: "button", class: "wikilink", onclick: () => openLink(target) }, label));
+    } else if (t.startsWith("`")) out.push(h("code", null, t.slice(1, -1)));
     else if (t.startsWith("**")) out.push(h("strong", null, t.slice(2, -2)));
     else if (t.startsWith("*")) out.push(h("em", null, t.slice(1, -1)));
     else out.push(h("a", { href: m[2], rel: "noopener noreferrer", target: "_blank" }, t.slice(1, t.indexOf("]"))));
@@ -383,6 +389,457 @@ function renderTimeline(s) {
   }));
 }
 
+// --- brain: Paraclet's vault, as a graph ------------------------------------------
+// Notes, findings and runs are nodes; [[links]], "found in this run" and
+// "this hypothesis rests on" are edges. A small force layout on a canvas:
+// nodes push each other away, edges pull like springs, everything drifts
+// to the center. Drag a node, drag the background to pan, scroll to zoom.
+
+const brain = { rev: -1, notes: [], loading: false };
+
+async function loadBrain(rev) {
+  if (brain.loading || rev === brain.rev) return;
+  brain.loading = true;
+  try {
+    const r = await fetch(`/api/brain?since=${brain.rev < 0 ? 0 : brain.rev}`, { cache: "no-store" });
+    if (r.ok) {
+      const b = await r.json();
+      if (!b.unchanged) { brain.notes = b.notes || []; }
+      brain.rev = b.rev;
+      graphData();
+      render();
+      // A link like #brain:hosts/10.10.11.42 opens on that node.
+      if (ui.pendingLink) { const t = ui.pendingLink; ui.pendingLink = null; openLink(t); }
+    }
+  } catch (_) { /* tried again on the next change */ } finally {
+    brain.loading = false;
+  }
+}
+
+const graph = {
+  nodes: [], edges: [], byId: new Map(),
+  scale: 1, ox: 0, oy: 0, alpha: 0, frame: 0,
+  hover: null, selected: null, drag: null, moved: false,
+  canvas: null, ctx: null, w: 0, h: 0,
+  // The view follows the layout until the pentester zooms or pans.
+  auto: true,
+};
+
+function noteTarget(text) {
+  const t = String(text).trim().toLowerCase();
+  let m = t.match(/^(?:f|finding[- ])(\d+)$/);
+  if (m) return `f:${m[1]}`;
+  m = t.match(/^run[- ](\d+)$/);
+  if (m) return `r:${m[1]}`;
+  for (const n of brain.notes) if (n.id.toLowerCase() === t) return `n:${n.id}`;
+  for (const n of brain.notes) {
+    if (n.id.split("/").pop().toLowerCase() === t || n.title.toLowerCase() === t) return `n:${n.id}`;
+  }
+  return null;
+}
+
+// Rebuilds nodes and edges; nodes that were there keep their place.
+function graphData() {
+  const s = ui.state || {};
+  const old = graph.byId;
+  const nodes = [];
+  const add = (id, type, label, extra) => {
+    const prev = old.get(id);
+    const a = Math.random() * Math.PI * 2;
+    const r = 80 + Math.random() * 120;
+    nodes.push(Object.assign({
+      id, type, label,
+      x: prev ? prev.x : Math.cos(a) * r, y: prev ? prev.y : Math.sin(a) * r,
+      vx: 0, vy: 0, deg: 0,
+    }, extra));
+  };
+  // Journal notes stay out of the graph: the Introspection tab shows them.
+  for (const n of brain.notes) {
+    if (n.kind !== "journal") add(`n:${n.id}`, n.kind === "lesson" ? "lesson" : "note", n.title || n.id, { note: n });
+  }
+  for (const f of s.findings || []) add(`f:${f.id}`, f.severity === "hypothesis" ? "hypothesis" : "finding", f.title, { finding: f });
+  for (const r of s.runs || []) add(`r:${r.id}`, "run", `run ${r.id}`, { run: r });
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [];
+  const seen = new Set();
+  const link = (a, b) => {
+    if (!a || !b || a === b || !byId.has(a) || !byId.has(b)) return;
+    const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    edges.push({ a: byId.get(a), b: byId.get(b) });
+    byId.get(a).deg += 1;
+    byId.get(b).deg += 1;
+  };
+  for (const n of brain.notes) {
+    for (const l of n.links || []) {
+      const to = l.kind === "note" ? `n:${l.id}` : l.kind === "finding" ? `f:${l.id}` : l.kind === "run" ? `r:${l.id}` : null;
+      link(`n:${n.id}`, to);
+    }
+  }
+  for (const f of s.findings || []) {
+    if (f.run) link(`f:${f.id}`, `r:${f.run}`);
+    for (const l of f.links || []) link(`f:${f.id}`, noteTarget(l));
+  }
+  graph.nodes = nodes;
+  graph.edges = edges;
+  graph.byId = byId;
+  graph.alpha = 1;
+  wake();
+}
+
+function radius(n) {
+  if (n.type === "run") return 7;
+  if (n.type === "journal") return 3;
+  if (n.type === "finding") return 4 + (n.finding ? n.finding.rank : 0);
+  return 4 + Math.min(6, n.deg);
+}
+
+function step() {
+  const ns = graph.nodes;
+  const k = graph.alpha;
+  for (let i = 0; i < ns.length; i++) {
+    const a = ns[i];
+    for (let j = i + 1; j < ns.length; j++) {
+      const b = ns[j];
+      let dx = a.x - b.x, dy = a.y - b.y;
+      let d2 = dx * dx + dy * dy;
+      if (d2 < 1) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 1; }
+      if (d2 > 160000) continue;
+      const f = 900 / d2;
+      a.vx += dx * f * k; a.vy += dy * f * k;
+      b.vx -= dx * f * k; b.vy -= dy * f * k;
+    }
+  }
+  for (const e of graph.edges) {
+    const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y;
+    const d = Math.sqrt(dx * dx + dy * dy) || 1;
+    const f = (d - 70) * 0.02 * k;
+    const fx = dx / d * f, fy = dy / d * f;
+    e.a.vx += fx; e.a.vy += fy;
+    e.b.vx -= fx; e.b.vy -= fy;
+  }
+  for (const n of ns) {
+    n.vx -= n.x * 0.004 * k;
+    n.vy -= n.y * 0.004 * k;
+    if (graph.drag && graph.drag.node === n) { n.vx = 0; n.vy = 0; continue; }
+    n.vx *= 0.82; n.vy *= 0.82;
+    n.x += n.vx; n.y += n.vy;
+  }
+  graph.alpha *= 0.985;
+}
+
+function neighbors(n) {
+  const set = new Set([n]);
+  for (const e of graph.edges) {
+    if (e.a === n) set.add(e.b);
+    if (e.b === n) set.add(e.a);
+  }
+  return set;
+}
+
+const COLORS = {
+  bone: "#e2d8c4", ash: "#9c9282", line: "#2c2523", strong: "#4a403b", blood: "#c81420", soot: "#090808",
+};
+
+function draw() {
+  const c = graph.ctx;
+  if (!c) return;
+  const dpr = window.devicePixelRatio || 1;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = COLORS.soot;
+  c.fillRect(0, 0, graph.w, graph.h);
+  c.setTransform(dpr * graph.scale, 0, 0, dpr * graph.scale, dpr * (graph.w / 2 + graph.ox), dpr * (graph.h / 2 + graph.oy));
+  const focus = graph.hover || graph.selected;
+  const near = focus ? neighbors(focus) : null;
+  c.lineWidth = 1 / graph.scale;
+  for (const e of graph.edges) {
+    const lit = near && near.has(e.a) && near.has(e.b) && (e.a === focus || e.b === focus);
+    c.strokeStyle = lit ? COLORS.bone : near ? "#1c1817" : COLORS.strong;
+    c.beginPath(); c.moveTo(e.a.x, e.a.y); c.lineTo(e.b.x, e.b.y); c.stroke();
+  }
+  for (const n of graph.nodes) {
+    const r = radius(n);
+    const dim = near && !near.has(n);
+    c.globalAlpha = dim ? 0.25 : 1;
+    c.beginPath();
+    if (n.type === "run") {
+      c.rect(n.x - r, n.y - r, r * 2, r * 2);
+      c.fillStyle = COLORS.soot; c.fill();
+      c.strokeStyle = COLORS.ash; c.lineWidth = 1.5 / graph.scale; c.stroke();
+    } else {
+      c.arc(n.x, n.y, r, 0, Math.PI * 2);
+      if (n.type === "hypothesis") {
+        c.fillStyle = COLORS.soot; c.fill();
+        c.setLineDash([2 / graph.scale, 2 / graph.scale]);
+        c.strokeStyle = COLORS.blood; c.lineWidth = 1.5 / graph.scale; c.stroke();
+        c.setLineDash([]);
+      } else if (n.type === "finding") {
+        const gone = n.finding && n.finding.verdict === "false_positive";
+        c.fillStyle = gone ? COLORS.strong : COLORS.blood; c.fill();
+      } else if (n.type === "lesson") {
+        c.fillStyle = COLORS.soot; c.fill();
+        c.strokeStyle = COLORS.bone; c.lineWidth = 1.5 / graph.scale; c.stroke();
+      } else {
+        c.fillStyle = n.type === "journal" ? COLORS.strong : COLORS.bone; c.fill();
+      }
+    }
+    if (n === graph.selected) {
+      c.beginPath(); c.arc(n.x, n.y, r + 4, 0, Math.PI * 2);
+      c.strokeStyle = COLORS.bone; c.lineWidth = 1 / graph.scale; c.stroke();
+    }
+    const label = n === focus || (near && near.has(n)) || graph.scale > 1.6 || (n.type !== "journal" && (graph.nodes.length < 40 || (graph.scale > 0.9 && n.deg > 2)));
+    if (label) {
+      c.globalAlpha = dim ? 0.25 : 1;
+      c.fillStyle = n === focus ? COLORS.bone : COLORS.ash;
+      c.font = `${12 / graph.scale}px "IBM Plex Mono", monospace`;
+      const text = n.label.length > 36 ? `${n.label.slice(0, 35)}…` : n.label;
+      c.fillText(text, n.x + r + 4 / graph.scale, n.y + 4 / graph.scale);
+    }
+  }
+  c.globalAlpha = 1;
+}
+
+function wake() {
+  if (graph.frame || !graph.canvas || ui.view !== "brain") return;
+  const tick = () => {
+    if (graph.alpha > 0.02 || graph.drag) step();
+    draw();
+    if (graph.auto) fit();
+    graph.frame = (graph.alpha > 0.02 || graph.drag) && ui.view === "brain" ? requestAnimationFrame(tick) : 0;
+  };
+  graph.frame = requestAnimationFrame(tick);
+}
+
+function fit() {
+  if (graph.nodes.length === 0 || graph.w === 0) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of graph.nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+  const w = Math.max(x1 - x0, 60), hh = Math.max(y1 - y0, 60);
+  graph.scale = Math.min(3, Math.max(0.2, Math.min(graph.w / (w + 120), graph.h / (hh + 120))));
+  graph.ox = -((x0 + x1) / 2) * graph.scale;
+  graph.oy = -((y0 + y1) / 2) * graph.scale;
+  draw();
+}
+
+function toWorld(ev) {
+  const r = graph.canvas.getBoundingClientRect();
+  return {
+    x: (ev.clientX - r.left - graph.w / 2 - graph.ox) / graph.scale,
+    y: (ev.clientY - r.top - graph.h / 2 - graph.oy) / graph.scale,
+  };
+}
+
+function nodeAt(ev) {
+  const p = toWorld(ev);
+  let best = null, bestD = Infinity;
+  for (const n of graph.nodes) {
+    const d = Math.hypot(n.x - p.x, n.y - p.y);
+    if (d < radius(n) + 6 / graph.scale && d < bestD) { best = n; bestD = d; }
+  }
+  return best;
+}
+
+function resizeGraph() {
+  const box = $("graph-box");
+  if (!box || !graph.canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  graph.w = box.clientWidth;
+  graph.h = Math.max(320, box.clientHeight);
+  graph.canvas.width = Math.round(graph.w * dpr);
+  graph.canvas.height = Math.round(graph.h * dpr);
+  // Through the CSSOM: the CSP refuses style attributes.
+  graph.canvas.style.width = `${graph.w}px`;
+  graph.canvas.style.height = `${graph.h}px`;
+  if (graph.auto) fit(); else draw();
+}
+
+function setupGraph() {
+  const cv = $("graph");
+  graph.canvas = cv;
+  graph.ctx = cv.getContext("2d");
+  new ResizeObserver(resizeGraph).observe($("graph-box"));
+  cv.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const r = cv.getBoundingClientRect();
+    const mx = ev.clientX - r.left - graph.w / 2, my = ev.clientY - r.top - graph.h / 2;
+    const k = Math.exp(-ev.deltaY * 0.0015);
+    const scale = Math.min(6, Math.max(0.15, graph.scale * k));
+    graph.ox = mx - (mx - graph.ox) * (scale / graph.scale);
+    graph.oy = my - (my - graph.oy) * (scale / graph.scale);
+    graph.scale = scale;
+    graph.auto = false;
+    draw();
+  }, { passive: false });
+  cv.addEventListener("pointerdown", (ev) => {
+    cv.setPointerCapture(ev.pointerId);
+    const n = nodeAt(ev);
+    graph.moved = false;
+    graph.drag = n ? { node: n } : { pan: true, x: ev.clientX, y: ev.clientY, ox: graph.ox, oy: graph.oy };
+    if (n) { graph.alpha = Math.max(graph.alpha, 0.3); wake(); }
+  });
+  cv.addEventListener("pointermove", (ev) => {
+    if (graph.drag && graph.drag.node) {
+      const p = toWorld(ev);
+      graph.drag.node.x = p.x; graph.drag.node.y = p.y;
+      graph.moved = true;
+      draw();
+    } else if (graph.drag && graph.drag.pan) {
+      graph.ox = graph.drag.ox + ev.clientX - graph.drag.x;
+      graph.oy = graph.drag.oy + ev.clientY - graph.drag.y;
+      graph.auto = false;
+      if (Math.abs(ev.clientX - graph.drag.x) + Math.abs(ev.clientY - graph.drag.y) > 3) graph.moved = true;
+      draw();
+    } else {
+      const n = nodeAt(ev);
+      if (n !== graph.hover) { graph.hover = n; cv.style.cursor = n ? "pointer" : "grab"; draw(); }
+    }
+  });
+  cv.addEventListener("pointerup", (ev) => {
+    const d = graph.drag;
+    graph.drag = null;
+    if (!graph.moved) {
+      const n = nodeAt(ev);
+      graph.selected = n;
+      renderBrainDetail();
+      draw();
+    }
+    if (d && d.node) wake();
+  });
+  cv.addEventListener("pointerleave", () => { graph.hover = null; draw(); });
+  $("graph-fit").addEventListener("click", () => { graph.auto = true; fit(); });
+}
+
+// A [[link]] clicked anywhere: show it in the brain.
+function openLink(target) {
+  const id = noteTarget(target);
+  if (id && id.startsWith("f:") && ui.view !== "brain") {
+    ui.selected = Number(id.slice(2));
+    show("findings");
+    return;
+  }
+  if (ui.view !== "brain") show("brain");
+  const n = id ? graph.byId.get(id) : null;
+  graph.selected = n || null;
+  if (n) {
+    graph.auto = false;
+    graph.ox = -n.x * graph.scale;
+    graph.oy = -n.y * graph.scale;
+  }
+  renderBrainDetail();
+  draw();
+}
+
+function nodeLinks(n) {
+  const out = [], back = [];
+  for (const e of graph.edges) {
+    if (e.a === n) out.push(e.b);
+    else if (e.b === n) back.push(e.a);
+  }
+  return [...out, ...back];
+}
+
+function renderBrainDetail() {
+  const n = graph.selected;
+  const box = $("brain-detail");
+  if (!n) {
+    fill(box,
+      h("h3", null, "Paraclet's brain"),
+      h("p", { class: "muted" }, brain.notes.length
+        ? "Its notes on this engagement, with the findings and runs they link to. Click a node to read it; scroll to zoom, drag to move."
+        : "No notes yet. Paraclet writes them when it learns, in the background (see the Introspection tab)."),
+      h("p", { class: "muted small" }, "The vault is in paraclet.save/brain/: open it in Obsidian if you like."));
+    return;
+  }
+  const related = nodeLinks(n);
+  const list = related.length
+    ? h("ul", { class: "related" }, related.map((m) => h("li", null,
+        h("button", { type: "button", class: "wikilink", onclick: () => { graph.selected = m; renderBrainDetail(); draw(); } }, m.label),
+        h("span", { class: "muted small" }, ` ${m.type}`))))
+    : h("p", { class: "muted small" }, "No links.");
+  if (n.note) {
+    const note = n.note;
+    fill(box,
+      h("h3", null, note.title),
+      h("p", { class: "muted small" }, `${note.kind}${note.tags.length ? ` · ${note.tags.join(", ")}` : ""}${note.updated ? ` · ${note.updated}` : ""} · ${note.id}.md`),
+      markdown(note.body),
+      h("p", { class: "muted" }, "Links"), list);
+  } else if (n.finding) {
+    const f = n.finding;
+    fill(box,
+      h("h3", null, f.title),
+      h("p", null, pips(f.rank), " ", f.severity, f.verdict ? ` · ${f.verdict.replace("_", " ")}` : ""),
+      f.target ? h("p", { class: "muted small" }, f.target) : null,
+      f.evidence ? markdown(f.evidence) : null,
+      f.action ? [h("p", { class: "muted" }, f.severity === "hypothesis" ? "Steps" : "What to do"), markdown(f.action)] : null,
+      h("div", { class: "actions" }, h("button", { type: "button", class: "filter", onclick: () => { ui.selected = f.id; show("findings"); } }, "open in findings")),
+      h("p", { class: "muted" }, "Links"), list);
+  } else if (n.run) {
+    const r = n.run;
+    fill(box,
+      h("h3", null, `Run ${r.id}${r.current ? " (now)" : ""}`),
+      h("p", { class: "muted small" }, `${r.started}${r.ended ? ` to ${r.ended}` : ""}`),
+      r.recap ? markdown(r.recap) : h("p", { class: "muted" }, "No recap yet."),
+      h("p", { class: "muted" }, "Links"), list);
+  }
+}
+
+function renderBrain(s) {
+  $("graph-count").textContent = `${brain.notes.filter((n) => n.kind !== "journal").length} note(s) · ${(s.findings || []).length} finding(s) · ${(s.runs || []).length} run(s)`;
+  if (graph.selected) graph.selected = graph.byId.get(graph.selected.id) || null;
+  renderBrainDetail();
+  resizeGraph();
+  wake();
+}
+
+// --- introspection: what Paraclet thought about, in the background -----------------
+
+function renderIntrospection(s) {
+  const b = s.brain || {};
+  const idle = b.idle_secs >= 60 ? `${Math.floor(b.idle_secs / 60)} min` : `${b.idle_secs || 0} s`;
+  $("brain-status").textContent = !b.on
+    ? "The brain is off (no engagement folder, or [brain] enabled = false)."
+    : [
+      b.thinking ? `thinking (${b.thinking === "learn" ? "learning" : "introspection"})…` : "resting",
+      `mode ${b.mode}${b.mode === "idle" ? ` (after ${b.idle_minutes} min idle; idle for ${idle})` : ""}`,
+      `${b.notes} note(s)`,
+      b.last_learn ? `last learning ${b.last_learn}` : "never learned yet",
+      b.last_introspect ? `last introspection ${b.last_introspect}` : "never thought it over yet",
+    ].join(" · ");
+  $("think").disabled = !b.on || Boolean(b.thinking) || s.dry_run;
+  const list = (s.thoughts || []).slice().reverse();
+  if (list.length === 0) {
+    fill($("thoughts-list"), h("li", { class: "empty" }, "Nothing yet. Paraclet learns and thinks when you leave it a quiet moment, or when you ask."));
+    return;
+  }
+  const byId = new Map((s.findings || []).map((f) => [f.id, f]));
+  fill($("thoughts-list"), list.map((t) => h("li", { class: `thought ${t.status}` },
+    h("div", { class: "analysis-head" },
+      h("strong", null, t.kind === "learn" ? "learning" : "introspection"),
+      h("span", null, t.at),
+      h("span", null, t.reason === "asked" ? "asked by you" : t.reason === "idle" ? "while you were idle" : "scheduled"),
+      h("span", null, t.status === "thinking" ? "thinking…" : t.status === "nothing" ? "nothing new" : t.status === "error" ? "failed" : ""),
+      t.run ? h("span", null, `run ${t.run}`) : null),
+    t.summary ? markdown(t.summary) : null,
+    t.error ? h("p", { class: "error" }, t.error) : null,
+    (t.hypotheses || []).length ? [h("p", { class: "muted" }, "Hypotheses"),
+      h("ul", { class: "related" }, t.hypotheses.map((id) => h("li", null,
+        h("button", { type: "button", class: "wikilink", onclick: () => { ui.selected = id; show("findings"); } }, (byId.get(id) || { title: `finding ${id}` }).title))))] : null,
+    (t.notes || []).length ? [h("p", { class: "muted" }, "Notes written"),
+      h("p", { class: "note-links" }, t.notes.filter((n) => !n.startsWith("journal/")).map((n) => h("button", { type: "button", class: "wikilink", onclick: () => openLink(n) }, n)))] : null)));
+}
+
+async function think() {
+  const b = $("think");
+  b.disabled = true;
+  try {
+    const r = await fetch("/api/think", { method: "POST", headers: { "X-Paraclet": "think" } });
+    if (r.ok) setTimeout(refresh, 150); else b.disabled = false;
+  } catch (_) {
+    b.disabled = false;
+  }
+}
+
 function renderEngagement(s) {
   const e = s.engagement || {};
   $("engagement-path").textContent = e.path ? e.path : "No engagement file: the scope is unknown.";
@@ -439,9 +896,18 @@ function render() {
   $("count-findings").textContent = (s.findings || []).length;
   $("count-analyses").textContent = (s.analyses || []).length;
   $("count-terminals").textContent = (s.panes || []).length;
+  $("count-brain").textContent = s.brain ? s.brain.notes : 0;
+  $("count-thoughts").textContent = (s.thoughts || []).length;
   renderSide(s);
+  // The notes come apart, only when they changed; the graph is rebuilt only
+  // when what it shows changed, so it does not jump on every refresh.
+  if (s.brain && s.brain.rev !== brain.rev) loadBrain(s.brain.rev);
+  const key = JSON.stringify([(s.findings || []).map((f) => [f.id, f.severity, f.verdict, f.links, f.run]), (s.runs || []).map((r) => [r.id, r.recap.length])]);
+  if (key !== ui.graphKey) { ui.graphKey = key; graphData(); }
   if (ui.view === "findings") { renderFilters(s); renderFindings(s); }
   if (ui.view === "analyses") renderAnalyses(s);
+  if (ui.view === "brain") renderBrain(s);
+  if (ui.view === "introspection") renderIntrospection(s);
   if (ui.view === "terminals") renderPanes(s);
   if (ui.view === "timeline") renderTimeline(s);
   if (ui.view === "engagement") renderEngagement(s);
@@ -502,12 +968,15 @@ async function analyze() {
 document.addEventListener("DOMContentLoaded", () => {
   for (const b of document.querySelectorAll(".tab")) b.addEventListener("click", () => show(b.dataset.view));
   $("analyze").addEventListener("click", analyze);
+  $("think").addEventListener("click", think);
+  setupGraph();
   document.addEventListener("keydown", (e) => {
     if (e.target.closest("input, textarea")) return;
     if (e.key === "a" && !e.ctrlKey && !e.metaKey && !e.altKey) analyze();
   });
   // The view asked for in the address (#analyses), or else the last one opened.
-  let saved = location.hash.slice(1) || null;
+  let saved = decodeURIComponent(location.hash.slice(1)) || null;
+  if (saved && saved.startsWith("brain:")) { ui.pendingLink = saved.slice(6); saved = "brain"; }
   if (!saved) {
     try { saved = localStorage.getItem("paraclet.view"); } catch (_) { /* storage not available */ }
   }

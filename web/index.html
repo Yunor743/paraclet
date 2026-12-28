@@ -15,6 +15,8 @@
     <nav class="tabs" aria-label="Views">
       <button type="button" class="tab" data-view="findings" aria-current="page">Findings <span class="count" id="count-findings">0</span></button>
       <button type="button" class="tab" data-view="analyses">Analyses <span class="count" id="count-analyses">0</span></button>
+      <button type="button" class="tab" data-view="brain">Brain <span class="count" id="count-brain">0</span></button>
+      <button type="button" class="tab" data-view="introspection">Introspection <span class="count" id="count-thoughts">0</span></button>
       <button type="button" class="tab" data-view="terminals">Terminals <span class="count" id="count-terminals">0</span></button>
       <button type="button" class="tab" data-view="timeline">Timeline</button>
       <button type="button" class="tab" data-view="engagement">Engagement</button>
@@ -30,6 +32,34 @@
     <section class="view" id="view-analyses" hidden aria-labelledby="h-analyses">
       <h2 class="visually-hidden" id="h-analyses">Analyses</h2>
       <ol class="analyses" id="analyses-list"></ol>
+    </section>
+    <section class="view" id="view-brain" hidden aria-labelledby="h-brain">
+      <h2 class="visually-hidden" id="h-brain">Brain</h2>
+      <div class="brain-split">
+        <div class="graph-box" id="graph-box">
+          <canvas id="graph" aria-label="Graph of Paraclet's notes, findings and runs" role="img"></canvas>
+          <div class="graph-tools">
+            <button type="button" class="filter" id="graph-fit">fit</button>
+            <span class="muted small" id="graph-count"></span>
+          </div>
+          <ul class="graph-legend" aria-hidden="true">
+            <li><span class="dot dot-note"></span>note</li>
+            <li><span class="dot dot-lesson"></span>lesson</li>
+            <li><span class="dot dot-finding"></span>finding</li>
+            <li><span class="dot dot-hypothesis"></span>hypothesis</li>
+            <li><span class="dot dot-run"></span>run</li>
+          </ul>
+        </div>
+        <article class="detail brain-detail" id="brain-detail" aria-live="polite"></article>
+      </div>
+    </section>
+    <section class="view" id="view-introspection" hidden aria-labelledby="h-introspection">
+      <h2 class="visually-hidden" id="h-introspection">Introspection</h2>
+      <div class="think-head">
+        <p class="muted" id="brain-status"></p>
+        <button type="button" class="act" id="think">think now</button>
+      </div>
+      <ol class="thoughts" id="thoughts-list"></ol>
     </section>
     <section class="view" id="view-terminals" hidden aria-labelledby="h-terminals">
       <h2 class="visually-hidden" id="h-terminals">Terminals</h2>
