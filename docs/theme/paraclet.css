@@ -204,7 +204,8 @@ body { background: var(--ground); }
 }
 /* The same, with the stained glass window, on the Philosophy page. */
 .content .giant.vitrail { background-image: url("../assets/vitrail.png"); width: min(44%, 440px); top: 0; }
-.has-giant:has(.vitrail) .lede { max-width: 52%; min-height: 520px; }
+.has-giant:has(.vitrail) .lede { max-width: 52%; min-height: 0; }
+.has-giant:has(.vitrail) > .band:first-of-type p { text-shadow: 0 0 6px var(--ground), 0 0 2px var(--ground); }
 .has-giant .lede { max-width: 46%; min-height: 600px; }
 .has-giant .lede p { text-shadow: 0 0 6px var(--ground), 0 0 2px var(--ground); }
 
