@@ -265,3 +265,17 @@ pub fn decode_octal(value: [u8]) -> Vec<u8> {
 priv fn is_octal(c: u8) -> bool {
     c >= '0' && c <= '7'
 }
+
+/// Toutes les notifications d'un flux complet (lignes terminées par `\n`).
+pub fn parse_lines(raw: [u8]) -> Vec<Notif> {
+    let p = Parser.new()
+    let out = []
+    let start: u64 = 0
+    while index_of(raw, '\n', start) is .Some(end) {
+        if p.line(raw[start..end]) is .Some(n) {
+            out.push(n)
+        }
+        start = end + 1
+    }
+    out
+}

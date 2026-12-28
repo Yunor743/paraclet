@@ -2,17 +2,7 @@ namespace paraclet.tmux
 
 /// Toutes les notifications de la transcription réelle `tests/fixtures/control_session.txt`.
 priv fn fixture_notifs() -> Vec<Notif> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let raw = std.sys.Fs.read("tests/fixtures/control_session.txt")?
-    let p = Parser.new()
-    let out = []
-    let start: u64 = 0
-    while index_of(raw, '\n', start) is .Some(end) {
-        if p.line(raw[start..end]) is .Some(n) {
-            out.push(n)
-        }
-        start = end + 1
-    }
-    out
+    parse_lines(std.sys.Fs.read("tests/fixtures/control_session.txt")?)
 }
 
 test "octal decoding" {

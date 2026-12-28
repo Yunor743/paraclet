@@ -1,0 +1,657 @@
+/// Suivi texte d'un pane : reconstitue les lignes qui défilent à partir du flux
+/// brut de `%output`, archive les lignes finalisées et détecte les commandes.
+///
+/// C'est un mini-terminal « une ligne » : retours chariot (barres de
+/// progression), effacements et déplacements de curseur sur la ligne courante
+/// suffisent à retrouver le texte d'un shell. L'écran alternatif (vim, htop…)
+/// n'est pas archivé. Les commandes sont délimitées par les marques OSC 133
+/// (A, B, C, D) quand le shell les émet, sinon par une regex de prompt.
+namespace paraclet.pane
+
+/// Comment une commande a été délimitée.
+@derive(Copy, Eq)
+pub enum Detection {
+    Osc133
+    PromptRegex
+}
+
+pub fn Detection.label(d: Detection) -> str {
+    match d {
+        .Osc133 => "osc133",
+        .PromptRegex => "prompt_regex",
+    }
+}
+
+/// Une commande terminée.
+pub struct Finished {
+    pane: str
+    cmd: str
+    /// Horodatages murs en millisecondes depuis l'époque Unix.
+    started_ms: i64
+    ended_ms: i64
+    exit_code: Option<i64>
+    /// Début et fin de la sortie, tronquée au milieu si elle est longue.
+    output: str
+    source: Detection
+}
+
+/// Ce qu'un appel à `feed` a produit.
+pub struct FeedResult {
+    finished: Vec<Finished>
+    new_lines: Vec<str>
+}
+
+priv struct Running {
+    cmd: str
+    started_ms: i64
+    /// Index absolu de la première ligne de sortie.
+    output_start: u64
+    source: Detection
+}
+
+@derive(Copy, Eq)
+priv enum Scan {
+    Ground
+    Esc
+    EscIntermediate
+    Csi
+    Osc
+    OscEsc
+    Str
+    StrEsc
+}
+
+const MAX_LINE: u64 = 8192
+const MAX_SEQ: u64 = 8192
+
+pub struct Tracker {
+    pane: str
+    scan: Scan = Scan.Ground
+    seq: Vec<u8> = []
+    utf8: Vec<u8> = []
+    line: Vec<u32> = []
+    col: u64 = 0
+    alt: bool = false
+    saved_line: Vec<u32> = []
+    saved_col: u64 = 0
+    /// Archive en anneau : les lignes valides sont `archive[head..]`.
+    archive: Vec<str> = []
+    head: u64 = 0
+    cap: u64
+    /// Nombre total de lignes archivées depuis le début.
+    total: u64 = 0
+    osc133: bool = false
+    has_input: bool = false
+    input_line: u64 = 0
+    input_col: u64 = 0
+    running: Option<Running> = .None
+    prompt: Option<regex.Matcher> = .None
+    output_lines: u64
+    out_finished: Vec<Finished> = []
+    out_lines: Vec<str> = []
+    now_ms: i64 = 0
+}
+
+pub fn Tracker.new(pane: str, cap: u64, output_lines: u64, move prompt: Option<regex.Matcher>) -> Tracker {
+    Tracker {
+        pane: pane.clone(),
+        cap: std.num.max(cap, 1),
+        output_lines: std.num.max(output_lines, 2),
+        prompt,
+    }
+}
+
+/// Traite un morceau de sortie brute.
+pub fn Tracker.feed(mut t: Tracker, data: [u8], now_ms: i64) -> FeedResult {
+    t.now_ms = now_ms
+    for i in 0..data.len() {
+        t.step(data[i])
+    }
+    t.check_partial_prompt()
+    FeedResult {
+        finished: std.mem.replace(mut t.out_finished, []),
+        new_lines: std.mem.replace(mut t.out_lines, []),
+    }
+}
+
+/// Ligne en cours de saisie ou d'affichage, sans les espaces de fin.
+pub fn Tracker.partial_line(t: Tracker) -> str {
+    chars_to_str(t.line).trim_end()
+}
+
+pub fn Tracker.osc133_seen(t: Tracker) -> bool {
+    t.osc133
+}
+
+pub fn Tracker.alternate(t: Tracker) -> bool {
+    t.alt
+}
+
+pub fn Tracker.set_alternate(mut t: Tracker, on: bool) {
+    t.alt = on
+}
+
+/// Commande en cours, si une commande a commencé et n'est pas terminée.
+pub fn Tracker.running_cmd(t: Tracker) -> Option<str> {
+    match t.running {
+        .Some(r) => .Some(r.cmd.clone()),
+        .None => .None,
+    }
+}
+
+pub fn Tracker.archive_len(t: Tracker) -> u64 {
+    t.archive.len() - t.head
+}
+
+/// Les `n` dernières lignes archivées.
+pub fn Tracker.tail(t: Tracker, n: u64) -> Vec<str> {
+    let len = t.archive.len()
+    let first = if len - t.head > n { len - n } else { t.head }
+    let out = []
+    for i in first..len {
+        out.push(t.archive[i].clone())
+    }
+    out
+}
+
+/// Ajoute des lignes d'historique sans détecter de commandes.
+pub fn Tracker.seed_lines(mut t: Tracker, lines: Vec<str>) {
+    for l in lines {
+        t.push_archive(l.clone())
+    }
+}
+
+priv fn Tracker.push_archive(mut t: Tracker, move line: str) {
+    t.archive.push(line)
+    t.total += 1
+    if t.archive.len() - t.head > t.cap {
+        t.head += 1
+    }
+    // Compactage amorti : on ne recopie l'anneau qu'une fois la moitié périmée.
+    if t.head > 64 && t.head * 2 > t.archive.len() {
+        let kept = []
+        for i in t.head..t.archive.len() {
+            kept.push(t.archive[i].clone())
+        }
+        t.archive = kept
+        t.head = 0
+    }
+}
+
+priv fn Tracker.step(mut t: Tracker, b: u8) {
+    match t.scan {
+        .Ground => t.ground(b),
+        .Esc => {
+            t.scan = if b == '[' {
+                t.seq.clear()
+                Scan.Csi
+            } else if b == ']' {
+                t.seq.clear()
+                Scan.Osc
+            } else if b == 'P' || b == 'X' || b == '^' || b == '_' || b == 'k' {
+                // DCS, SOS, PM, APC et titre tmux/screen (ESC k … ESC \).
+                Scan.Str
+            } else if b == '(' || b == ')' || b == '*' || b == '+' || b == '#' || b == '%' {
+                Scan.EscIntermediate
+            } else {
+                Scan.Ground
+            }
+        },
+        .EscIntermediate => { t.scan = Scan.Ground },
+        .Csi => {
+            if b >= 0x40 && b <= 0x7e {
+                t.scan = Scan.Ground
+                t.csi(b)
+            } else if t.seq.len() < 64 {
+                t.seq.push(b)
+            }
+        },
+        .Osc => {
+            if b == 0x07 {
+                t.scan = Scan.Ground
+                t.osc()
+            } else if b == 0x1b {
+                t.scan = Scan.OscEsc
+            } else if t.seq.len() < MAX_SEQ {
+                t.seq.push(b)
+            }
+        },
+        .OscEsc => {
+            t.scan = Scan.Ground
+            t.osc()
+            if b != '\\' {
+                t.step(b)
+            }
+        },
+        .Str => {
+            if b == 0x1b {
+                t.scan = Scan.StrEsc
+            } else if b == 0x07 {
+                t.scan = Scan.Ground
+            }
+        },
+        .StrEsc => {
+            t.scan = if b == '\\' { Scan.Ground } else { Scan.Str }
+        },
+    }
+}
+
+priv fn Tracker.ground(mut t: Tracker, b: u8) {
+    if b == 0x1b {
+        t.scan = Scan.Esc
+    } else if b == '\r' {
+        t.col = 0
+    } else if b == '\n' {
+        t.finalize()
+    } else if b == 0x08 {
+        if t.col > 0 { t.col -= 1 }
+    } else if b == '\t' {
+        t.col = (t.col / 8 + 1) * 8
+    } else if b < 0x20 || b == 0x7f {
+        // Autres caractères de contrôle : ignorés.
+    } else if b < 0x80 {
+        t.put(b.to_u32())
+    } else {
+        t.utf8.push(b)
+        let lead = t.utf8[0]
+        let need: u64 = if lead >= 0xc0 && lead <= 0xdf { 2 } else if lead >= 0xe0 && lead <= 0xef { 3 } else if lead >= 0xf0 && lead <= 0xf7 { 4 } else { 1 }
+        if t.utf8.len() >= need {
+            let c = decode_scalar(t.utf8)
+            t.utf8.clear()
+            t.put(c)
+        }
+    }
+}
+
+/// Décode une séquence UTF-8 complète, ou U+FFFD si elle est invalide.
+priv fn decode_scalar(b: Vec<u8>) -> u32 {
+    let n = b.len()
+    let bad: u32 = 0xfffd
+    if n == 2 && b[1] & 0xc0 == 0x80 {
+        let c = (b[0] & 0x1f).to_u32() << 6 | (b[1] & 0x3f).to_u32()
+        return if c >= 0x80 { c } else { bad }
+    }
+    if n == 3 && b[1] & 0xc0 == 0x80 && b[2] & 0xc0 == 0x80 {
+        let c = (b[0] & 0x0f).to_u32() << 12 | (b[1] & 0x3f).to_u32() << 6 | (b[2] & 0x3f).to_u32()
+        return if c >= 0x800 && (c < 0xd800 || c > 0xdfff) { c } else { bad }
+    }
+    if n == 4 && b[1] & 0xc0 == 0x80 && b[2] & 0xc0 == 0x80 && b[3] & 0xc0 == 0x80 {
+        let c = (b[0] & 0x07).to_u32() << 18 | (b[1] & 0x3f).to_u32() << 12 | (b[2] & 0x3f).to_u32() << 6 | (b[3] & 0x3f).to_u32()
+        return if c >= 0x10000 && c <= 0x10ffff { c } else { bad }
+    }
+    bad
+}
+
+priv fn Tracker.put(mut t: Tracker, c: u32) {
+    if t.alt || t.col >= MAX_LINE {
+        return
+    }
+    if t.col < t.line.len() {
+        t.line[t.col] = c
+    } else {
+        while t.line.len() < t.col {
+            t.line.push(' ')
+        }
+        t.line.push(c)
+    }
+    t.col += 1
+}
+
+priv fn Tracker.finalize(mut t: Tracker) {
+    t.col = 0
+    if t.alt {
+        t.line.clear()
+        return
+    }
+    let text = chars_to_str(t.line).trim_end()
+    t.line.clear()
+    t.push_archive(text.clone())
+    t.out_lines.push(text.clone())
+    if !t.osc133 {
+        t.prompt_line(text)
+    }
+}
+
+priv fn Tracker.csi(mut t: Tracker, fin: u8) {
+    let p = std.text.from_utf8_lossy(t.seq)
+    let private = p.starts_with("?")
+    let body = p.trim_matches("?>=")
+    let nums: Vec<u64> = []
+    for part in body.split(";") {
+        nums.push(std.num.parse_u64(part) ?? 0)
+    }
+    let n0: u64 = if nums.is_empty() { 0 } else { nums[0] }
+    let count = std.num.max(n0, 1)
+    if (fin == 'h' || fin == 'l') && private {
+        if nums.contains(47) || nums.contains(1047) || nums.contains(1049) {
+            let on = fin == 'h'
+            if on && !t.alt {
+                t.saved_line = std.mem.replace(mut t.line, [])
+                t.saved_col = t.col
+                t.col = 0
+            } else if !on && t.alt {
+                t.line = std.mem.replace(mut t.saved_line, [])
+                t.col = t.saved_col
+            }
+            t.alt = on
+        }
+        return
+    }
+    if t.alt {
+        return
+    }
+    if fin == 'K' {
+        if n0 == 0 {
+            t.line.truncate(t.col)
+        } else if n0 == 1 {
+            let end = std.num.min(t.col + 1, t.line.len())
+            for i in 0..end {
+                t.line[i] = ' '
+            }
+        } else {
+            t.line.clear()
+        }
+    } else if fin == 'C' {
+        t.col = std.num.min(t.col + count, MAX_LINE)
+    } else if fin == 'D' {
+        t.col = if t.col > count { t.col - count } else { 0 }
+    } else if fin == 'G' || fin == '`' {
+        t.col = count - 1
+    } else if fin == 'H' || fin == 'f' {
+        let x: u64 = if nums.len() > 1 { nums[1] } else { 1 }
+        t.col = std.num.max(x, 1) - 1
+    } else if fin == 'P' {
+        let end = std.num.min(t.col + count, t.line.len())
+        if t.col < end {
+            let kept: Vec<u32> = []
+            for i in 0..t.line.len() {
+                if i < t.col || i >= end {
+                    kept.push(t.line[i])
+                }
+            }
+            t.line = kept
+        }
+    } else if fin == '@' {
+        if t.col <= t.line.len() {
+            let n = std.num.min(count, MAX_LINE)
+            let grown: Vec<u32> = []
+            for i in 0..t.col {
+                grown.push(t.line[i])
+            }
+            for _ in 0..n {
+                grown.push(' ')
+            }
+            for i in t.col..t.line.len() {
+                grown.push(t.line[i])
+            }
+            t.line = grown
+        }
+    } else if fin == 'X' {
+        let end = std.num.min(t.col + count, t.line.len())
+        for i in t.col..end {
+            t.line[i] = ' '
+        }
+    }
+}
+
+priv fn Tracker.osc(mut t: Tracker) {
+    let s = std.text.from_utf8_lossy(t.seq)
+    if !s.starts_with("133;") {
+        return
+    }
+    let parts = paraclet.util.from(s, 4).split(";")
+    let kind = parts[0].clone()
+    t.osc133 = true
+    if kind == "A" {
+        t.finish_running(.None)
+        t.has_input = false
+    } else if kind == "B" {
+        t.has_input = true
+        t.input_line = t.total
+        t.input_col = t.col
+    } else if kind == "C" {
+        let explicit: Option<str> = .None
+        for i in 1..parts.len() {
+            let param = parts[i].clone()
+            if explicit is .None {
+                if param.starts_with("cmdline_url=") {
+                    explicit = .Some(percent_decode(paraclet.util.from(param, 12)))
+                } else if param.starts_with("cmdline=") {
+                    explicit = .Some(paraclet.util.from(param, 8))
+                }
+            }
+        }
+        let cmd = match explicit {
+            .Some(c) => c.clone(),
+            .None => t.typed_since_input(),
+        }
+        let pending_line: u64 = if t.partial_line().is_empty() { 0 } else { 1 }
+        t.finish_running(.None)
+        t.running = .Some(Running {
+            cmd: cmd.trim(),
+            started_ms: t.now_ms,
+            output_start: t.total + pending_line,
+            source: Detection.Osc133,
+        })
+        t.has_input = false
+    } else if kind == "D" {
+        let code: Option<i64> = if parts.len() > 1 { (try std.num.parse_i64(parts[1].trim())).ok() } else { .None }
+        t.finish_running(code)
+    }
+}
+
+/// Termine la commande en cours, s'il y en a une, sortie partielle comprise.
+priv fn Tracker.finish_running(mut t: Tracker, code: Option<i64>) {
+    let r = std.mem.replace(mut t.running, .None)
+    if r is .Some(run) {
+        let lines = t.output_since(run.output_start, true)
+        t.record(run, code, lines)
+    }
+}
+
+/// Texte tapé depuis la marque B (lignes archivées et ligne courante).
+priv fn Tracker.typed_since_input(t: Tracker) -> str {
+    if !t.has_input {
+        // Marque B jamais vue (prompt affiché avant l'attachement) : la commande
+        // est la ligne courante, ou la dernière ligne finalisée, sans le prompt.
+        let partial = t.partial_line()
+        let last = if !partial.is_empty() {
+            partial
+        } else if t.archive.len() > t.head {
+            t.archive[t.archive.len() - 1].clone()
+        } else {
+            ""
+        }
+        return strip_prompt(t.prompt, last).trim()
+    }
+    let first_abs = t.total - (t.archive.len() - t.head)
+    let lines: Vec<str> = []
+    for i in t.head..t.archive.len() {
+        if first_abs + (i - t.head) >= t.input_line {
+            lines.push(t.archive[i].clone())
+        }
+    }
+    let partial = t.partial_line()
+    if !partial.is_empty() {
+        lines.push(partial)
+    }
+    if !lines.is_empty() {
+        lines[0] = skip_chars(lines[0], t.input_col)
+    }
+    std.text.join(lines, "\n").trim()
+}
+
+/// Retire le prompt d'une ligne grâce au groupe `cmd` de la regex de prompt.
+priv fn strip_prompt(prompt: Option<regex.Matcher>, line: str) -> str {
+    if prompt is .Some(re) {
+        if re.captures(line) is .Some(caps) {
+            if caps.named("cmd") is .Some(span) {
+                return paraclet.util.sub(line, span.0, span.1)
+            }
+        }
+    }
+    line.clone()
+}
+
+priv fn Tracker.output_since(t: Tracker, start: u64, include_partial: bool) -> Vec<str> {
+    let live = t.archive.len() - t.head
+    let first_abs = t.total - live
+    let skip: u64 = if start > first_abs { start - first_abs } else { 0 }
+    let lines: Vec<str> = []
+    for i in (t.head + std.num.min(skip, live))..t.archive.len() {
+        lines.push(t.archive[i].clone())
+    }
+    let partial = t.partial_line()
+    if include_partial && !partial.is_empty() && !t.alt {
+        lines.push(partial)
+    }
+    lines
+}
+
+priv fn Tracker.record(mut t: Tracker, r: Running, code: Option<i64>, move lines: Vec<str>) {
+    // Le fallback regex termine une commande quand le prompt suivant apparaît :
+    // ce prompt ne fait pas partie de la sortie.
+    if r.source == Detection.PromptRegex && !lines.is_empty() {
+        if t.prompt is .Some(re) {
+            if regex.is_match(re, lines[lines.len() - 1]) {
+                lines.truncate(lines.len() - 1)
+            }
+        }
+    }
+    if r.cmd.is_empty() && lines.is_empty() {
+        return
+    }
+    t.out_finished.push(Finished {
+        pane: t.pane.clone(),
+        cmd: r.cmd.clone(),
+        started_ms: r.started_ms,
+        ended_ms: t.now_ms,
+        exit_code: code,
+        output: excerpt(lines, t.output_lines),
+        source: r.source,
+    })
+}
+
+/// Fallback sans OSC 133 : une ligne de prompt finalisée termine la commande
+/// précédente et en commence une nouvelle si une commande a été tapée.
+priv fn Tracker.prompt_line(mut t: Tracker, line: str) {
+    let cmd = match t.prompt {
+        .Some(re) => match re.captures(line) {
+            .Some(caps) => match caps.named("cmd") {
+                .Some(span) => Option<str>.Some(paraclet.util.sub(line, span.0, span.1).trim()),
+                .None => Option<str>.Some(""),
+            },
+            .None => Option<str>.None,
+        },
+        .None => Option<str>.None,
+    }
+    let .Some(typed) = cmd else { return }
+    t.finish_running(.None)
+    if !typed.is_empty() {
+        t.running = .Some(Running {
+            cmd: typed,
+            started_ms: t.now_ms,
+            output_start: t.total,
+            source: Detection.PromptRegex,
+        })
+    }
+}
+
+/// Fallback : un prompt vide affiché sur la ligne courante termine la commande.
+priv fn Tracker.check_partial_prompt(mut t: Tracker) {
+    if t.osc133 || t.alt || t.running is .None {
+        return
+    }
+    // Ligne brute : l'espace qui suit le symbole de prompt compte.
+    let partial = chars_to_str(t.line)
+    let empty_prompt = match t.prompt {
+        .Some(re) => match re.captures(partial) {
+            .Some(caps) => match caps.named("cmd") {
+                .Some(span) => partial[span.0..span.1].trim().is_empty(),
+                .None => true,
+            },
+            .None => false,
+        },
+        .None => false,
+    }
+    if empty_prompt {
+        // Ce prompt n'est pas de la sortie : on ne garde pas la ligne courante.
+        let r = std.mem.replace(mut t.running, .None)
+        if r is .Some(run) {
+            let lines = t.output_since(run.output_start, false)
+            t.record(run, .None, lines)
+        }
+    }
+}
+
+priv fn chars_to_str(cs: Vec<u32>) -> str {
+    let s = ""
+    for c in cs {
+        std.text.push_scalar(mut s, c)
+    }
+    s
+}
+
+priv fn skip_chars(s: str, n: u64) -> str {
+    let out = ""
+    let i: u64 = 0
+    for c in s.chars() {
+        if i >= n {
+            std.text.push_scalar(mut out, c)
+        }
+        i += 1
+    }
+    out
+}
+
+/// Début et fin d'une longue sortie, avec un marqueur de troncature.
+pub fn excerpt(lines: Vec<str>, max: u64) -> str {
+    if lines.len() <= max {
+        return std.text.join(lines, "\n")
+    }
+    let head = max / 3
+    let tail = max - head
+    let out: Vec<str> = []
+    for i in 0..head {
+        out.push(lines[i].clone())
+    }
+    out.push("[… ${lines.len() - head - tail} lignes tronquées …]")
+    for i in (lines.len() - tail)..lines.len() {
+        out.push(lines[i].clone())
+    }
+    std.text.join(out, "\n")
+}
+
+/// Décode `%XX` (paramètre `cmdline_url` d'OSC 133).
+pub fn percent_decode(s: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '%' && i + 3 <= s.len() {
+            let hi = hex_val(s.byte(i + 1))
+            let lo = hex_val(s.byte(i + 2))
+            if hi < 16 && lo < 16 {
+                out.push((hi * 16 + lo).to_u8())
+                i += 3
+                continue
+            }
+        }
+        out.push(c)
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn hex_val(c: u8) -> u64 {
+    if c >= '0' && c <= '9' {
+        return (c - '0').to_u64()
+    }
+    if c >= 'a' && c <= 'f' {
+        return (c - 'a').to_u64() + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return (c - 'A').to_u64() + 10
+    }
+    99
+}

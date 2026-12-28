@@ -1,0 +1,163 @@
+namespace paraclet.pane
+
+priv const PROMPT_RE: str = r"^(?:\S+@\S+?)?[^\s$#❯➜»]{0,40}[$#❯➜»]\s(?P<cmd>.*)$"
+
+/// Sorties d'un pane dans la transcription réelle du control mode.
+priv fn fixture_outputs(pane: str) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = []
+    for n in paraclet.tmux.parse_lines(std.sys.Fs.read("tests/fixtures/control_session.txt")?) {
+        if n is .Output { pane: id, data } && id == pane {
+            out.push(data.clone())
+        }
+    }
+    out
+}
+
+priv fn plain(cap: u64) -> Tracker {
+    Tracker.new("%9", cap, 10, .None)
+}
+
+priv fn with_prompt() -> Tracker fails { regex.Refused } {
+    let re = regex.Matcher.compile(PROMPT_RE, regex.CompileOptions { budget: .Runtime })?
+    Tracker.new("%0", 100, 10, .Some(re))
+}
+
+test "osc133 commands from the real fixture" {
+    provide { std.sys.Host } {
+        let t = Tracker.new("%0", 5000, 200, .None)
+        let finished: Vec<Finished> = []
+        for chunk in fixture_outputs("%0")? {
+            let res = t.feed(chunk, 0)
+            for f in res.finished {
+                finished.push(f.clone())
+            }
+        }
+        assert t.osc133_seen()
+        assert finished.len() == 2
+        assert finished[0].cmd.starts_with("printf 'a\\tb")
+        assert finished[0].exit_code == .Some(0)
+        assert finished[0].output == "a       b\\\\c bold café"
+        assert finished[0].source == Detection.Osc133
+        assert finished[1].cmd == "false"
+        assert finished[1].exit_code == .Some(1)
+        assert finished[1].output == ""
+    }
+}
+
+test "alternate screen is not archived" {
+    provide { std.sys.Host } {
+        let t = Tracker.new("%1", 5000, 200, .None)
+        let last_cmd = ""
+        let last_out = ""
+        for chunk in fixture_outputs("%1")? {
+            for f in t.feed(chunk, 0).finished {
+                last_cmd = f.cmd.clone()
+                last_out = f.output.clone()
+            }
+        }
+        assert last_cmd.contains("1049h")
+        assert !last_out.contains("ALT")
+        assert !t.alternate()
+    }
+    let t = plain(100)
+    let res = t.feed(b"\x1b[?1049hhtop line 1\r\nline 2\r\n", 0)
+    assert t.alternate()
+    assert res.new_lines.is_empty()
+    let res2 = t.feed(b"\x1b[?1049lback\r\n", 0)
+    assert res2.new_lines.len() == 1 && res2.new_lines[0] == "back"
+}
+
+test "notable line from fixture pane" {
+    provide { std.sys.Host } {
+        let t = Tracker.new("%2", 5000, 200, .None)
+        let lines: Vec<str> = []
+        let outputs: Vec<str> = []
+        for chunk in fixture_outputs("%2")? {
+            let res = t.feed(chunk, 0)
+            for l in res.new_lines {
+                lines.push(l.clone())
+            }
+            for f in res.finished {
+                outputs.push(f.output.clone())
+            }
+        }
+        assert lines.contains("[+] login successful")
+        assert outputs.len() > 0 && outputs[outputs.len() - 1] == "[+] login successful"
+    }
+}
+
+test "carriage return and line editing" {
+    let t = plain(100)
+    let r1 = t.feed(b"10%\r50%\r100% done\r\n", 0)
+    assert r1.new_lines.len() == 1 && r1.new_lines[0] == "100% done"
+    let r2 = t.feed(b"abcdef\x08\x08\x1b[K!\r\n", 0)
+    assert r2.new_lines[0] == "abcd!"
+    let r3 = t.feed(b"x\x1b]0;title\x07y\x1bkname\x1b\\z\r\n", 0)
+    assert r3.new_lines[0] == "xyz"
+    let r4 = t.feed(b"ab\x1b[3Gc\x1b[1;1Hd\r\n", 0)
+    assert r4.new_lines[0] == "dbc"
+    let r5 = t.feed(b"caf\xc3\xa9 \xe2\x9d\xaf ok\r\n", 0)
+    assert r5.new_lines[0] == "café ❯ ok"
+}
+
+test "cmdline_url parameter wins" {
+    let t = plain(100)
+    let _ = t.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07garbled\r\n", 0)
+    let _ = t.feed(b"\x1b]133;C;cmdline_url=nmap%20-sV%2010.10.10.5\x07", 5)
+    let res = t.feed(b"22/tcp open ssh\r\n\x1b]133;D;0\x07", 9)
+    assert res.finished.len() == 1
+    assert res.finished[0].cmd == "nmap -sV 10.10.10.5"
+    assert res.finished[0].output == "22/tcp open ssh"
+    assert res.finished[0].started_ms == 5 && res.finished[0].ended_ms == 9
+}
+
+test "typed command without explicit cmdline" {
+    let t = plain(100)
+    let _ = t.feed(b"\x1b]133;A\x07user$ \x1b]133;B\x07ls -la /tmp\r\n\x1b]133;C\x07", 0)
+    assert t.running_cmd() == .Some("ls -la /tmp")
+    let res = t.feed(b"total 0\r\n\x1b]133;D;2\x07\x1b]133;A\x07user$ ", 0)
+    assert res.finished[0].cmd == "ls -la /tmp"
+    assert res.finished[0].exit_code == .Some(2)
+    assert res.finished[0].output == "total 0"
+}
+
+test "prompt regex fallback" {
+    let t = with_prompt()?
+    assert t.feed(b"kali@kali:~$ whoami\r\n", 0).finished.is_empty()
+    let res = t.feed(b"kali\r\nkali@kali:~$ ", 0)
+    assert res.finished.len() == 1
+    assert res.finished[0].cmd == "whoami"
+    assert res.finished[0].output == "kali"
+    assert res.finished[0].exit_code is .None
+    assert res.finished[0].source == Detection.PromptRegex
+    // Une sortie « 50% done » n'est pas un prompt.
+    let res2 = t.feed(b"id\r\nuid=0(root)\r\n50% done\r\n\xe2\x9d\xaf ", 0)
+    assert res2.finished.len() == 1
+    assert res2.finished[0].cmd == "id"
+    assert res2.finished[0].output == "uid=0(root)\n50% done"
+}
+
+test "archive ring keeps the newest lines" {
+    let t = plain(3)
+    for i in 0..200 {
+        let _ = t.feed(std.bytes.of_str("line $i\n"), 0)
+    }
+    assert t.archive_len() == 3
+    let tail = t.tail(2)
+    assert tail.len() == 2 && tail[0] == "line 198" && tail[1] == "line 199"
+}
+
+test "excerpt keeps head and tail" {
+    let lines: Vec<str> = []
+    for i in 0..100 {
+        lines.push("l$i")
+    }
+    let e = excerpt(lines, 9)
+    assert e.starts_with("l0\nl1\nl2\n[… 91 lignes tronquées …]")
+    assert e.ends_with("l99")
+}
+
+test "percent decoding" {
+    assert percent_decode("a%20b%2") == "a b%2"
+    assert percent_decode("%C3%A9t%c3%a9") == "été"
+}
