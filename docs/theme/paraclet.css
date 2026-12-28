@@ -85,7 +85,7 @@ body { background: var(--bg); }
 .content h1 {
   display: inline-block;
   margin: 0.2em 0 0.6em -6px;
-  padding: 0 26px 10px;
+  padding: 0.14em 26px 10px;
   font-family: "Jacquard 24", serif;
   font-weight: 400;
   font-size: 72px;
@@ -98,7 +98,7 @@ body { background: var(--bg); }
 .content h1 a.header, .content h1 a.header:link, .content h1 a.header:visited { color: #090808; }
 
 @media (max-width: 600px) {
-  .content h1 { font-size: 52px; padding: 0 18px 8px; }
+  .content h1 { font-size: 52px; padding: 0.14em 18px 8px; }
 }
 
 .content h2, .content h3 {
