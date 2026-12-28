@@ -1,7 +1,7 @@
 # Paraclet
 
 <p align="center">
-  <img src="docs/src/assets/paraclet-shroud.png" alt="Red stamp on black: a holy shroud bearing a bleeding face, framed by a gothic arch, with the inscription S · PARACLETVS · ORA · PRO · NOBIS above the name Paraclet" width="440">
+  <img src="docs/src/assets/paraclet-gargoyle.png" alt="Stippled engraving in bone on black: a weeping gargoyle, one red tear running down its stone face, in front of a red halo and rays" width="440">
 </p>
 
 <p align="center"><em>The one you call to your side.</em></p>
