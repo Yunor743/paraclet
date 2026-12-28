@@ -52,6 +52,15 @@ body {
   flex-direction: column;
 }
 
+/* Grand écran : la page tient dans la fenêtre, chaque colonne défile seule
+   et la barre d'état reste visible en bas. */
+@media (min-width: 1101px) {
+  body { height: 100vh; overflow: hidden; }
+  .shell { min-height: 0; }
+  .main { overflow: auto; }
+  .side { min-height: 0; overflow: hidden; }
+}
+
 a { color: #e8323c; }
 a:hover { color: #ff6a6a; }
 
@@ -336,6 +345,7 @@ a:hover { color: #ff6a6a; }
   .panes { grid-template-columns: minmax(0, 1fr); }
   .status { flex-wrap: wrap; padding: 8px 16px; }
   .status #status-mid { display: none; }
+  .log li:nth-last-child(n+5) { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -167,3 +167,43 @@ test "percent decoding" {
     assert percent_decode("a%20b%2") == "a b%2"
     assert percent_decode("%C3%A9t%c3%a9") == "été"
 }
+
+priv fn wide(width: u64) -> Tracker {
+    let t = Tracker.new("%9", 100, 10, .None)
+    t.set_width(width)
+    t
+}
+
+test "wrapped line: carriage return goes to the current row" {
+    let t = wide(10)
+    // « ab » passe sur la deuxième rangée, le retour chariot y revient.
+    let r = t.feed(b"0123456789ab\rXY\n", 0)
+    assert r.new_lines[0] == "0123456789XY"
+    // Repli en attente : le curseur est encore sur la première rangée.
+    let r2 = t.feed(b"0123456789\rX\n", 0)
+    assert r2.new_lines[0] == "X123456789"
+    // Sans largeur connue, comportement d'une seule rangée.
+    let flat = plain(100)
+    assert flat.feed(b"0123456789ab\rXY\n", 0).new_lines[0] == "XY23456789ab"
+}
+
+test "wrapped line redrawn with cursor up" {
+    let t = wide(10)
+    // Le shell remonte d'une rangée, revient en colonne 0 et réécrit le début.
+    let r = t.feed(b"0123456789ab\x1b[A\rZ\x1b[3GY\n", 0)
+    assert r.new_lines[0] == "Z1Y3456789ab"
+    // Retour chariot sur la deuxième rangée : seule celle-ci est réécrite,
+    // exactement comme à l'écran.
+    let r2 = t.feed(b"$ export DB_PASSWO\rRD=hunter2\n", 0)
+    assert r2.new_lines[0] == "$ export DRD=hunter2"
+    // Un secret tapé à cheval sur deux rangées reste contigu dans la ligne logique.
+    let t2 = wide(18)
+    let r3 = t2.feed(b"$ export DB_PASSWORD=hunter2\r\n", 0)
+    assert r3.new_lines[0] == "$ export DB_PASSWORD=hunter2"
+}
+
+test "backspace does not climb to the previous row" {
+    let t = wide(10)
+    let r = t.feed(b"0123456789a\x08\x08b\n", 0)
+    assert r.new_lines[0] == "0123456789b"
+}

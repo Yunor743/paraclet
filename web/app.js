@@ -268,6 +268,7 @@ function show(view) {
   }
   for (const sec of document.querySelectorAll(".view")) sec.hidden = sec.id !== `view-${view}`;
   try { localStorage.setItem("paraclet.view", view); } catch (_) { /* stockage indisponible */ }
+  if (location.hash !== `#${view}`) history.replaceState(null, "", `#${view}`);
   render();
 }
 
@@ -307,8 +308,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.target.closest("input, textarea")) return;
     if (e.key === "a" && !e.ctrlKey && !e.metaKey && !e.altKey) analyze();
   });
-  let saved = null;
-  try { saved = localStorage.getItem("paraclet.view"); } catch (_) { /* stockage indisponible */ }
+  // Vue demandée par l'adresse (#analyses), sinon la dernière vue ouverte.
+  let saved = location.hash.slice(1) || null;
+  if (!saved) {
+    try { saved = localStorage.getItem("paraclet.view"); } catch (_) { /* stockage indisponible */ }
+  }
   show(saved && document.getElementById(`view-${saved}`) ? saved : "constats");
   poll();
 });
