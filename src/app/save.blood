@@ -1,122 +1,92 @@
-/// Session file: Paraclet writes its progress there as it goes (findings,
-/// analyses, feed, focus timeline, commands of each pane), and picks it up
-/// again at the next start. Stopping Paraclet, or losing the machine, costs
-/// at most the last second of work.
+/// The engagement's memory, in a folder (paraclet.save/ by default):
+///
+///     engagement.json        what is known: findings, phase, counters
+///     .engagement.lock       one Paraclet at a time on this folder
+///     runs/001/run.json      one run per tmux server: when, which server, recap
+///     runs/001/events.jsonl  what was observed: commands, analyses, focus, feed
+///
+/// engagement.json is small and rewritten whole (temporary file, then a
+/// rename). events.jsonl only grows: each event is one line appended when it
+/// happens. A run lasts as long as its tmux server: restarting Paraclet
+/// continues it, a new server (a reboot, a week later) opens the next one,
+/// and the earlier runs become memory for the model.
 namespace paraclet.app
 
-/// Version of the file layout, bumped when it changes incompatibly.
+/// Version of the folder layout, bumped when it changes incompatibly.
 pub const SAVE_FORMAT: u64 = 1
 
-/// Read and write for the owner only: the file holds details of the audit.
+/// Read and write for the owner only: these files hold audit details.
 priv const SAVE_MODE: u32 = 384
+
+/// How many earlier runs the model is told about.
+pub const EARLIER_RUNS: u64 = 5
 
 pub struct SaveError {
     msg: str
 }
 
-/// The commands of a pane, kept until the pane shows up again.
+/// What tells two tmux servers apart: pane and session ids only mean
+/// something within one server.
+pub struct ServerId {
+    socket: str = ""
+    start_time: str = ""
+    pid: str = ""
+}
+
+pub fn ServerId.same(a: ServerId, b: ServerId) -> bool {
+    !a.start_time.is_empty() && a.socket == b.socket && a.start_time == b.start_time && a.pid == b.pid
+}
+
+/// One run: the time Paraclet spent on one tmux server.
+pub struct RunInfo {
+    id: u64 = 0
+    started_ms: i64 = 0
+    /// 0 while the run goes on (or if Paraclet was cut off).
+    ended_ms: i64 = 0
+    server: ServerId = ServerId {}
+    /// Summary written by the model once the run is over.
+    recap: str = ""
+    /// Summary computed without the model: always there.
+    digest: str = ""
+}
+
+/// The commands of one pane during a run.
 pub struct SavedPane {
     id: str
     session_id: str
+    /// `session:window.pane`: where the pane sat, readable after a restart.
+    address: str = ""
+    label: str = ""
+    path: str = ""
     commands: Vec<CmdRecord> = []
 }
 
-/// What a session file holds.
-pub struct Saved {
-    saved_ms: i64 = 0
-    started_ms: i64 = 0
-    next_id: u64 = 1
-    calls: u64 = 0
-    skipped: u64 = 0
-    errors: u64 = 0
-    last_hash: str = ""
+/// What engagement.json holds.
+pub struct EngagementState {
+    created_ms: i64 = 0
     phase: Option<paraclet.findings.Phase> = .None
+    next_analysis: u64 = 1
     findings: paraclet.findings.Store = paraclet.findings.Store {}
-    analyses: Vec<Analysis> = []
-    log: Vec<LogLine> = []
-    timeline: Vec<paraclet.focus.Entry> = []
+}
+
+/// A run rebuilt from its events.
+pub struct Replay {
     panes: Vec<SavedPane> = []
+    timeline: Vec<paraclet.focus.Entry> = []
+    log: Vec<LogLine> = []
+    analyses: Vec<Analysis> = []
+    /// Time of the latest event.
+    last_ms: i64 = 0
 }
 
-// --- writing -----------------------------------------------------------------
-
-priv fn jopt_i64(v: Option<i64>) -> str {
-    match v {
-        .Some(n) => "$n",
-        .None => "null",
-    }
+/// The run folder's name: `001`, `002`...
+pub fn run_dir_name(id: u64) -> str {
+    if id < 10 { return "00$id" }
+    if id < 100 { return "0$id" }
+    "$id"
 }
 
-priv fn bool_text(b: bool) -> str {
-    if b { "true" } else { "false" }
-}
-
-priv fn command_json(c: CmdRecord) -> str {
-    "{\"cmd\":${js(c.cmd)},\"started_ms\":${c.started_ms},\"ended_ms\":${c.ended_ms},\"exit\":${jopt_i64(c.exit_code)},\"output\":${js(c.output)},\"source\":${js(c.source)}}"
-}
-
-/// The session as JSON.
-pub fn encode_save(s: Saved) -> str {
-    let o = std.bytes.Bytes.new()
-    o.push_str("{\"format\":$SAVE_FORMAT,\"paraclet\":${js(paraclet.VERSION)},\"saved_ms\":${s.saved_ms},\"started_ms\":${s.started_ms}")
-    o.push_str(",\"next_id\":${s.next_id},\"calls\":${s.calls},\"skipped\":${s.skipped},\"errors\":${s.errors},\"last_hash\":${js(s.last_hash)}")
-    let phase = match s.phase {
-        .Some(p) => js(p.label()),
-        .None => "null",
-    }
-    o.push_str(",\"phase\":$phase")
-
-    o.push_str(",\"findings\":{\"next_id\":${s.findings.next_id},\"items\":[")
-    for i in 0..s.findings.findings.len() {
-        let f = s.findings.findings[i].clone()
-        if i > 0 { o.push_str(",") }
-        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
-    }
-    o.push_str("]}")
-
-    o.push_str(",\"analyses\":[")
-    for i in 0..s.analyses.len() {
-        let an = s.analyses[i].clone()
-        if i > 0 { o.push_str(",") }
-        let ids = []
-        for f in an.finding_ids {
-            ids.push("$f")
-        }
-        o.push_str("{\"id\":${an.id},\"trigger\":${js(an.trigger)},\"pane\":${js(an.pane)},\"label\":${js(an.label)},\"at_ms\":${an.at_ms},\"merged\":${an.merged},\"status\":${js(an.status)},\"text\":${js(an.text)},\"advice\":${js(an.advice)},\"error\":${js(an.error)},\"findings\":[${std.text.join(ids, ",")}],\"tokens\":${an.tokens},\"hash\":${js(an.hash)}}")
-    }
-    o.push_str("]")
-
-    o.push_str(",\"log\":[")
-    for i in 0..s.log.len() {
-        let l = s.log[i].clone()
-        if i > 0 { o.push_str(",") }
-        o.push_str("{\"at_ms\":${l.at_ms},\"text\":${js(l.text)},\"warn\":${bool_text(l.warn)}}")
-    }
-    o.push_str("]")
-
-    o.push_str(",\"timeline\":[")
-    for i in 0..s.timeline.len() {
-        let e = s.timeline[i].clone()
-        if i > 0 { o.push_str(",") }
-        o.push_str("{\"started_ms\":${e.started_ms},\"ended_ms\":${e.ended_ms},\"pane_id\":${js(e.pane_id)},\"session_name\":${js(e.session_name)},\"window_index\":${e.window_index},\"window_name\":${js(e.window_name)},\"command\":${js(e.command)},\"path\":${js(e.path)}}")
-    }
-    o.push_str("]")
-
-    o.push_str(",\"panes\":[")
-    for i in 0..s.panes.len() {
-        let p = s.panes[i].clone()
-        if i > 0 { o.push_str(",") }
-        let cs = []
-        for c in p.commands {
-            cs.push(command_json(c))
-        }
-        o.push_str("{\"id\":${js(p.id)},\"session_id\":${js(p.session_id)},\"commands\":[${std.text.join(cs, ",")}]}")
-    }
-    o.push_str("]}\n")
-    o.to_str() ?? ""
-}
-
-// --- reading -----------------------------------------------------------------
+// --- JSON reading helpers --------------------------------------------------------
 
 priv fn text_of(v: std.json.Value, key: str) -> str {
     if v.get_view(key) is .Some(x) {
@@ -148,43 +118,54 @@ priv fn bool_of(v: std.json.Value, key: str) -> bool {
     false
 }
 
-priv fn command_of(c: std.json.Value) -> CmdRecord {
-    let exit: Option<i64> = .None
-    if c.get_view("exit") is .Some(x) {
-        exit = x.as_i64()
+priv fn jopt_i64(v: Option<i64>) -> str {
+    match v {
+        .Some(n) => "$n",
+        .None => "null",
     }
-    CmdRecord { cmd: text_of(c, "cmd"), started_ms: i64_of(c, "started_ms"), ended_ms: i64_of(c, "ended_ms"), exit_code: exit, output: text_of(c, "output"), source: text_of(c, "source") }
 }
 
-/// Reads a session file. An analysis that was still streaming when the
-/// file was written is marked as interrupted.
-pub fn parse_save(text: str) -> Saved fails { SaveError } {
-    let v = std.json.Value.parse(text.trim()) catch {
-        std.json.Bad { .. } => fail SaveError { msg: "not a session file (unreadable JSON)" },
-    }
+priv fn check_format(v: std.json.Value, what: str) fails { SaveError } {
     let format = u64_of(v, "format")
     if format == 0 {
-        fail SaveError { msg: "not a session file (no format)" }
+        fail SaveError { msg: "$what: not a Paraclet file (no format)" }
     }
     if format > SAVE_FORMAT {
-        fail SaveError { msg: "written by a newer Paraclet (format $format), update Paraclet to resume it" }
+        fail SaveError { msg: "$what: written by a newer Paraclet (format $format), update Paraclet to resume it" }
     }
-    let s = Saved {
-        saved_ms: i64_of(v, "saved_ms"),
-        started_ms: i64_of(v, "started_ms"),
-        next_id: std.num.max(u64_of(v, "next_id"), 1),
-        calls: u64_of(v, "calls"),
-        skipped: u64_of(v, "skipped"),
-        errors: u64_of(v, "errors"),
-        last_hash: text_of(v, "last_hash"),
-        phase: paraclet.findings.parse_phase(text_of(v, "phase")),
+}
+
+// --- engagement.json ---------------------------------------------------------------
+
+pub fn encode_engagement(e: EngagementState) -> str {
+    let o = std.bytes.Bytes.new()
+    let phase = match e.phase {
+        .Some(p) => js(p.label()),
+        .None => "null",
     }
+    o.push_str("{\"format\":$SAVE_FORMAT,\"paraclet\":${js(paraclet.VERSION)},\"created_ms\":${e.created_ms},\"phase\":$phase,\"next_analysis\":${e.next_analysis}")
+    o.push_str(",\"findings\":{\"next_id\":${e.findings.next_id},\"items\":[")
+    for i in 0..e.findings.findings.len() {
+        let f = e.findings.findings[i].clone()
+        if i > 0 { o.push_str(",") }
+        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
+    }
+    o.push_str("]}}\n")
+    o.to_str() ?? ""
+}
+
+pub fn parse_engagement(text: str) -> EngagementState fails { SaveError } {
+    let v = std.json.Value.parse(text.trim()) catch {
+        std.json.Bad { .. } => fail SaveError { msg: "engagement.json: unreadable JSON" },
+    }
+    check_format(v, "engagement.json")?
+    let e = EngagementState { created_ms: i64_of(v, "created_ms"), phase: paraclet.findings.parse_phase(text_of(v, "phase")), next_analysis: std.num.max(u64_of(v, "next_analysis"), 1) }
     if v.get_view("findings") is .Some(fs) {
-        s.findings.next_id = std.num.max(u64_of(fs, "next_id"), 1)
+        e.findings.next_id = std.num.max(u64_of(fs, "next_id"), 1)
         if fs.get_view("items") is .Some(items) {
             for i in 0..items.len() {
                 if items.at_view(i) is .Some(f) {
-                    s.findings.findings.push(paraclet.findings.Finding {
+                    e.findings.findings.push(paraclet.findings.Finding {
                         id: u64_of(f, "id"),
                         title: text_of(f, "title"),
                         severity: paraclet.findings.parse_severity(text_of(f, "severity")),
@@ -192,6 +173,8 @@ pub fn parse_save(text: str) -> Saved fails { SaveError } {
                         evidence: text_of(f, "evidence"),
                         action: text_of(f, "action"),
                         pane: text_of(f, "pane"),
+                        label: text_of(f, "label"),
+                        run: u64_of(f, "run"),
                         first_ms: i64_of(f, "first_ms"),
                         last_ms: i64_of(f, "last_ms"),
                         seen: std.num.max(u64_of(f, "seen"), 1),
@@ -201,260 +184,582 @@ pub fn parse_save(text: str) -> Saved fails { SaveError } {
             }
         }
     }
-    if v.get_view("analyses") is .Some(items) {
-        for i in 0..items.len() {
-            if items.at_view(i) is .Some(a) {
-                let an = Analysis {
-                    id: u64_of(a, "id"),
-                    trigger: text_of(a, "trigger"),
-                    pane: text_of(a, "pane"),
-                    label: text_of(a, "label"),
-                    at_ms: i64_of(a, "at_ms"),
-                    merged: u64_of(a, "merged"),
-                    status: text_of(a, "status"),
-                    text: text_of(a, "text"),
-                    advice: text_of(a, "advice"),
-                    error: text_of(a, "error"),
-                    tokens: u64_of(a, "tokens"),
-                    hash: text_of(a, "hash"),
-                }
-                if a.get_view("findings") is .Some(ids) {
-                    for k in 0..ids.len() {
-                        if ids.at_view(k) is .Some(id) {
-                            an.finding_ids.push(id.as_u64() ?? 0)
-                        }
-                    }
-                }
-                if an.status == "streaming" {
-                    an.status = "error"
-                    an.error = "interrupted: Paraclet stopped before the answer came"
-                }
-                s.analyses.push(an)
-            }
+    // Ids must never be handed out twice, even if the file lags behind.
+    for f in e.findings.findings {
+        if f.id >= e.findings.next_id {
+            e.findings.next_id = f.id + 1
         }
     }
-    if v.get_view("log") is .Some(items) {
-        for i in 0..items.len() {
-            if items.at_view(i) is .Some(l) {
-                s.log.push(LogLine { at_ms: i64_of(l, "at_ms"), text: text_of(l, "text"), warn: bool_of(l, "warn") })
-            }
-        }
-    }
-    if v.get_view("timeline") is .Some(items) {
-        for i in 0..items.len() {
-            if items.at_view(i) is .Some(e) {
-                let entry = paraclet.focus.Entry {
-                    started_ms: i64_of(e, "started_ms"),
-                    ended_ms: i64_of(e, "ended_ms"),
-                    pane_id: text_of(e, "pane_id"),
-                    session_name: text_of(e, "session_name"),
-                    window_index: u64_of(e, "window_index"),
-                    window_name: text_of(e, "window_name"),
-                    command: text_of(e, "command"),
-                    path: text_of(e, "path"),
-                }
-                // The stay that was going on ended when the file was written.
-                if entry.ended_ms == 0 {
-                    entry.ended_ms = std.num.max(s.saved_ms, entry.started_ms)
-                }
-                s.timeline.push(entry)
-            }
-        }
-    }
-    if v.get_view("panes") is .Some(items) {
-        for i in 0..items.len() {
-            if items.at_view(i) is .Some(p) {
-                let sp = SavedPane { id: text_of(p, "id"), session_id: text_of(p, "session_id") }
-                if p.get_view("commands") is .Some(cs) {
-                    for k in 0..cs.len() {
-                        if cs.at_view(k) is .Some(c) {
-                            sp.commands.push(command_of(c))
-                        }
-                    }
-                }
-                s.panes.push(sp)
-            }
-        }
-    }
-    s
+    e
 }
 
-// --- the application side --------------------------------------------------------
+// --- run.json ------------------------------------------------------------------------
 
-/// The session as it stands. Panes restored from the file but not seen
-/// again yet are kept, so a quick restart loses none of their history.
-/// Commands and their output are raw terminal text: they go through the
-/// same redaction as the context sent to the model, so no secret lands on
-/// disk (restored panes were already redacted when they were saved).
-pub fn App.to_saved(mut a: App, now_ms: i64) -> Saved {
-    let s = Saved {
-        saved_ms: now_ms,
-        started_ms: a.started_ms,
-        next_id: a.next_id,
-        calls: a.calls,
-        skipped: a.skipped,
-        errors: a.errors,
-        last_hash: a.last_hash.clone(),
-        phase: a.phase,
-        findings: a.findings.clone(),
-        analyses: a.analyses.clone(),
-        log: a.log.clone(),
+pub fn encode_run(r: RunInfo) -> str {
+    "{\"format\":$SAVE_FORMAT,\"id\":${r.id},\"started_ms\":${r.started_ms},\"ended_ms\":${r.ended_ms},\"server\":{\"socket\":${js(r.server.socket)},\"start_time\":${js(r.server.start_time)},\"pid\":${js(r.server.pid)}},\"recap\":${js(r.recap)},\"digest\":${js(r.digest)}}\n"
+}
+
+pub fn parse_run(text: str) -> RunInfo fails { SaveError } {
+    let v = std.json.Value.parse(text.trim()) catch {
+        std.json.Bad { .. } => fail SaveError { msg: "run.json: unreadable JSON" },
     }
-    for e in a.timeline.entries.clone() {
-        let kept = e.clone()
-        kept.command = a.redactor.redact(e.command)
-        kept.path = a.redactor.redact(e.path)
-        s.timeline.push(kept)
+    check_format(v, "run.json")?
+    let r = RunInfo { id: u64_of(v, "id"), started_ms: i64_of(v, "started_ms"), ended_ms: i64_of(v, "ended_ms"), recap: text_of(v, "recap"), digest: text_of(v, "digest") }
+    if v.get_view("server") is .Some(s) {
+        r.server = ServerId { socket: text_of(s, "socket"), start_time: text_of(s, "start_time"), pid: text_of(s, "pid") }
     }
-    for p in a.panes.clone() {
-        if p.commands.is_empty() {
+    r
+}
+
+// --- events.jsonl ----------------------------------------------------------------------
+
+/// A finished command. `cmd` and `output` must already be redacted.
+pub fn command_event(p: paraclet.pane.Meta, c: CmdRecord) -> str {
+    "{\"type\":\"command\",\"pane\":${js(p.id)},\"session_id\":${js(p.session_id)},\"address\":${js("${p.session_name}:${p.window_index}.${p.pane_index}")},\"label\":${js(p.label())},\"path\":${js(p.path)},\"cmd\":${js(c.cmd)},\"started_ms\":${c.started_ms},\"ended_ms\":${c.ended_ms},\"exit\":${jopt_i64(c.exit_code)},\"output\":${js(c.output)},\"source\":${js(c.source)}}\n"
+}
+
+/// An analysis once it is over (done, skipped, failed or dry run).
+pub fn analysis_event(an: Analysis) -> str {
+    let ids = []
+    for f in an.finding_ids {
+        ids.push("$f")
+    }
+    "{\"type\":\"analysis\",\"id\":${an.id},\"run\":${an.run},\"trigger\":${js(an.trigger)},\"pane\":${js(an.pane)},\"label\":${js(an.label)},\"at_ms\":${an.at_ms},\"merged\":${an.merged},\"status\":${js(an.status)},\"text\":${js(an.text)},\"advice\":${js(an.advice)},\"error\":${js(an.error)},\"findings\":[${std.text.join(ids, ",")}],\"tokens\":${an.tokens},\"hash\":${js(an.hash)}}\n"
+}
+
+pub fn log_event(l: LogLine) -> str {
+    "{\"type\":\"log\",\"at_ms\":${l.at_ms},\"text\":${js(l.text)},\"warn\":${if l.warn { "true" } else { "false" }}}\n"
+}
+
+/// The human's focus moved to a pane (`command` and `path` redacted).
+pub fn focus_event(e: paraclet.focus.Entry) -> str {
+    "{\"type\":\"focus\",\"started_ms\":${e.started_ms},\"pane_id\":${js(e.pane_id)},\"session_name\":${js(e.session_name)},\"window_index\":${e.window_index},\"window_name\":${js(e.window_name)},\"command\":${js(e.command)},\"path\":${js(e.path)}}\n"
+}
+
+/// No human client is attached any more.
+pub fn unfocus_event(at_ms: i64) -> str {
+    "{\"type\":\"unfocus\",\"at_ms\":$at_ms}\n"
+}
+
+priv fn close_stay(mut r: Replay, at_ms: i64) {
+    let n = r.timeline.len()
+    if n > 0 && r.timeline[n - 1].ended_ms == 0 {
+        r.timeline[n - 1].ended_ms = at_ms
+    }
+}
+
+/// Rebuilds a run from its events. A line that can't be read (the last one,
+/// cut short by a crash) is skipped.
+pub fn replay_events(text: str, run: u64) -> Replay {
+    let r = Replay {}
+    for line in text.lines() {
+        if line.trim().is_empty() {
             continue
         }
-        let commands: Vec<CmdRecord> = []
-        for c in p.commands {
-            let kept = c.clone()
-            kept.cmd = a.redactor.redact(c.cmd)
-            kept.output = a.redactor.redact(c.output)
-            commands.push(kept)
+        let parsed = try std.json.Value.parse(line)
+        let .Ok(v) = parsed else { continue }
+        let kind = text_of(v, "type")
+        if kind == "command" {
+            let exit: Option<i64> = .None
+            if v.get_view("exit") is .Some(x) {
+                exit = x.as_i64()
+            }
+            let c = CmdRecord { cmd: text_of(v, "cmd"), started_ms: i64_of(v, "started_ms"), ended_ms: i64_of(v, "ended_ms"), exit_code: exit, output: text_of(v, "output"), source: text_of(v, "source") }
+            let pane = text_of(v, "pane")
+            let session = text_of(v, "session_id")
+            let found = false
+            for p in mut r.panes {
+                if p.id == pane && p.session_id == session {
+                    p.commands.push(c.clone())
+                    p.address = text_of(v, "address")
+                    p.label = text_of(v, "label")
+                    p.path = text_of(v, "path")
+                    found = true
+                }
+            }
+            if !found {
+                r.panes.push(SavedPane { id: pane, session_id: session, address: text_of(v, "address"), label: text_of(v, "label"), path: text_of(v, "path"), commands: [c.clone()] })
+            }
+            r.last_ms = std.num.max(r.last_ms, c.ended_ms)
+        } else if kind == "analysis" {
+            let an = Analysis {
+                id: u64_of(v, "id"),
+                run,
+                trigger: text_of(v, "trigger"),
+                pane: text_of(v, "pane"),
+                label: text_of(v, "label"),
+                at_ms: i64_of(v, "at_ms"),
+                merged: u64_of(v, "merged"),
+                status: text_of(v, "status"),
+                text: text_of(v, "text"),
+                advice: text_of(v, "advice"),
+                error: text_of(v, "error"),
+                tokens: u64_of(v, "tokens"),
+                hash: text_of(v, "hash"),
+            }
+            if v.get_view("findings") is .Some(ids) {
+                for k in 0..ids.len() {
+                    if ids.at_view(k) is .Some(id) {
+                        an.finding_ids.push(id.as_u64() ?? 0)
+                    }
+                }
+            }
+            r.last_ms = std.num.max(r.last_ms, an.at_ms)
+            r.analyses.push(an)
+        } else if kind == "log" {
+            let l = LogLine { at_ms: i64_of(v, "at_ms"), text: text_of(v, "text"), warn: bool_of(v, "warn") }
+            r.last_ms = std.num.max(r.last_ms, l.at_ms)
+            r.log.push(l)
+        } else if kind == "focus" {
+            let at = i64_of(v, "started_ms")
+            close_stay(mut r, at)
+            r.timeline.push(paraclet.focus.Entry {
+                started_ms: at,
+                pane_id: text_of(v, "pane_id"),
+                session_name: text_of(v, "session_name"),
+                window_index: u64_of(v, "window_index"),
+                window_name: text_of(v, "window_name"),
+                command: text_of(v, "command"),
+                path: text_of(v, "path"),
+            })
+            r.last_ms = std.num.max(r.last_ms, at)
+        } else if kind == "unfocus" {
+            let at = i64_of(v, "at_ms")
+            close_stay(mut r, at)
+            r.last_ms = std.num.max(r.last_ms, at)
         }
-        s.panes.push(SavedPane { id: p.meta.id.clone(), session_id: p.meta.session_id.clone(), commands })
     }
-    for r in a.restored {
-        let live = false
-        for p in a.panes {
-            if p.meta.id == r.id {
-                live = true
+    r
+}
+
+// --- summaries -------------------------------------------------------------------------
+
+/// `YYYY-MM-DD HH:MM` for a wall clock time (ms), local time.
+pub fn date_time(wall_ms: i64, offset_secs: i64) -> str {
+    let secs = wall_ms / 1000 + offset_secs
+    let days = if secs >= 0 { secs / 86400 } else { (secs - 86399) / 86400 }
+    // Civil date from a day count (Howard Hinnant's algorithm).
+    let z = days + 719468
+    let era = if z >= 0 { z / 146097 } else { (z - 146096) / 146097 }
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 }
+    let hm = hms(wall_ms, offset_secs)
+    "$y-${paraclet.util.two(m.to_u64())}-${paraclet.util.two(d.to_u64())} ${paraclet.util.sub(hm, 0, 5)}"
+}
+
+/// A summary of a run computed without the model: when, where, and the
+/// last commands with their exit codes.
+pub fn digest_run(run: RunInfo, r: Replay, offset_secs: i64) -> str {
+    let end = if run.ended_ms > 0 { run.ended_ms } else { std.num.max(r.last_ms, run.started_ms) }
+    let secs: u64 = if end > run.started_ms { ((end - run.started_ms) / 1000).to_u64() } else { 0 }
+    let out = "Run ${run.id}, ${date_time(run.started_ms, offset_secs)}, ${paraclet.context.fmt_secs(secs)}"
+    let done: u64 = 0
+    for an in r.analyses {
+        if an.status == "done" {
+            done += 1
+        }
+    }
+    out.push(", $done analysis(es).\n")
+    if !r.panes.is_empty() {
+        let places: Vec<str> = []
+        for p in r.panes {
+            if places.len() < 6 {
+                places.push("${p.label} `${p.path}`")
             }
         }
-        if !live {
-            s.panes.push(r.clone())
+        out.push("Terminals: ${std.text.join(places, ", ")}.\n")
+    }
+    let all: Vec<(i64, str)> = []
+    for p in r.panes {
+        for c in p.commands {
+            let code = match c.exit_code {
+                .Some(e) => "exit $e",
+                .None => "exit ?",
+            }
+            all.push((c.ended_ms, "- `${paraclet.util.clip(c.cmd.replace("`", "'"), 160)}` ($code) in ${p.label}"))
         }
     }
-    s
-}
-
-/// Puts a saved session back into the application.
-pub fn App.restore(mut a: App, s: Saved) {
-    a.findings = s.findings.clone()
-    a.analyses = s.analyses.clone()
-    a.log = s.log.clone()
-    a.phase = s.phase
-    let first = if s.timeline.len() > a.timeline.cap { s.timeline.len() - a.timeline.cap } else { 0 }
-    let stays: Vec<paraclet.focus.Entry> = []
-    for i in first..s.timeline.len() {
-        stays.push(s.timeline[i].clone())
-    }
-    a.timeline.entries = stays
-    a.next_id = std.num.max(s.next_id, a.next_id)
-    a.calls = s.calls
-    a.skipped = s.skipped
-    a.errors = s.errors
-    a.last_hash = s.last_hash.clone()
-    if s.started_ms > 0 {
-        a.started_ms = s.started_ms
-    }
-    a.restored = s.panes.clone()
-    a.dirty = true
-}
-
-/// Commands saved for this pane, if it is the same one (same id in the
-/// same session).
-pub fn App.saved_commands(a: App, pane: str, session: str) -> Vec<CmdRecord> {
-    for r in a.restored {
-        if r.id == pane && r.session_id == session {
-            return r.commands.clone()
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    if !all.is_empty() {
+        out.push("Last commands:\n")
+        let first = if all.len() > 15 { all.len() - 15 } else { 0 }
+        for i in first..all.len() {
+            out.push("${all[i].1}\n")
         }
     }
-    []
+    out
 }
 
-/// Something worth saving changed: an analysis, a finding, the feed, the
-/// focus, a finished command or the phase. Cheap enough for every loop.
-pub fn App.progress_mark(a: App) -> str {
-    let last = if a.analyses.is_empty() { "" } else { "${a.analyses[a.analyses.len() - 1].id}:${a.analyses[a.analyses.len() - 1].status}" }
+/// What the model is asked when it writes the recap of a run.
+pub fn recap_message(run: RunInfo, r: Replay, offset_secs: i64) -> str {
+    let out = "${digest_run(run, r, offset_secs)}\nYour analyses during this run:\n"
+    let n: u64 = 0
+    for an in r.analyses {
+        if an.status == "done" && !an.advice.trim().is_empty() {
+            out.push("## ${hms(an.at_ms, offset_secs)} [${an.trigger} ${an.label}]\n${paraclet.util.clip(an.advice.trim(), 1200)}\n\n")
+            n += 1
+        }
+    }
+    if n == 0 {
+        out.push("(none)\n")
+    }
+    paraclet.context.truncate_chars(out, 24000)
+}
+
+// --- files -------------------------------------------------------------------------------
+
+/// Writes a whole file: a temporary file next to it, then a rename, so the
+/// file on disk is always complete.
+priv fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$path.tmp"
+    // A leftover temporary file may have looser rights: start from scratch.
+    if std.sys.Fs.exists(tmp)? {
+        std.sys.Fs.remove(tmp)?
+    }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .ReadWriteCreateTrunc, SAVE_MODE)?
+    let w = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+    let synced = try std.sys.Fs.sync(fd, .Ordered)
+    std.sys.Fs.close(move fd)?
+    w?
+    synced?
+    std.sys.Fs.rename(tmp, path)?
+}
+
+/// Appends to a file, created private if it doesn't exist yet.
+priv fn append_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? {
+        let created = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreate, SAVE_MODE)?
+        std.sys.Fs.close(move created)?
+    }
+    let fd = std.sys.Fs.open(path, .Append)?
+    let w = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+    std.sys.Fs.close(move fd)?
+    w?
+}
+
+/// Ids of the run folders, in order.
+priv fn list_runs(dir: str) -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ids: Vec<u64> = []
+    let entries = std.sys.Fs.list("$dir/runs")?
+    for e in entries {
+        if e.kind == std.sys.FileKind.Dir {
+            // Folders that aren't a run number are not ours: ignore them.
+            let n = std.num.parse_u64(e.name) ?? 0
+            if n > 0 {
+                ids.push(n)
+            }
+        }
+    }
+    ids.sort_by { x, y => x.cmp(y) }
+    ids
+}
+
+// --- the application side --------------------------------------------------------------
+
+/// The tmux server Paraclet talks to, as tmux describes it.
+pub fn App.server_id(a: App) -> ServerId needs { std.sys.Process } {
+    let out = a.tmux.query(["display-message", "-p", "#{socket_path}${paraclet.tmux.SEP}#{start_time}${paraclet.tmux.SEP}#{pid}"]) ?? ""
+    let f = out.trim().split(paraclet.tmux.SEP)
+    if f.len() < 3 {
+        return ServerId {}
+    }
+    ServerId { socket: f[0].clone(), start_time: f[1].clone(), pid: f[2].clone() }
+}
+
+priv fn App.run_dir(a: App) -> str {
+    "${a.opts.save}/runs/${run_dir_name(a.run.id)}"
+}
+
+/// Queues an event line for this run's journal (written by `flush_events`).
+pub fn App.record(mut a: App, move line: str) {
+    if !a.opts.save.is_empty() && a.run.id > 0 {
+        a.pending.push(line)
+    }
+}
+
+priv fn App.store_warn(mut a: App, what: str) needs { std.sys.Stdio } {
+    if !a.store_failed {
+        std.sys.Stdio.eprintln("paraclet: warning: cannot write $what, progress is not being saved")
+    }
+    a.store_failed = true
+}
+
+/// Appends the queued events to the run's journal.
+pub fn App.flush_events(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
+    if a.pending.is_empty() {
+        return
+    }
+    let path = "${a.run_dir()}/events.jsonl"
+    let text = std.text.join(a.pending, "")
+    match try append_private(path, text) {
+        .Ok(_) => {
+            a.pending = []
+            a.store_failed = false
+        },
+        .Err(_) => a.store_warn(path),
+    }
+}
+
+/// Changes when engagement.json has something new to write.
+pub fn App.engagement_mark(a: App) -> str {
     let seen: u64 = 0
+    let sev: u64 = 0
     for f in a.findings.findings {
         seen += f.seen
-    }
-    let cmds: i64 = 0
-    for p in a.panes {
-        if !p.commands.is_empty() {
-            cmds += p.commands[p.commands.len() - 1].ended_ms
-        }
-    }
-    let stays = a.timeline.entries.len()
-    let focus = match a.timeline.current() {
-        .Some(e) => e.pane_id.clone(),
-        .None => "",
+        sev += f.severity.rank()
     }
     let phase = match a.phase {
         .Some(p) => p.label(),
         .None => "",
     }
-    let last_log: i64 = if a.log.is_empty() { 0 } else { a.log[a.log.len() - 1].at_ms }
-    "${a.analyses.len()}|$last|${a.findings.findings.len()}|$seen|$last_log|$stays|$focus|$cmds|$phase"
+    "${a.findings.findings.len()}|$seen|$sev|$phase|${a.next_id}"
 }
 
-/// Writes the session file: a temporary file next to it, then a rename, so
-/// the file on disk is always complete. A failure is reported once.
-pub fn App.write_save(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
-    let path = a.opts.save.clone()
-    if path.is_empty() {
-        return
+pub fn App.write_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
+    let path = "${a.opts.save}/engagement.json"
+    let e = EngagementState { created_ms: a.created_ms, phase: a.phase, next_analysis: a.next_id, findings: a.findings.clone() }
+    if (try write_private(path, encode_engagement(e))) is .Err(_) {
+        a.store_warn(path)
     }
-    let text = encode_save(a.to_saved(wall_ms()))
-    let tmp = "$path.tmp"
-    let r = try {
-        // A leftover temporary file may have looser rights: start from scratch.
-        if std.sys.Fs.exists(tmp)? {
-            std.sys.Fs.remove(tmp)?
+}
+
+priv fn App.write_run(mut a: App, r: RunInfo) needs { std.sys.Fs, std.sys.Stdio } {
+    let path = "${a.opts.save}/runs/${run_dir_name(r.id)}/run.json"
+    if (try write_private(path, encode_run(r))) is .Err(_) {
+        a.store_warn(path)
+    }
+}
+
+priv fn store_refused(dir: str, msg: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("paraclet: $dir: $msg; move it away, or start with --save <other folder> or --no-save")
+}
+
+/// Opens the engagement folder: the findings and every run's analyses come
+/// back, and the run goes on if tmux is the same server; otherwise the next
+/// run starts. Returns false (with a message) when Paraclet must not go on.
+pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let dir = a.opts.save.clone()
+    let now = wall_ms()
+    a.created_ms = now
+    if std.sys.Fs.exists("$dir/engagement.json") ?? false {
+        let text = std.sys.Fs.read_text("$dir/engagement.json") catch {
+            std.sys.IoError { kind, .. } => {
+                store_refused(dir, "cannot read engagement.json ($kind)")
+                return false
+            },
+            std.Malformed { .. } => {
+                store_refused(dir, "engagement.json is not text")
+                return false
+            },
         }
-        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .ReadWriteCreateTrunc, SAVE_MODE)?
-        let w = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
-        let synced = try std.sys.Fs.sync(fd, .Ordered)
-        std.sys.Fs.close(move fd)?
-        w?
-        synced?
-        std.sys.Fs.rename(tmp, path)?
+        let e = parse_engagement(text) catch {
+            SaveError { msg } => {
+                store_refused(dir, msg)
+                return false
+            },
+        }
+        a.created_ms = if e.created_ms > 0 { e.created_ms } else { now }
+        a.findings = e.findings.clone()
+        a.phase = e.phase
+        a.next_id = std.num.max(a.next_id, e.next_analysis)
     }
-    match r {
-        .Ok(_) => { a.save_failed = false },
-        .Err(_) => {
-            if !a.save_failed {
-                std.sys.Stdio.eprintln("paraclet: warning: cannot write the session file $path, progress is not being saved")
+    let ids = list_runs(dir) catch {
+        std.sys.IoError { kind, .. } => {
+            store_refused(dir, "cannot list the runs ($kind)")
+            return false
+        },
+    }
+    let runs: Vec<RunInfo> = []
+    let replays: Vec<Replay> = []
+    for id in ids {
+        let path = "$dir/runs/${run_dir_name(id)}/run.json"
+        let info = RunInfo { id }
+        if std.sys.Fs.exists(path) ?? false {
+            let text = std.sys.Fs.read_text(path) ?? ""
+            info = parse_run(text) catch {
+                SaveError { msg } => {
+                    store_refused(dir, "run ${run_dir_name(id)}: $msg")
+                    return false
+                },
             }
-            a.save_failed = true
-        },
-    }
-}
-
-/// Loads the session file if there is one. A file that can't be read stops
-/// Paraclet rather than being overwritten.
-pub fn App.resume(mut a: App) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    let path = a.opts.save.clone()
-    if path.is_empty() || !(std.sys.Fs.exists(path) ?? false) {
-        if !path.is_empty() {
-            a.info("new session, saved as it goes in $path")
         }
-        return true
+        info.id = id
+        let events = std.sys.Fs.read_text("$dir/runs/${run_dir_name(id)}/events.jsonl") ?? ""
+        runs.push(info)
+        replays.push(replay_events(events, id))
     }
-    let text = std.sys.Fs.read_text(path) catch {
-        _ => {
-            std.sys.Stdio.eprintln("paraclet: cannot read the session file $path; move it away, or start with --save <other file> or --no-save")
+    // Every run's analyses, for the web UI and the model's history.
+    let all: Vec<Analysis> = []
+    for r in replays {
+        for an in r.analyses {
+            all.push(an.clone())
+            if an.id >= a.next_id {
+                a.next_id = an.id + 1
+            }
+        }
+    }
+    let first = if all.len() > 150 { all.len() - 150 } else { 0 }
+    for i in first..all.len() {
+        a.analyses.push(all[i].clone())
+    }
+    let n = runs.len()
+    let continuing = n > 0 && server.same(runs[n - 1].server)
+    if continuing {
+        // Same tmux server: the run goes on, and each pane gets its commands back.
+        a.run = runs[n - 1].clone()
+        a.run.ended_ms = 0
+        let r = replays[n - 1].clone()
+        a.restored = r.panes.clone()
+        a.log = paraclet.app.tail_log(r.log, 150)
+        let first_stay = if r.timeline.len() > a.timeline.cap { r.timeline.len() - a.timeline.cap } else { 0 }
+        for i in first_stay..r.timeline.len() {
+            a.timeline.entries.push(r.timeline[i].clone())
+        }
+        a.started_ms = a.run.started_ms
+        // A journal cut short by a crash: start the next event on a new line.
+        let tail = std.sys.Fs.read_text("${a.run_dir()}/events.jsonl") ?? ""
+        if !tail.is_empty() && !tail.ends_with("\n") {
+            a.pending.push("\n")
+        }
+    } else {
+        // A new tmux server: close the previous run and open the next one.
+        if n > 0 {
+            let last = runs[n - 1].clone()
+            if last.ended_ms == 0 {
+                last.ended_ms = std.num.max(replays[n - 1].last_ms, last.started_ms)
+            }
+            if last.digest.is_empty() {
+                last.digest = digest_run(last, replays[n - 1], a.tz_offset)
+            }
+            runs[n - 1] = last.clone()
+            a.write_run(last)
+        }
+        let next = if n > 0 { runs[n - 1].id + 1 } else { 1 }
+        a.run = RunInfo { id: next, started_ms: now, server: server.clone() }
+        a.started_ms = now
+        if (try std.sys.Fs.make_dir_all(a.run_dir())) is .Err(_) {
+            store_refused(dir, "cannot create ${a.run_dir()}")
             return false
-        },
+        }
+        a.write_run(a.run)
     }
-    let saved = parse_save(text) catch {
-        SaveError { msg } => {
-            std.sys.Stdio.eprintln("paraclet: $path: $msg; move it away, or start with --save <other file> or --no-save")
-            return false
-        },
+    // Earlier runs: memory for the model, and recaps still to write.
+    for i in 0..n {
+        if runs[i].id == a.run.id {
+            continue
+        }
+        a.earlier.push(runs[i].clone())
+        if runs[i].recap.is_empty() && !a.opts.dry_run {
+            a.recap_queue.push(runs[i].id)
+        }
     }
-    a.restore(saved)
-    let started = if a.started_ms > 0 { ", started at ${a.clock(a.started_ms)}" } else { "" }
-    a.info("resuming the session saved in $path: ${a.findings.findings.len()} finding(s), ${a.analyses.len()} analysis(es)$started")
+    a.write_engagement()
+    a.dirty = true
+    let what = if continuing { "resuming run ${a.run.id}" } else if n > 0 { "run ${a.run.id} starts (tmux was restarted)" } else { "new engagement" }
+    a.info("$dir: $what, ${a.findings.findings.len()} finding(s), ${a.analyses.len()} analysis(es) so far")
     for f in a.findings.findings {
         emit(a.printer.finding(false, f.severity.label(), f.title, f.target, f.seen))
+    }
+    true
+}
+
+/// On the way out: the queued events, engagement.json, and the run marked
+/// as over with its digest.
+pub fn App.close_store(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    a.flush_events()
+    a.write_engagement()
+    a.run.ended_ms = wall_ms()
+    let events = std.sys.Fs.read_text("${a.run_dir()}/events.jsonl") ?? ""
+    a.run.digest = digest_run(a.run, replay_events(events, a.run.id), a.tz_offset)
+    a.write_run(a.run)
+}
+
+/// Commands saved for this pane, if it is the same one (same id in the
+/// same session of the same tmux server), at most `max_commands`.
+pub fn App.saved_commands(a: App, pane: str, session: str) -> Vec<CmdRecord> {
+    for r in a.restored {
+        if r.id == pane && r.session_id == session {
+            let keep = std.num.max(a.cfg.state.max_commands, 1)
+            let first = if r.commands.len() > keep { r.commands.len() - keep } else { 0 }
+            let out = []
+            for i in first..r.commands.len() {
+                out.push(r.commands[i].clone())
+            }
+            return out
+        }
+    }
+    []
+}
+
+/// Asks the model for the recap of an earlier run, when it is free.
+pub fn App.fire_recap(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Fs } {
+    if a.recap_queue.is_empty() {
+        return
+    }
+    let run_id = a.recap_queue[0]
+    let rest = []
+    for i in 1..a.recap_queue.len() {
+        rest.push(a.recap_queue[i])
+    }
+    a.recap_queue = rest
+    let info = RunInfo { id: run_id }
+    for r in a.earlier {
+        if r.id == run_id {
+            info = r.clone()
+        }
+    }
+    let events = std.sys.Fs.read_text("${a.opts.save}/runs/${run_dir_name(run_id)}/events.jsonl") ?? ""
+    let message = recap_message(info, replay_events(events, run_id), a.tz_offset)
+    let id = a.next_id
+    a.next_id += 1
+    let job = paraclet.llm.Job {
+        id,
+        call: a.call_for(a.cfg.llm.model, [paraclet.llm.Msg.system(paraclet.llm.RECAP_SYSTEM_PROMPT), paraclet.llm.Msg.user(message)], false, 600),
+        max_retries: a.cfg.llm.max_retries,
+        retry_initial_ms: a.cfg.llm.retry_initial_ms,
+    }
+    if jobs.send(job) is .Ok(_) {
+        a.recap_job = id
+        a.recap_run = run_id
+        a.busy = true
+    }
+}
+
+/// The model's answer to a recap request. Returns false when the outcome
+/// belongs to an ordinary analysis.
+pub fn App.on_recap(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let id = match o {
+        .Delta { id, .. } => id,
+        .Done { id, .. } => id,
+        .Skipped { id, .. } => id,
+        .Failed { id, .. } => id,
+    }
+    if a.recap_job == 0 || id != a.recap_job {
+        return false
+    }
+    if o is .Delta { .. } {
+        return true
+    }
+    a.busy = false
+    a.recap_job = 0
+    if o is .Done { text, .. } {
+        for r in mut a.earlier {
+            if r.id == a.recap_run {
+                // A data block, if the model added one anyway, is not part of it.
+                r.recap = paraclet.findings.parse_report(text).advice.trim()
+            }
+        }
+        for r in a.earlier.clone() {
+            if r.id == a.recap_run {
+                a.write_run(r)
+                a.info("recap of run ${r.id} written")
+            }
+        }
     }
     true
 }

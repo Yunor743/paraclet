@@ -96,7 +96,21 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     if !a.redactor.enabled() {
         std.sys.Stdio.eprintln("paraclet: warning: redaction is off, secrets visible in tmux will be sent in clear to ${host_of(cfg.llm.base_url)}")
     }
-    if opts.mode == Mode.Attach && !a.resume() {
+    // The engagement folder: one Paraclet at a time on it, then the findings
+    // and the runs come back.
+    let lock: Option<std.sys.Fs.Lock> = if opts.mode == Mode.Attach && !opts.save.is_empty() {
+        match try lock_folder(opts.save) {
+            .Ok(l) => .Some(l),
+            .Err(e) => {
+                std.sys.Stdio.eprintln("paraclet: ${e.msg}")
+                return 1
+            },
+        }
+    } else {
+        .None
+    }
+    if lock is .Some(_) && !a.open_store(a.server_id()) {
+        release_lock(move lock)
         return 1
     }
     // `port` is the one actually opened, which may be after the configured one.
@@ -137,6 +151,7 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     tevents.release()
     jobs.release()
     outcomes.release()
+    release_lock(move lock)
     code
 }
 
@@ -215,13 +230,10 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
     let code: u8 = 0
     // The session file: written now, then whenever something worth keeping
     // changed (at most once a second), and one last time on the way out.
-    let saving = a.opts.mode == Mode.Attach && !a.opts.save.is_empty()
-    let next_save: u64 = 0
-    let last_mark = ""
-    if saving {
-        a.write_save()
-        last_mark = a.progress_mark()
-    }
+    // The engagement folder: events are appended as they come, and
+    // engagement.json is rewritten when something new is known.
+    let saving = a.opts.mode == Mode.Attach && a.run.id > 0
+    let known = a.engagement_mark()
     a.reconcile(orders)
     loop {
         match tevents.recv_timeout(100_000_000) {
@@ -297,17 +309,21 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             a.publish(web_state)
             next_publish = now + 250
         }
-        if saving && now >= next_save {
-            let mark = a.progress_mark()
-            if mark != last_mark {
-                a.write_save()
-                last_mark = mark
-                next_save = now + 1000
+        if saving {
+            a.flush_events()
+            let mark = a.engagement_mark()
+            if mark != known {
+                a.write_engagement()
+                known = mark
+            }
+            // Recaps of earlier runs, when the model has nothing else to do.
+            if !a.busy && a.recap_job == 0 && !a.recap_queue.is_empty() {
+                a.fire_recap(jobs)
             }
         }
     }
     if saving {
-        a.write_save()
+        a.close_store()
     }
     // Closing at the very end: a failure here no longer matters.
     let _ = try std.sys.Signals.close(move signals)
@@ -357,4 +373,27 @@ pub fn App.print_prompt(mut a: App) -> u8 needs { std.sys.Stdio, std.sys.Clock, 
         std.sys.Stdio.eprintln("paraclet: ${a.redactor.secrets_seen()} secret(s) masked")
     }
     0
+}
+
+/// Creates the engagement folder if needed and locks it: two Paraclet on
+/// one folder would write over each other.
+priv fn lock_folder(dir: str) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { SaveError } {
+    std.sys.Fs.make_dir_all("$dir/runs") catch {
+        _ => fail SaveError { msg: "cannot create the engagement folder $dir (is there a file with that name?); start with --save <other folder> or --no-save" },
+    }
+    // The lock file is .engagement.lock (Blood adds the dot and the suffix).
+    let got = std.sys.Fs.try_lock_path("$dir/engagement") catch {
+        _ => fail SaveError { msg: "cannot lock $dir" },
+    }
+    match move got {
+        .Some(l) => l,
+        .None => fail SaveError { msg: "another Paraclet is already using $dir; give this one its own folder with --save <folder>, or --no-save" },
+    }
+}
+
+priv fn release_lock(move lock: Option<std.sys.Fs.Lock>) needs { std.sys.Fs } {
+    match move lock {
+        .Some(l) => std.sys.Fs.Lock.release(move l),
+        .None => {},
+    }
 }

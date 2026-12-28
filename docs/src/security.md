@@ -117,16 +117,16 @@ and the answer; for each finding, its details. Secrets are not in it in
 clear text, but the journal holds audit data: keep it with the rest of your
 engagement files.
 
-## The session file
+## The engagement folder
 
-`paraclet.save` (see [Stopping and resuming](getting-started.md#stopping-and-resuming))
-holds the findings, the analyses and the commands of each pane. Commands and
-their output go through the same redaction as the context sent to the
-model before they are written, so a secret typed in a terminal ends up there
-as `<SECRET_1>`, not in clear text. The file is readable by you only
-(mode 600) and is written through a temporary file and a rename, so it is
-never left half written. It still holds audit data: don't commit it, and
-keep it with your engagement files.
+`paraclet.save/` (see [Stopping and resuming](getting-started.md#stopping-and-resuming))
+holds the findings, the analyses and the commands typed. Commands and their
+output go through the same redaction as the context sent to the model before
+they are written, so a secret typed in a terminal ends up there as
+`<SECRET_1>`. Its files are readable by you only (mode 600); `engagement.json`
+and `run.json` are written through a temporary file and a rename, and the
+journals only grow, so a crash never leaves them half written. It still
+holds audit data: don't commit it.
 
 ## Dependencies
 

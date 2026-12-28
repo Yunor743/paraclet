@@ -34,10 +34,18 @@ pub struct App {
     calls: u64 = 0
     skipped: u64 = 0
     errors: u64 = 0
-    /// Panes read from the session file, waiting to show up again.
+    /// The engagement folder (see save.blood): the current run, the earlier
+    /// ones, events waiting to be written, recaps to ask for.
+    run: RunInfo = RunInfo {}
+    earlier: Vec<RunInfo> = []
+    created_ms: i64 = 0
+    pending: Vec<str> = []
+    store_failed: bool = false
+    /// Panes of this run read back from its journal, waiting to show up again.
     restored: Vec<SavedPane> = []
-    /// The last write of the session file failed (reported once).
-    save_failed: bool = false
+    recap_queue: Vec<u64> = []
+    recap_job: u64 = 0
+    recap_run: u64 = 0
 }
 
 /// Monotonic clock in milliseconds.
@@ -66,6 +74,7 @@ pub fn App.warn(mut a: App, msg: str) needs { std.sys.Stdio, std.sys.Clock } {
 
 pub fn App.push_log(mut a: App, text: str, warn: bool) needs { std.sys.Clock } {
     a.log.push(LogLine { at_ms: wall_ms(), text: text.clone(), warn })
+    a.record(log_event(a.log[a.log.len() - 1]))
     if a.log.len() > 200 {
         a.log = paraclet.app.tail_log(a.log, 150)
     }
@@ -293,6 +302,11 @@ pub fn App.on_output(mut a: App, session: str, pane: str, data: Vec<u8>) needs {
             output: f.output.clone(),
             source: f.source.label(),
         })
+        // The journal gets the command redacted: it must never hold a secret.
+        let rec = a.panes[idx].commands[a.panes[idx].commands.len() - 1].clone()
+        rec.cmd = a.redactor.redact(rec.cmd)
+        rec.output = a.redactor.redact(rec.output)
+        a.record(command_event(a.panes[idx].meta, rec))
         if a.panes[idx].commands.len() > a.cfg.state.max_commands {
             let keep = std.num.max(a.cfg.state.max_commands, 1)
             let cs = a.panes[idx].commands.clone()
@@ -334,10 +348,19 @@ pub fn App.poll_focus(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sy
             }
             if a.timeline.update(clients[i], wall_ms()) {
                 a.dirty = true
+                if a.timeline.current() is .Some(e) {
+                    let stay = e.clone()
+                    stay.command = a.redactor.redact(e.command)
+                    stay.path = a.redactor.redact(e.path)
+                    a.record(focus_event(stay))
+                }
             }
             a.engine.on_focus(clients[i].pane_id, now)
         },
         .None => {
+            if a.timeline.current() is .Some(_) {
+                a.record(unfocus_event(wall_ms()))
+            }
             a.timeline.clear(wall_ms())
             a.engine.on_focus("", now)
         },
@@ -496,6 +519,14 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
     for f in a.findings.findings {
         input.findings.push(paraclet.context.FindingView { severity: f.severity.label(), title: f.title.clone(), target: f.target.clone() })
     }
+    // The latest earlier runs, oldest first: the model's recap when there is
+    // one, the computed summary otherwise.
+    let efirst = if a.earlier.len() > EARLIER_RUNS { a.earlier.len() - EARLIER_RUNS } else { 0 }
+    for i in efirst..a.earlier.len() {
+        let r = a.earlier[i].clone()
+        let text = if !r.recap.is_empty() { r.recap.clone() } else if !r.digest.is_empty() { r.digest.clone() } else { "(nothing recorded)" }
+        input.earlier.push(paraclet.context.EarlierRun { title: "Run ${r.id}, ${date_time(r.started_ms, a.tz_offset)}", text: a.redactor.mask_known(text) })
+    }
     input
 }
 
@@ -560,6 +591,7 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
         status: "streaming",
         tokens: built.approx_tokens(),
         hash: built.hash.clone(),
+        run: a.run.id,
         context: if a.opts.journal.is_empty() { "" } else { built.text.clone() },
     }
     emit(a.printer.header(paraclet.output.Header { time: a.clock(wall), trigger: an.trigger.clone(), pane: pane.clone(), label: label.clone(), merged: trigger.merged }))
@@ -569,6 +601,7 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
         let shown = "--- system prompt ---\n${a.system_prompt}\n--- message ---\n${built.text}\n"
         emit(shown)
         a.journal_analysis(an)
+        a.record(analysis_event(an))
         a.analyses.push(an)
         a.trim_analyses()
         a.dirty = true
@@ -590,6 +623,7 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
     if jobs.send(job) is .Err(_) {
         an.status = "error"
         an.error = "the LLM worker has stopped"
+        a.record(analysis_event(an))
         a.analyses.push(an)
         return
     }
@@ -622,6 +656,10 @@ priv fn App.analysis_index(a: App, id: u64) -> Option<u64> {
 
 /// Result of a model call, partial or final.
 pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    // The recap of an earlier run is not an analysis: it is never shown.
+    if a.on_recap(o) {
+        return
+    }
     match o {
         .Delta { id, text } => {
             if a.analysis_index(id) is .Some(i) {
@@ -654,6 +692,14 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
             let pane = a.analyses[i].pane.clone()
             for r in report.findings {
                 let (fid, is_new) = a.findings.upsert(r, pane, id, wall)
+                if is_new {
+                    for f in mut a.findings.findings {
+                        if f.id == fid {
+                            f.label = a.analyses[i].label.clone()
+                            f.run = a.run.id
+                        }
+                    }
+                }
                 a.analyses[i].finding_ids.push(fid)
                 if a.findings.get(fid) is .Some(f) {
                     let line = a.printer.finding(is_new, f.severity.label(), f.title, f.target, f.seen)
@@ -671,6 +717,7 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
                 }
             }
             a.journal_analysis(a.analyses[i])
+            a.record(analysis_event(a.analyses[i]))
             a.dirty = true
         },
         .Skipped { id, reason } => {
@@ -681,6 +728,7 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
                 a.analyses[i].status = "skipped"
                 a.analyses[i].error = reason.clone()
                 a.journal_analysis(a.analyses[i])
+                a.record(analysis_event(a.analyses[i]))
             }
             let why = if reason.is_empty() { "" } else { ": $reason" }
             emit(a.printer.note("gate: nothing significant$why"))
@@ -694,6 +742,7 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
                 a.analyses[i].status = "error"
                 a.analyses[i].error = error.clone()
                 a.journal_analysis(a.analyses[i])
+                a.record(analysis_event(a.analyses[i]))
             }
             emit(a.printer.note("model call failed: $error"))
             a.warn("model call failed: $error")

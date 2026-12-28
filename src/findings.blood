@@ -196,6 +196,11 @@ pub struct Finding {
     seen: u64 = 1
     /// The analysis that reported it last.
     analysis: u64
+    /// Label of the pane where it was first seen (`session:window`), kept as
+    /// it was: pane ids change meaning when tmux restarts.
+    label: str = ""
+    /// Run where it was first seen (0 when nothing is saved).
+    run: u64 = 0
 }
 
 pub struct Store {

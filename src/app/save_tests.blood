@@ -1,53 +1,81 @@
 namespace paraclet.app
 
-priv fn sample() -> Saved {
-    let s = Saved { saved_ms: 5000, started_ms: 1000, next_id: 4, calls: 3, skipped: 1, errors: 1, last_hash: "abc", phase: .Some(paraclet.findings.Phase.Exploit) }
-    s.findings.next_id = 2
-    s.findings.findings.push(paraclet.findings.Finding { id: 1, title: "vsftpd 3.0.3 \"exposed\"", severity: paraclet.findings.Severity.Medium, target: "10.10.11.42:21", evidence: "220 (vsFTPd 3.0.3)\nline two", action: "ftp anonymous@10.10.11.42", pane: "%3", first_ms: 2000, last_ms: 3000, seen: 2, analysis: 2 })
-    s.analyses.push(Analysis { id: 2, trigger: "command_finished", pane: "%3", label: "audit:recon", at_ms: 2500, merged: 1, status: "done", text: "CONTEXT: x", advice: "CONTEXT: x", finding_ids: [1], tokens: 900, hash: "h2" })
-    s.analyses.push(Analysis { id: 3, trigger: "manual", pane: "%3", label: "audit:recon", at_ms: 4000, merged: 1, status: "streaming" })
-    s.log.push(LogLine { at_ms: 2600, text: "nmap scan finished", warn: false })
-    s.log.push(LogLine { at_ms: 2700, text: "10.10.12.7 is out of scope", warn: true })
-    s.timeline.push(paraclet.focus.Entry { started_ms: 1500, ended_ms: 1800, pane_id: "%1", session_name: "audit", window_index: 0, window_name: "notes", command: "vim", path: "/home/me" })
-    s.timeline.push(paraclet.focus.Entry { started_ms: 1800, pane_id: "%3", session_name: "audit", window_index: 1, window_name: "recon", command: "zsh", path: "/home/me/htb" })
-    s.panes.push(SavedPane { id: "%3", session_id: "$0", commands: [CmdRecord { cmd: "nmap -sV 10.10.11.42", started_ms: 2000, ended_ms: 2400, exit_code: .Some(0), output: "21/tcp open ftp", source: "osc133" }, CmdRecord { cmd: "ftp", started_ms: 2450, ended_ms: 2460, exit_code: .None, output: "", source: "regex" }] })
-    s
+priv fn sample_engagement() -> EngagementState {
+    let e = EngagementState { created_ms: 1000, phase: .Some(paraclet.findings.Phase.Exploit), next_analysis: 4 }
+    e.findings.next_id = 2
+    e.findings.findings.push(paraclet.findings.Finding { id: 1, title: "vsftpd 3.0.3 \"exposed\"", severity: paraclet.findings.Severity.Medium, target: "10.10.11.42:21", evidence: "220 (vsFTPd 3.0.3)\nline two", action: "ftp anonymous@10.10.11.42", pane: "%3", label: "audit:recon", run: 1, first_ms: 2000, last_ms: 3000, seen: 2, analysis: 2 })
+    e
 }
 
-test "a session survives the round trip to the file" {
-    let back = parse_save(encode_save(sample()))?
-    assert back.started_ms == 1000 && back.next_id == 4 && back.calls == 3 && back.skipped == 1 && back.errors == 1
-    assert back.last_hash == "abc"
+priv fn pane_meta() -> paraclet.pane.Meta {
+    paraclet.pane.Meta { id: "%3", session_id: "$0", session_name: "audit", window_index: 1, window_name: "recon", pane_index: 0, path: "/home/me/htb" }
+}
+
+test "engagement.json survives the round trip" {
+    let back = parse_engagement(encode_engagement(sample_engagement()))?
+    assert back.created_ms == 1000 && back.next_analysis == 4
     assert back.phase is .Some(paraclet.findings.Phase.Exploit)
     assert back.findings.next_id == 2 && back.findings.findings.len() == 1
     let f = back.findings.findings[0].clone()
     assert f.title == "vsftpd 3.0.3 \"exposed\"" && f.severity == paraclet.findings.Severity.Medium
     assert f.evidence == "220 (vsFTPd 3.0.3)\nline two" && f.seen == 2 && f.analysis == 2
-    assert back.analyses.len() == 2
-    assert back.analyses[0].status == "done" && back.analyses[0].finding_ids == [1u64] && back.analyses[0].tokens == 900
-    assert back.log.len() == 2 && back.log[1].warn && !back.log[0].warn
-    assert back.panes.len() == 1 && back.panes[0].session_id == "$0"
-    let cs = back.panes[0].commands.clone()
-    assert cs.len() == 2 && cs[0].exit_code is .Some(0) && cs[1].exit_code is .None && cs[0].output == "21/tcp open ftp"
+    assert f.label == "audit:recon" && f.run == 1
 }
 
-test "an answer cut short and a stay still open are closed on resume" {
-    let back = parse_save(encode_save(sample()))?
-    assert back.analyses[1].status == "error"
-    assert back.analyses[1].error.contains("interrupted")
-    assert back.timeline[0].ended_ms == 1800
-    // The stay that was going on ends when the file was written.
-    assert back.timeline[1].ended_ms == 5000
+test "finding ids are never handed out twice, even when the file lags" {
+    let e = sample_engagement()
+    e.findings.next_id = 1
+    let back = parse_engagement(encode_engagement(e))?
+    assert back.findings.next_id == 2
 }
 
-test "a file that isn't a session, or comes from a newer Paraclet, is refused" {
-    let bad = try parse_save("not json at all")
-    assert bad is .Err(_)
-    let no_format = try parse_save("{\"findings\":{}}")
-    assert no_format is .Err(_)
-    let newer = try parse_save("{\"format\":99}")
-    match newer {
-        .Err(e) => assert e.msg.contains("newer"),
-        .Ok(_) => assert false,
-    }
+test "run.json keeps the tmux server and the recap" {
+    let r = RunInfo { id: 3, started_ms: 10, ended_ms: 20, server: ServerId { socket: "/tmp/tmux-1000/default", start_time: "1767000000", pid: "4242" }, recap: "FTP was open.", digest: "Run 3" }
+    let back = parse_run(encode_run(r))?
+    assert back.id == 3 && back.ended_ms == 20 && back.recap == "FTP was open." && back.digest == "Run 3"
+    assert back.server.same(r.server)
+    assert !back.server.same(ServerId { socket: "/tmp/tmux-1000/default", start_time: "1767999999", pid: "4242" })
+    // A server we could not identify is never "the same".
+    assert !ServerId {}.same(ServerId {})
+}
+
+test "a run is rebuilt from its events, and a line cut short is skipped" {
+    let m = pane_meta()
+    let text = command_event(m, CmdRecord { cmd: "nmap -sV 10.10.11.42", started_ms: 2000, ended_ms: 2400, exit_code: .Some(0), output: "21/tcp open ftp", source: "osc133" })
+    text.push(focus_event(paraclet.focus.Entry { started_ms: 1800, pane_id: "%3", session_name: "audit", window_index: 1, window_name: "recon", command: "zsh", path: "/home/me/htb" }))
+    text.push(log_event(LogLine { at_ms: 2500, text: "nmap scan finished", warn: false }))
+    text.push(analysis_event(Analysis { id: 2, trigger: "command_finished", pane: "%3", label: "audit:recon", at_ms: 2600, merged: 1, status: "done", text: "CONTEXT: x", advice: "CONTEXT: x", finding_ids: [1], tokens: 900, hash: "h2", run: 1 }))
+    text.push(command_event(m, CmdRecord { cmd: "ftp 10.10.11.42", started_ms: 2700, ended_ms: 2900, exit_code: .None, output: "", source: "regex" }))
+    text.push(unfocus_event(3000))
+    text.push("{\"type\":\"command\",\"pane\":\"%3\",\"cmd\":\"cut sh")
+    let r = replay_events(text, 1)
+    assert r.panes.len() == 1
+    assert r.panes[0].address == "audit:1.0" && r.panes[0].label == "audit:recon" && r.panes[0].path == "/home/me/htb"
+    assert r.panes[0].commands.len() == 2
+    assert r.panes[0].commands[0].exit_code is .Some(0) && r.panes[0].commands[1].exit_code is .None
+    assert r.analyses.len() == 1 && r.analyses[0].run == 1 && r.analyses[0].finding_ids == [1u64]
+    assert r.log.len() == 1
+    assert r.timeline.len() == 1 && r.timeline[0].ended_ms == 3000
+    assert r.last_ms == 3000
+}
+
+test "the digest of a run says when, where and what was typed" {
+    let m = pane_meta()
+    let text = command_event(m, CmdRecord { cmd: "nmap -sV 10.10.11.42", started_ms: 2000, ended_ms: 2400, exit_code: .Some(0), output: "", source: "osc133" })
+    let d = digest_run(RunInfo { id: 2, started_ms: 0, ended_ms: 3_600_000 }, replay_events(text, 2), 0)
+    assert d.starts_with("Run 2, 1970-01-01 00:00, 1h00m")
+    assert d.contains("audit:recon `/home/me/htb`")
+    assert d.contains("`nmap -sV 10.10.11.42` (exit 0) in audit:recon")
+}
+
+test "dates are local and correct across years" {
+    assert date_time(0, 0) == "1970-01-01 00:00"
+    // 2026-12-28 14:02 UTC, then shown one hour ahead.
+    assert date_time(1_798_466_520_000, 0) == "2026-12-28 14:02"
+    assert date_time(1_798_466_520_000, 3600) == "2026-12-28 15:02"
+    assert date_time(951_782_400_000, 0) == "2000-02-29 00:00"
+}
+
+test "run folders are numbered on three digits" {
+    assert run_dir_name(1) == "001" && run_dir_name(42) == "042" && run_dir_name(123) == "123"
 }

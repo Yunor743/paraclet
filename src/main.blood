@@ -35,7 +35,7 @@ pub struct AttachOpts {
     journal: Option<str>,
     @cli.Command(help: "Print the raw control mode notifications (debugging)")
     events: bool,
-    @cli.Command(help: "Session file: progress is saved there as you go, and resumed if it already exists (default: ./paraclet.save)", value_name: "FILE")
+    @cli.Command(help: "Engagement folder: progress is saved there as you go, and picked up at the next start (default: ./paraclet.save)", value_name: "DIR")
     save: Option<str>,
     @cli.Command(help: "Neither save the session nor resume one")
     no_save: bool,

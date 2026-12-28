@@ -57,7 +57,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
     for i in 0..a.findings.findings.len() {
         let f = a.findings.findings[i].clone()
         if i > 0 { o.push_str(",") }
-        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"rank\":${f.severity.rank()},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(a.label_of(f.pane))},\"first\":${js(a.clock(f.first_ms))},\"last\":${js(a.clock(f.last_ms))},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
+        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"rank\":${f.severity.rank()},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(if f.label.is_empty() { a.label_of(f.pane) } else { f.label.clone() })},\"run\":${f.run},\"first\":${js(a.clock(f.first_ms))},\"last\":${js(a.clock(f.last_ms))},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
     }
     o.push_str("]")
 
@@ -70,7 +70,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         for f in an.finding_ids {
             ids.push("$f")
         }
-        o.push_str("{\"id\":${an.id},\"trigger\":${js(an.trigger)},\"pane\":${js(an.pane)},\"label\":${js(an.label)},\"at\":${js(a.clock(an.at_ms))},\"status\":${js(an.status)},\"advice\":${js(an.advice)},\"error\":${js(an.error)},\"merged\":${an.merged},\"tokens\":${an.tokens},\"findings\":[${std.text.join(ids, ",")}]}")
+        o.push_str("{\"id\":${an.id},\"trigger\":${js(an.trigger)},\"pane\":${js(an.pane)},\"label\":${js(an.label)},\"at\":${js(a.clock(an.at_ms))},\"status\":${js(an.status)},\"advice\":${js(an.advice)},\"error\":${js(an.error)},\"merged\":${an.merged},\"tokens\":${an.tokens},\"run\":${an.run},\"findings\":[${std.text.join(ids, ",")}]}")
     }
     o.push_str("]")
 

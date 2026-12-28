@@ -151,28 +151,46 @@ wait "$paraclet" || true
 if tmux -S "$sock" list-clients -F '#{client_control_mode}' | grep -q 1; then fail "a control client is still attached"; fi
 pass "clean stop on SIGTERM, control clients detached"
 
-# The session file: written as it went, private, and resumed by the next run.
-[[ -s "$work/paraclet.save" ]] || fail "no session file"
-[[ "$(stat -c %a "$work/paraclet.save")" == 600 ]] || fail "the session file is readable by others"
-grep -q '"title":"vsftpd 3.0.3 exposed"' "$work/paraclet.save" || fail "finding missing from the session file"
-grep -q hunter2 "$work/paraclet.save" && fail "a secret was written to the session file"
-grep -q 'DB_PASSWORD=<SECRET_1>' "$work/paraclet.save" || fail "the command history is missing from the session file"
-"$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$work/paraclet.save" >"$work/out2.txt" 2>"$work/err2.txt" &
+# The engagement folder: written as it went, private, secret-free.
+save="$work/paraclet.save"
+events="$save/runs/001/events.jsonl"
+for f in "$save/engagement.json" "$save/runs/001/run.json" "$events"; do
+  [[ -s "$f" ]] || fail "missing from the engagement folder: $f"
+  [[ "$(stat -c %a "$f")" == 600 ]] || fail "readable by others: $f"
+done
+grep -q '"title":"vsftpd 3.0.3 exposed"' "$save/engagement.json" || fail "finding missing from engagement.json"
+grep -rq hunter2 "$save" && fail "a secret was written to the engagement folder"
+grep -q 'DB_PASSWORD=<SECRET_1>' "$events" || fail "the command is missing from the run's journal"
+grep -q '"type":"analysis"' "$events" || fail "the analyses are missing from the run's journal"
+pass "engagement folder written as it goes, private, without secrets"
+
+# Same tmux server: the run goes on. A second Paraclet on the folder stops.
+"$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$save" >"$work/out2.txt" 2>"$work/err2.txt" &
 resumed=$!
 pids+=("$resumed")
 for _ in $(seq 50); do
-  grep -q "resuming the session" "$work/err2.txt" 2>/dev/null && break
+  grep -q "resuming run 1" "$work/err2.txt" 2>/dev/null && break
   sleep 0.1
 done
+if "$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$save" >/dev/null 2>"$work/err3.txt"; then fail "two Paraclet ran on one folder"; fi
+grep -q "another Paraclet is already using" "$work/err3.txt" || fail "no explanation for the locked folder"
 kill -TERM "$resumed" 2>/dev/null || true
 wait "$resumed" || true
-grep -q "resuming the session saved in $work/paraclet.save: 1 finding" "$work/err2.txt" || { cat "$work/err2.txt" >&2; fail "the session was not resumed"; }
+grep -q "paraclet.save: resuming run 1, 1 finding(s)" "$work/err2.txt" || { cat "$work/err2.txt" >&2; fail "the run was not resumed"; }
 grep -q "~ \\[medium\\] vsftpd 3.0.3 exposed" "$work/out2.txt" || fail "resumed finding not printed"
-printf 'not a session' >"$work/bad.save"
-if "$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$work/bad.save" >/dev/null 2>"$work/err3.txt"; then fail "an unreadable session file was accepted"; fi
-[[ "$(cat "$work/bad.save")" == "not a session" ]] || fail "an unreadable session file was overwritten"
-grep -q "move it away" "$work/err3.txt" || fail "no advice for an unreadable session file"
-pass "session saved as it goes, resumed, and never overwritten when unreadable"
+[[ -e "$save/runs/002" ]] && fail "a new run was opened on the same tmux server"
+pass "same tmux server: the run goes on, one Paraclet per folder"
+
+# What can't be read is never overwritten.
+mkdir "$work/bad.save"
+printf 'not json' >"$work/bad.save/engagement.json"
+if "$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$work/bad.save" >/dev/null 2>"$work/err3.txt"; then fail "an unreadable engagement.json was accepted"; fi
+[[ "$(cat "$work/bad.save/engagement.json")" == "not json" ]] || fail "an unreadable engagement.json was overwritten"
+grep -q "move it away" "$work/err3.txt" || fail "no advice for an unreadable folder"
+printf 'x' >"$work/file.save"
+if "$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$work/file.save" >/dev/null 2>"$work/err3.txt"; then fail "a file was used as the engagement folder"; fi
+grep -q "is there a file with that name" "$work/err3.txt" || fail "no explanation for a file in place of the folder"
+pass "unreadable folders and files in the way are left alone"
 
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &
@@ -189,5 +207,43 @@ pass "state command"
 grep -q "# 2. Terminal the human is watching" "$work/prompt.txt" || fail "prompt: focus section missing"
 grep -q "hunter2" "$work/prompt.txt" && fail "prompt: secret visible"
 pass "prompt command"
+
+# tmux restarted (a reboot, a week later): the next run opens, and the
+# earlier one becomes memory for the model. Last, as it kills the server.
+tmux -S "$sock" kill-server
+sleep 0.3
+tmux -S "$sock" -f /dev/null new-session -d -s recon -x 120 -y 30 "$shell"
+"$bin" -c "$work/config.toml" -S "$sock" --dry-run --save "$save" >"$work/out4.txt" 2>"$work/err4.txt" &
+restarted=$!
+pids+=("$restarted")
+for _ in $(seq 100); do
+  curl -sf "http://127.0.0.1:$web_port/api/state" >/dev/null 2>&1 && break
+  sleep 0.1
+done
+curl -s -X POST -H 'X-Paraclet: analyze' "http://127.0.0.1:$web_port/api/analyze" >/dev/null
+for _ in $(seq 100); do
+  grep -q "# 7. Earlier runs" "$work/out4.txt" 2>/dev/null && break
+  sleep 0.1
+done
+kill -TERM "$restarted" 2>/dev/null || true
+wait "$restarted" || true
+grep -q "run 2 starts (tmux was restarted)" "$work/err4.txt" || { cat "$work/err4.txt" >&2; fail "no new run after the tmux restart"; }
+[[ -s "$save/runs/002/run.json" ]] || fail "run 002 missing"
+grep -q '"digest":"Run 1, ' "$save/runs/001/run.json" || fail "run 1 has no digest"
+grep -q "# 7. Earlier runs of this engagement" "$work/out4.txt" || fail "the model is not told about the earlier run"
+grep -q "## Run 1, " "$work/out4.txt" || fail "run 1 missing from the earlier runs"
+# With a model at hand, the earlier run gets its recap.
+"$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$save" >/dev/null 2>"$work/err5.txt" &
+recap=$!
+pids+=("$recap")
+for _ in $(seq 100); do
+  grep -q "recap of run 1 written" "$work/err5.txt" 2>/dev/null && break
+  sleep 0.1
+done
+kill -TERM "$recap" 2>/dev/null || true
+wait "$recap" || true
+grep -q "recap of run 1 written" "$work/err5.txt" || { cat "$work/err5.txt" >&2; fail "no recap for run 1"; }
+grep -q '"recap":"[^"]' "$save/runs/001/run.json" || fail "the recap was not saved"
+pass "tmux restarted: a new run, the earlier one summed up for the model"
 
 echo "end-to-end scenario passed"

@@ -66,6 +66,12 @@ pub struct FindingView {
     target: str
 }
 
+/// An earlier run of the engagement (before tmux was restarted).
+pub struct EarlierRun {
+    title: str
+    text: str
+}
+
 pub struct Input {
     trigger: str
     trigger_detail: str = ""
@@ -77,6 +83,7 @@ pub struct Input {
     others: Vec<PaneSummary> = []
     history: Vec<AnalysisView> = []
     findings: Vec<FindingView> = []
+    earlier: Vec<EarlierRun> = []
 }
 
 pub struct Built {
@@ -275,10 +282,19 @@ pub fn build(input: Input, token_budget: u64) -> Built {
         known.push("- [${f.severity}] ${f.title}$target\n")
     }
 
+    // 7. Earlier runs: only when tmux was restarted during the engagement.
+    let earlier = ""
+    if !input.earlier.is_empty() {
+        earlier.push("\n# 7. Earlier runs of this engagement (tmux was restarted since: their terminals are gone)\n")
+        for r in input.earlier {
+            earlier.push("## ${r.title}\n${r.text.trim()}\n\n")
+        }
+    }
+
     // Budget split: each section has its share. What a section leaves unused goes
     // to the focus first, then the engagement, the analyses and the other panes.
-    let sections: Vec<str> = [engagement, focus, timeline, others, history, known]
-    let shares: Vec<u64> = [18, 40, 8, 14, 12, 8]
+    let sections: Vec<str> = [engagement, focus, timeline, others, history, known, earlier]
+    let shares: Vec<u64> = if input.earlier.is_empty() { [18, 40, 8, 14, 12, 8, 0] } else { [16, 36, 7, 12, 11, 8, 10] }
     let header_len = header.char_count()
     let avail = if budget > header_len { budget - header_len } else { 0 }
     let spare: u64 = 0
@@ -291,7 +307,7 @@ pub fn build(input: Input, token_budget: u64) -> Built {
         }
         quotas.push(quota)
     }
-    for idx in [1u64, 0, 4, 3, 5] {
+    for idx in [1u64, 0, 4, 6, 3, 5] {
         let len = sections[idx].char_count()
         let need = if len > quotas[idx] { len - quotas[idx] } else { 0 }
         let give = std.num.min(need, spare)

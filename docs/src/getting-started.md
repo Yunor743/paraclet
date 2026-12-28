@@ -110,7 +110,7 @@ Options of `attach`:
 | `--no-web` | No web UI. |
 | `--dry-run` | Everything except the model call: prints the context that would be sent. |
 | `--journal FILE` | JSON Lines journal of analyses and findings. |
-| `--save FILE` | Session file (default: `./paraclet.save`): progress is saved there as you go, and resumed if the file already exists. |
+| `--save DIR` | Engagement folder (default: `./paraclet.save`): progress is saved there as you go, and picked up at the next start. |
 | `--no-save` | Neither save the session nor resume one. |
 | `--events` | Prints raw tmux notifications on standard error. |
 
@@ -119,26 +119,38 @@ watch before printing.
 
 ## Stopping and resuming
 
-Paraclet saves its progress in `paraclet.save`, in the folder you start it
-from: findings, analyses, the feed, the audit phase, where your focus went,
-and the commands of each pane. It writes the file as you go, so you can stop
-it at any time (`Ctrl-C`, closing the pane, even a crash) and lose at most
-the last second.
+Paraclet keeps the memory of the engagement in `paraclet.save/`, in the
+folder you start it from, and writes it as you go: stop it whenever you like
+(`Ctrl-C`, closing the pane, even a crash) and nothing is lost.
 
-Start it again from the same folder and it **picks the session up**: it
-prints the findings it already had, the web UI shows the past analyses, and
-the model gets the same history as before, so it doesn't start from a blank
-page. Panes that still exist get their command history back.
+```text
+paraclet.save/
+├── engagement.json        what is known: findings, phase
+└── runs/
+    ├── 001/                one run per tmux server
+    │   ├── run.json        when, which server, recap
+    │   └── events.jsonl    commands, analyses, focus, feed
+    └── 002/
+```
+
+- **Same tmux server** (you only restarted Paraclet): the run goes on, each
+  pane gets its commands back.
+- **New tmux server** (a reboot, a week later, a different layout): the next
+  run opens. The earlier one is summed up, by the model when it can, and
+  that recap is sent with every analysis, so the model remembers what was
+  tried even though the terminals are new.
+
+Findings and past analyses come back in both cases.
 
 ```console
 $ cd ~/htb/lantern
 $ paraclet -e engagement.md
-paraclet: resuming the session saved in paraclet.save: 4 finding(s), 17 analysis(es), started at 14:02:13
+paraclet: paraclet.save: run 2 starts (tmux was restarted), 4 finding(s), 17 analysis(es) so far
 ```
 
-One folder per engagement keeps sessions apart. `--save FILE` picks another
-file, `--no-save` turns it off. A file Paraclet can't read is never
-overwritten: it stops and tells you to move it away.
+One folder per engagement. `--save DIR` picks another one, `--no-save` turns
+it off. Only one Paraclet at a time can use a folder, and a folder Paraclet
+can't read is never overwritten.
 
 ## Reading the output
 
