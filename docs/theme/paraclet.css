@@ -349,5 +349,6 @@ blockquote::before {
 .gravure img { max-width: min(100%, 420px); height: auto; display: inline-block; }
 .gravure figcaption { color: var(--ash); font-size: 0.85em; margin-top: 0.8em; letter-spacing: 0.04em; }
 
-.nav-chapters, .mobile-nav-chapters { color: var(--ash); }
-.nav-chapters:hover { color: var(--bone); }
+/* No previous / next arrows: the left rail is the only navigation.
+   The keyboard arrows still turn the pages. */
+.nav-wrapper, .nav-wide-wrapper { display: none; }
