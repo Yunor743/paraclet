@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="14">
+  <defs>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#dc2440"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#f1eeea"/></marker>
+    <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#99938e"/></marker>
+  </defs>
+  <rect width="960" height="440" fill="#0a0909"/>
+  <line x1="480" y1="24" x2="480" y2="416" stroke="#3b3533"/>
+
+  <!-- Left: the agent acts, the human supervises -->
+  <text x="40" y="44" fill="#f1eeea" letter-spacing="1.5">THE AGENT ACTS</text>
+  <text x="40" y="66" fill="#99938e">you supervise it</text>
+
+  <rect x="40" y="96" width="170" height="56" fill="none" stroke="#dc2440" stroke-width="2"/>
+  <text x="125" y="129" fill="#dc2440" text-anchor="middle">autonomous agent</text>
+  <rect x="290" y="96" width="150" height="56" fill="none" stroke="#f1eeea"/>
+  <text x="365" y="129" fill="#f1eeea" text-anchor="middle">target</text>
+  <line x1="212" y1="124" x2="286" y2="124" stroke="#dc2440" stroke-width="2" marker-end="url(#r)"/>
+  <text x="249" y="114" fill="#dc2440" text-anchor="middle" font-size="12">acts</text>
+
+  <rect x="40" y="320" width="170" height="56" fill="none" stroke="#f1eeea"/>
+  <text x="125" y="353" fill="#f1eeea" text-anchor="middle">you</text>
+  <line x1="95" y1="154" x2="95" y2="316" stroke="#99938e" marker-end="url(#m)"/>
+  <line x1="155" y1="318" x2="155" y2="156" stroke="#f1eeea" marker-end="url(#b)"/>
+  <rect x="164" y="226" width="40" height="22" fill="#f1eeea"/>
+  <text x="184" y="242" fill="#0a0909" text-anchor="middle" font-size="12">yes</text>
+
+  <g stroke="#99938e" stroke-width="3">
+    <line x1="250" y1="200" x2="430" y2="200"/>
+    <line x1="250" y1="214" x2="400" y2="214"/>
+    <line x1="250" y1="228" x2="440" y2="228"/>
+    <line x1="250" y1="242" x2="380" y2="242"/>
+    <line x1="250" y1="256" x2="420" y2="256"/>
+    <line x1="250" y1="270" x2="436" y2="270"/>
+    <line x1="250" y1="284" x2="350" y2="284"/>
+  </g>
+  <line x1="250" y1="242" x2="380" y2="242" stroke="#dc2440" stroke-width="3"/>
+  <text x="250" y="320" fill="#99938e" font-size="12">pages of output, and somewhere</text>
+  <text x="250" y="338" fill="#99938e" font-size="12">the one line that matters</text>
+
+  <!-- Right: the human acts, Paraclet watches -->
+  <text x="520" y="44" fill="#f1eeea" letter-spacing="1.5">YOU ACT</text>
+  <text x="520" y="66" fill="#99938e">Paraclet watches over your shoulder</text>
+
+  <rect x="520" y="96" width="150" height="56" fill="none" stroke="#f1eeea" stroke-width="2"/>
+  <text x="595" y="129" fill="#f1eeea" text-anchor="middle">you</text>
+  <rect x="770" y="96" width="150" height="56" fill="none" stroke="#f1eeea"/>
+  <text x="845" y="129" fill="#f1eeea" text-anchor="middle">target</text>
+  <line x1="672" y1="124" x2="766" y2="124" stroke="#f1eeea" stroke-width="2" marker-end="url(#b)"/>
+  <text x="719" y="114" fill="#f1eeea" text-anchor="middle" font-size="12">acts</text>
+
+  <rect x="520" y="320" width="150" height="56" fill="none" stroke="#dc2440" stroke-width="2"/>
+  <text x="595" y="353" fill="#dc2440" text-anchor="middle">Paraclet</text>
+  <line x1="548" y1="154" x2="548" y2="316" stroke="#99938e" stroke-dasharray="5 5" marker-end="url(#m)"/>
+  <text x="556" y="214" fill="#99938e" font-size="11">reads tmux,</text>
+  <text x="556" y="230" fill="#99938e" font-size="11">read-only</text>
+  <line x1="648" y1="318" x2="648" y2="156" stroke="#dc2440" stroke-dasharray="5 5" marker-end="url(#r)"/>
+  <text x="658" y="262" fill="#dc2440" font-size="12">ideas, missed</text>
+  <text x="658" y="278" fill="#dc2440" font-size="12">clues, warnings</text>
+
+  <rect x="770" y="320" width="150" height="56" fill="none" stroke="#f1eeea"/>
+  <text x="845" y="345" fill="#f1eeea" text-anchor="middle">web UI</text>
+  <text x="845" y="363" fill="#99938e" text-anchor="middle" font-size="12">findings, leads</text>
+  <line x1="672" y1="348" x2="766" y2="348" stroke="#dc2440" marker-end="url(#r)"/>
+
+  <g stroke="#dc2440" stroke-width="2">
+    <line x1="826" y1="206" x2="846" y2="226"/>
+    <line x1="846" y1="206" x2="826" y2="226"/>
+  </g>
+  <text x="836" y="250" fill="#99938e" text-anchor="middle" font-size="12">never touches</text>
+  <text x="836" y="266" fill="#99938e" text-anchor="middle" font-size="12">the target</text>
+</svg>

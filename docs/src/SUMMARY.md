@@ -1,6 +1,7 @@
 # Summary
 
 [Paraclet](index.md)
+[Philosophy](philosophy.md)
 
 - [Installation](installation.md)
 - [Getting started](getting-started.md)

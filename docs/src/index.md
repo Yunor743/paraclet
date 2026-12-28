@@ -54,6 +54,8 @@ WARNING: 10.10.12.7 is out of scope.
 
 ## Where to go next
 
+- [Philosophy](philosophy.md): why an AI that watches the pentester,
+  instead of a pentester who watches an AI.
 - [Installation](installation.md): Nix, static binary, from source.
 - [Getting started](getting-started.md): first run, choosing a model,
   commands.

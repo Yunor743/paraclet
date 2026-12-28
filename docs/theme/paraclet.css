@@ -107,7 +107,7 @@ body { background: var(--ground); }
   font-weight: 400;
   text-transform: uppercase;
   letter-spacing: 0;
-  line-height: 0.7;
+  line-height: 0.78;
   overflow: visible;
   overflow-wrap: normal;
   word-break: normal;
@@ -291,6 +291,8 @@ blockquote {
 /* --- engravings: one symbol, centered, facing you ---------------------------- */
 .gravure { text-align: center; margin: 2.4em 0; }
 .gravure img { max-width: min(100%, 460px); height: auto; display: inline-block; }
+/* Diagrams: the whole column, framed like the code. */
+.gravure.wide img { max-width: 100%; width: 100%; border: 1px solid var(--rule); }
 .gravure figcaption { color: var(--muted); font-size: 0.88em; margin-top: 0.8em; }
 
 /* No previous / next arrows: the left rail is the only navigation.
