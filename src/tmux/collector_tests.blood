@@ -1,10 +1,10 @@
 namespace paraclet.tmux
 
-/// Lance tmux sur le serveur de test. Le test joue l'humain : lui seul envoie
+/// Lance tmux sur le serveur de test (socket `-S`). Le test joue l'humain : lui seul envoie
 /// des touches ; Paraclet ne fait que lire.
 priv fn harness(socket: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("tmux")
-    std.sys.arg(mut cmd, "-L")
+    std.sys.arg(mut cmd, "-S")
     std.sys.arg(mut cmd, socket)
     std.sys.arg(mut cmd, "-f")
     std.sys.arg(mut cmd, "/dev/null")
@@ -34,11 +34,14 @@ priv fn wait_for(events: std.sync.Channel<Event>, secs: u64, pred: Event -> bool
 
 test "collector against a real isolated tmux server" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let socket = "paraclet-test-${std.sys.Process.pid()}"
+        // Socket dans un dossier temporaire : supprimé avec lui, même si tmux le laisse.
+        let dir = std.test.TempDir.with_prefix("paraclet-tmux")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let socket = std.path.join(dir.path(), "sock")
         let _ = harness(socket, ["kill-server"]) ?? ""
         let _ = harness(socket, ["new-session", "-d", "-s", "alpha", "-x", "100", "-y", "30", "sh"])?
         let alpha = harness(socket, ["display-message", "-p", "-t", "alpha", "#{session_id}"])?
-        let t = Tmux.new(socket, "")
+        let t = Tmux.new("", socket)
         let sessions = t.sessions()?
         assert sessions.len() == 1 && sessions[0].id == alpha && sessions[0].name == "alpha"
         let orders = std.sync.Channel.new<Order>(0)
