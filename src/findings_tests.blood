@@ -1,0 +1,69 @@
+namespace paraclet.findings
+
+priv const ANSWER: str = """
+    CONTEXTE: scan nmap terminé sur 10.10.11.42
+    HYPOTHÈSE: le FTP accepte peut-être l'accès anonyme
+    PROCHAINES ÉTAPES:
+    1. Tester l'anonyme — `ftp 10.10.11.42`
+    ATTENTION: 10.10.12.7 est hors scope
+
+    ```paraclet
+    {"phase": "énumération", "constats": [
+      {"titre": "vsftpd 3.0.3 exposé", "gravite": "moyenne", "cible": "10.10.11.42:21", "preuve": "21/tcp open ftp vsftpd 3.0.3", "action": "tester l'accès anonyme"},
+      {"titre": "Jetty 10.0.18", "gravité": "info", "cible": "10.10.11.42:8080"},
+      {"gravite": "haute"}
+    ]}
+    ```
+    """
+
+test "report splits advice and data" {
+    let r = parse_report(ANSWER)
+    assert r.advice.starts_with("CONTEXTE: scan nmap")
+    assert r.advice.ends_with("10.10.12.7 est hors scope")
+    assert !r.advice.contains("```")
+    assert r.phase == .Some(Phase.Enum)
+    // Le constat sans titre est ignoré.
+    assert r.findings.len() == 2
+    assert r.findings[0].severity == Severity.Medium
+    assert r.findings[0].target == "10.10.11.42:21"
+    assert r.findings[1].severity == Severity.Info
+    assert !r.nothing_new
+}
+
+test "report without data block" {
+    let r = parse_report("rien de neuf")
+    assert r.nothing_new
+    assert r.findings.is_empty()
+    assert r.advice == "rien de neuf"
+    let broken = parse_report("CONTEXTE: x\n```paraclet\n{pas du json\n```\n")
+    assert broken.findings.is_empty()
+    assert broken.advice == "CONTEXTE: x"
+}
+
+test "severity and phase parsing" {
+    assert parse_severity("Critique") == Severity.Critical
+    assert parse_severity("HIGH") == Severity.High
+    assert parse_severity("élevée") == Severity.High
+    assert parse_severity("moyen") == Severity.Medium
+    assert parse_severity("faible") == Severity.Low
+    assert parse_severity("???") == Severity.Info
+    assert parse_phase("post-exploitation") == .Some(Phase.Post)
+    assert parse_phase("reconnaissance") == .Some(Phase.Recon)
+    assert parse_phase("") is .None
+}
+
+test "store deduplicates and escalates" {
+    let s = Store {}
+    let a = Reported { title: "SMB signing off", severity: .Low, target: "10.0.0.5" }
+    let (id1, new1) = s.upsert(a, "%1", 1, 1000)
+    assert new1 && id1 == 1
+    let b = Reported { title: "smb signing OFF ", severity: .High, target: "10.0.0.5", evidence: "nxc output" }
+    let (id2, new2) = s.upsert(b, "%2", 2, 5000)
+    assert !new2 && id2 == 1
+    let f = s.get(1)
+    assert f is .Some(x) && x.severity == Severity.High && x.seen == 2 && x.evidence == "nxc output" && x.last_ms == 5000 && x.pane == "%1"
+    let (id3, new3) = s.upsert(Reported { title: "autre", severity: .Info }, "%1", 3, 6000)
+    assert new3 && id3 == 2
+    let c = s.counts()
+    assert c[0] == 1 && c[3] == 1
+}
