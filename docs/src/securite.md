@@ -14,14 +14,21 @@ de tmux : pas de `send-keys`, pas de `pipe-pane`, pas de `kill-*`, pas de
   l'exécution : `list-sessions`, `list-windows`, `list-panes`, `list-clients`,
   `capture-pane`, `display-message`, `show-options`, `show-window-options`.
   `capture-pane` et `display-message` ne sont acceptées qu'avec `-p` (sortie
-  sur stdout, rien n'est écrit dans tmux). Un `;` isolé, qui enchaînerait une
-  seconde commande, est refusé.
+  sur stdout, rien n'est écrit dans tmux). Un argument qui se termine par `;`
+  (il enchaînerait une seconde commande), l'option `-I` de `display-message`
+  (qui écrit dans un pane) et `#(…)` dans un format (qui lance un shell) sont
+  refusés.
 - Les clients de contrôle s'attachent avec `ignore-size` : ils ne
   redimensionnent pas tes fenêtres. Rien n'est écrit sur leur entrée.
 - L'interface web n'a qu'une action : demander une analyse. Elle ne peut rien
   exécuter.
 
 Le modèle propose des commandes ; c'est toi qui décides de les taper.
+
+Sa réponse est filtrée avant d'atteindre ton terminal : les caractères de
+contrôle (séquences d'échappement) sont retirés. Une sortie de cible piégée
+qui pousserait le modèle à émettre, par exemple, une séquence OSC 52 (écriture
+dans le presse-papiers) ne pilote donc pas ton terminal.
 
 ## Ce qui part au modèle
 

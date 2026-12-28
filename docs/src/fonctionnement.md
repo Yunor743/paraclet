@@ -59,6 +59,10 @@ dans la seconde.
 Les métadonnées viennent de commandes de **lecture** ponctuelles :
 `list-sessions`, `list-panes -a`, `list-clients`, `capture-pane -p`.
 
+Le pane où tourne Paraclet (`$TMUX_PANE`) n'est jamais observé : ses propres
+conseils ne reviennent pas comme sortie à analyser. Quand tu le regardes pour
+lire un conseil, le pane analysé reste celui d'avant.
+
 ## Reconstituer le texte
 
 Le flux brut d'un pane contient des séquences de contrôle : couleurs,

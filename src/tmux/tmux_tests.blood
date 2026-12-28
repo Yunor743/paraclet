@@ -4,7 +4,7 @@ test "read only allowlist" {
     assert (try check_read_only(["list-panes", "-a", "-F", "#{pane_id}"])) is .Ok(_)
     assert (try check_read_only(["capture-pane", "-p", "-t", "%1"])) is .Ok(_)
     assert (try check_read_only(["display-message", "-p", "#{version}"])) is .Ok(_)
-    let bads: Vec<Vec<str>> = [["send-keys", "-t", "%1", "x"], ["kill-server"], ["select-pane", "-t", "%2"], ["pipe-pane", "-I", "cat"], ["capture-pane", "-t", "%1"], ["display-message", "hello"], ["list-panes", ";", "kill-server"]]
+    let bads: Vec<Vec<str>> = [["send-keys", "-t", "%1", "x"], ["kill-server"], ["select-pane", "-t", "%2"], ["pipe-pane", "-I", "cat"], ["capture-pane", "-t", "%1"], ["display-message", "hello"], ["list-panes", ";", "kill-server"], ["list-panes", "-t", "%1;", "kill-server"], ["display-message", "-p", "#(touch /tmp/x)"], ["display-message", "-p", "-I", "x"]]
     for bad in bads {
         assert (try check_read_only(bad)) is .Err(_)
     }

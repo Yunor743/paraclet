@@ -100,11 +100,14 @@ pub fn load_config(c: Common) -> (paraclet.config.Config, str) needs { std.sys.E
     if !c.model.is_empty() {
         cfg.llm.model = c.model.clone()
     }
+    // La ligne de commande l'emporte sur le fichier, y compris d'un type de socket à l'autre.
     if !c.socket_name.is_empty() {
         cfg.tmux.socket_name = c.socket_name.clone()
+        cfg.tmux.socket_path = ""
     }
     if !c.socket_path.is_empty() {
         cfg.tmux.socket_path = paraclet.config.expand_path(c.socket_path, "", home)
+        cfg.tmux.socket_name = ""
     }
     (cfg, if exists { path } else { "" })
 }
@@ -161,7 +164,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     if cmd is .Check { .. } {
         return paraclet.check.run(cfg, path)
     }
-    let opts = paraclet.app.Options { no_redact: common.no_redact, targets: common.target.clone(), color: color_wanted(), journal: cfg.journal.path.clone() }
+    let opts = paraclet.app.Options { no_redact: common.no_redact, targets: common.target.clone(), color: color_wanted(), journal: cfg.journal.path.clone(), self_pane: std.sys.Env.var("TMUX_PANE") ?? "" }
     match cmd {
         .Attach { run, .. } => {
             opts.dry_run = run.dry_run

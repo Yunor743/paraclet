@@ -26,6 +26,8 @@ priv linear struct Client {
     parser: Parser
     pending: std.bytes.Bytes
     dead: bool
+    /// Une ligne trop longue est en cours d’abandon.
+    discarding: bool
     reason: str
 }
 
@@ -84,7 +86,7 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
                         let spawned = try std.sys.spawn_io(t.control_command(id, read_only), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true })
                         match move spawned {
                             .Ok(child) => {
-                                clients.push_linear(Client { session: id.clone(), child, parser: Parser.new(), pending: std.bytes.Bytes.new(), dead: false, reason: "" })
+                                clients.push_linear(Client { session: id.clone(), child, parser: Parser.new(), pending: std.bytes.Bytes.new(), dead: false, discarding: false, reason: "" })
                                 let _ = events.send(Event.Up { session: id.clone() })
                             },
                             .Err(e) => {
@@ -136,7 +138,10 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
             let view = data.view_of()
             let start: u64 = 0
             while index_of(view, '\n', start) is .Some(end) {
-                if c.parser.line(view[start..end]) is .Some(notif) {
+                if c.discarding {
+                    // Fin d'une ligne démesurée déjà abandonnée : ce n'est pas une ligne.
+                    c.discarding = false
+                } else if c.parser.line(view[start..end]) is .Some(notif) {
                     if notif is .Exit { reason } {
                         c.reason = if reason.is_empty() { "%exit" } else { "%exit $reason" }
                     }
@@ -145,7 +150,12 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
                 start = end + 1
             }
             if view.len() - start < MAX_PENDING {
-                c.pending.push_bytes(view[start..])
+                if !c.discarding {
+                    c.pending.push_bytes(view[start..])
+                }
+            } else {
+                // Ligne démesurée : abandonnée jusqu'à son saut de ligne.
+                c.discarding = true
             }
         }
         // Clients morts : retirés, puis signalés.

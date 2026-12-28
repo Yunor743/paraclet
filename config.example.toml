@@ -43,7 +43,7 @@ heartbeat_secs = 120.0        # 0 = pas de heartbeat
 min_interval_secs = 20.0      # intervalle minimum entre deux appels au modèle
 
 [context]
-engagement_path = "engagement.md"  # (pas de défaut) scope, cibles, objectifs, notes
+# engagement_path = "engagement.md"   # (pas de défaut) scope, cibles, objectifs, notes ; ou option -e
 token_budget = 6000           # budget approximatif du prompt (1 token ≈ 4 caractères)
 timeline_minutes = 15
 history_size = 5              # analyses précédentes renvoyées au modèle
@@ -53,11 +53,11 @@ max_other_panes = 12
 
 [redact]
 enabled = true                # --no-redact pour les CTF uniquement
-# Motifs supplémentaires. Le groupe nommé `s`, sinon le groupe 1, sinon tout le
-# motif est remplacé par <SECRET_N>.
-[[redact.patterns]]
-name = "nom_du_client"
-regex = '(?i)\bacme[-_ ]?corp\b'
+# Motifs supplémentaires (aucun par défaut). Le groupe nommé `s`, sinon le
+# groupe 1, sinon tout le motif est remplacé par <SECRET_N>.
+# [[redact.patterns]]
+# name = "nom_du_client"
+# regex = '(?i)\bacme[-_ ]?corp\b'
 
 [llm]
 # Toute API compatible OpenAI : /chat/completions est ajouté à base_url.

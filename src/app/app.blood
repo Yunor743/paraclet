@@ -209,10 +209,14 @@ pub fn App.sync_panes(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sy
     }
     let metas = paraclet.pane.parse_panes(out)
     let kept: Vec<PaneState> = []
+    let seen: Set<str> = Set.new()
     for m in metas {
-        if !a.observed(m.session_id) {
+        // Le pane de Paraclet n'est pas observé ; une fenêtre liée à plusieurs
+        // sessions liste ses panes plusieurs fois : on n'en garde qu'un.
+        if !a.observed(m.session_id) || m.id == a.opts.self_pane || seen.contains(m.id) {
             continue
         }
+        seen.insert(m.id.clone())
         match a.pane_index(m.id) {
             .Some(i) => {
                 let p = a.panes[i].clone()
@@ -254,6 +258,9 @@ priv fn App.seed(a: App, mut p: PaneState) needs { std.sys.Process } {
 
 /// Sortie d'un pane, reçue du client de contrôle de `session`.
 pub fn App.on_output(mut a: App, session: str, pane: str, data: Vec<u8>) needs { std.sys.Clock } {
+    if pane == a.opts.self_pane {
+        return
+    }
     let now_wall = wall_ms()
     let now = mono_ms()
     let idx = match a.pane_index(pane) {
@@ -316,6 +323,11 @@ pub fn App.poll_focus(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sy
     let now = mono_ms()
     match paraclet.focus.pick_human(clients) {
         .Some(i) => {
+            // L'humain lit les conseils dans le pane de Paraclet : le pane
+            // analysé reste celui d'avant.
+            if clients[i].pane_id == a.opts.self_pane {
+                return
+            }
             if a.timeline.update(clients[i], wall_ms()) {
                 a.dirty = true
             }
@@ -407,10 +419,10 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
         let screen = a.screen(focus_pane)
         input.focus = .Some(paraclet.context.FocusView {
             pane: p.meta.id.clone(),
-            session: p.meta.session_name.clone(),
+            session: a.redactor.redact(p.meta.session_name),
             window_index: p.meta.window_index,
-            window_name: p.meta.window_name.clone(),
-            command: p.meta.command.clone(),
+            window_name: a.redactor.redact(p.meta.window_name),
+            command: a.redactor.redact(p.meta.command),
             path: a.redactor.redact(p.meta.path),
             alternate: p.meta.alternate || p.tracker.alternate(),
             in_mode: p.meta.in_mode,
@@ -425,11 +437,11 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
             at: a.clock(e.started_ms),
             secs: (e.duration_ms(now) / 1000).to_u64(),
             current: e.ended_ms == 0,
-            session: e.session_name.clone(),
+            session: a.redactor.redact(e.session_name),
             window_index: e.window_index,
-            window_name: e.window_name.clone(),
+            window_name: a.redactor.redact(e.window_name),
             pane: e.pane_id.clone(),
-            command: e.command.clone(),
+            command: a.redactor.redact(e.command),
             path: a.redactor.redact(e.path),
         })
     }
@@ -445,19 +457,22 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
         if input.others.len() >= a.cfg.context.max_other_panes {
             break
         }
-        let lines = []
+        // Redaction du bloc entier : un secret sur plusieurs lignes (clé PEM)
+        // échapperait aux motifs ligne par ligne.
+        let raw = []
         for l in p.tracker.tail(a.cfg.context.other_pane_lines * 3) {
             if !l.trim().is_empty() {
-                lines.push(a.redactor.redact(l))
+                raw.push(l.clone())
             }
         }
+        let lines = a.redactor.redact(std.text.join(raw, "\n")).lines()
         let last_cmd = if p.commands.is_empty() { "" } else { a.redactor.redact(p.commands[p.commands.len() - 1].cmd) }
         input.others.push(paraclet.context.PaneSummary {
             pane: p.meta.id.clone(),
-            session: p.meta.session_name.clone(),
+            session: a.redactor.redact(p.meta.session_name),
             window_index: p.meta.window_index,
-            window_name: p.meta.window_name.clone(),
-            command: p.meta.command.clone(),
+            window_name: a.redactor.redact(p.meta.window_name),
+            command: a.redactor.redact(p.meta.command),
             path: a.redactor.redact(p.meta.path),
             alternate: p.meta.alternate,
             last_command: last_cmd,
@@ -513,7 +528,7 @@ pub fn App.call_for(a: App, model: str, messages: Vec<paraclet.llm.Msg>, stream:
 }
 
 /// Exécute un déclencheur : contexte, puis appel au modèle (ou affichage à blanc).
-pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let now = mono_ms()
     let wall = wall_ms()
     let input = a.context_input(trigger)
@@ -549,6 +564,7 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
         an.advice = "Contexte de ${built.approx_tokens()} tokens environ (à blanc : aucun appel au modèle)."
         let shown = "--- prompt système ---\n${a.system_prompt}\n--- message ---\n${built.text}\n"
         emit(shown)
+        a.journal_analysis(an)
         a.analyses.push(an)
         a.trim_analyses()
         a.dirty = true
@@ -660,6 +676,7 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
             if a.analysis_index(id) is .Some(i) {
                 a.analyses[i].status = "skipped"
                 a.analyses[i].error = reason.clone()
+                a.journal_analysis(a.analyses[i])
             }
             let why = if reason.is_empty() { "" } else { " : $reason" }
             emit(a.printer.note("portier : rien de significatif$why"))
@@ -735,4 +752,14 @@ priv fn js(s: str) -> str {
 /// Écrit une ligne sur la sortie standard.
 pub fn emit_line(s: str) needs { std.sys.Stdio } {
     emit("$s\n")
+}
+
+/// Une session attend une nouvelle tentative d'attachement et son délai est écoulé.
+pub fn App.retry_due(a: App, now: u64) -> bool {
+    for s in a.sessions {
+        if !s.attached && s.next_attempt > 0 && now >= s.next_attempt {
+            return true
+        }
+    }
+    false
 }

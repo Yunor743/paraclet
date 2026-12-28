@@ -17,9 +17,9 @@ test "example config is valid" {
         let cfg = parse(text, "/srv/audit", "/home/op")?
         assert cfg.web.port == 6666
         assert cfg.web.bind == "127.0.0.1"
-        assert cfg.context.engagement_path == "/srv/audit/engagement.md"
-        assert cfg.redact.patterns.len() == 1
-        assert cfg.redact.patterns[0].name == "nom_du_client"
+        // L'exemple ne contient que des valeurs par défaut.
+        assert cfg.context.engagement_path == ""
+        assert cfg.redact.patterns.is_empty()
         assert cfg.trigger.notable_patterns.len() == 5
         assert cfg.state.prompt_regex == DEFAULT_PROMPT_REGEX
         assert cfg.llm.api_key_env == "OPENROUTER_API_KEY"

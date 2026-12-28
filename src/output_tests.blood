@@ -23,3 +23,12 @@ test "orphan backtick is kept" {
     let c = Printer.new(true)
     assert c.style_line("a `b` c `d").ends_with("c `d")
 }
+
+test "model output cannot drive the terminal" {
+    assert sanitize("ok\x1b]52;c;ZXZpbA==\x07 fin\tx\n") == "ok]52;c;ZXZpbA== fin\tx\n"
+    assert sanitize("été \u{9b}31m") == "été 31m"
+    assert sanitize("propre") == "propre"
+    let p = Printer.new(false)
+    assert p.feed("CONTEXTE: \x1b[2Jx\n") == "CONTEXTE: [2Jx\n"
+    assert p.finding(true, "haute", "t\x1b]0;pwn\x07", "", 1) == "  + [haute] t]0;pwn\n"
+}

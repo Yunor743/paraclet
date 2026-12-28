@@ -82,3 +82,16 @@ test "known values are masked even when split from their pattern" {
     assert r.redact("abc def") == "abc def"
     assert s == "PASS=<SECRET_2>"
 }
+
+test "truncated pem blocks and their lines" {
+    let r = red()?
+    let full = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nQUJDREVGR0hJSktMTU5PUFFS\n-----END OPENSSH PRIVATE KEY-----"
+    assert r.redact(full) == "<SECRET_1>"
+    // L'écran a défilé : seule la fin du bloc est visible.
+    let tail = r.redact("QUJDREVGR0hJSktMTU5PUFFS\n-----END OPENSSH PRIVATE KEY-----\n$ ls")
+    assert !tail.contains("QUJDREVG")
+    // Une ligne isolée du bloc, vue dans un autre pane.
+    assert r.redact("    | b3BlbnNzaC1rZXktdjEAAAAA") == "    | <SECRET_1>"
+    let head = r.redact("-----BEGIN RSA PRIVATE KEY-----\nTUlJRXBBSUJBQUtDQVFFQXdQ\n")
+    assert !head.contains("TUlJRXBB")
+}

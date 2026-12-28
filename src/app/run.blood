@@ -239,7 +239,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             }
             break
         }
-        if a.need_reconcile || now >= next_reconcile {
+        if a.need_reconcile || now >= next_reconcile || a.retry_due(now) {
             a.reconcile(orders)
             next_reconcile = now + reconcile_ms
         }

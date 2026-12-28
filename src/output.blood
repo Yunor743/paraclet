@@ -44,7 +44,7 @@ pub fn Printer.header(p: Printer, h: Header) -> str {
 
 /// Reçoit un fragment ; renvoie les lignes complètes à afficher.
 pub fn Printer.feed(mut p: Printer, delta: str) -> str {
-    p.line.push(delta)
+    p.line.push(sanitize(delta))
     let out = ""
     while paraclet.util.find(p.line, "\n", 0) is .Some(i) {
         let l = paraclet.util.sub(p.line, 0, i)
@@ -121,10 +121,34 @@ pub fn Printer.finding(p: Printer, is_new: bool, severity: str, title: str, targ
     let mark = if is_new { "+" } else { "~" }
     let tail = if target.is_empty() { "" } else { " — $target" }
     let again = if !is_new && seen > 1 { " (vu $seen fois)" } else { "" }
-    "  ${p.paint(RED, "$mark [$severity]")} $title$tail${p.paint(ASH, again)}\n"
+    "  ${p.paint(RED, "$mark [${sanitize(severity)}]")} ${sanitize(title)}${sanitize(tail)}${p.paint(ASH, again)}\n"
 }
 
 /// Ligne discrète (information de fonctionnement sur la sortie standard).
 pub fn Printer.note(p: Printer, text: str) -> str {
-    "${p.paint(ASH, text)}\n"
+    "${p.paint(ASH, sanitize(text))}\n"
+}
+
+/// Retire les caractères de contrôle (C0 sauf saut de ligne et tabulation, DEL,
+/// C1) : la réponse du modèle, influençable par la sortie des cibles, ne doit
+/// jamais piloter le terminal (titre, presse-papiers OSC 52, fausses marques).
+pub fn sanitize(s: str) -> str {
+    let clean = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if (b < 0x20 && b != '\n' && b != '\t') || b == 0x7f || b == 0xc2 {
+            clean = false
+        }
+    }
+    if clean {
+        return s.clone()
+    }
+    let out = ""
+    for c in s.chars() {
+        let ctrl = (c < 0x20 && c != 0x0a && c != 0x09) || (c >= 0x7f && c <= 0x9f)
+        if !ctrl {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
 }

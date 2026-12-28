@@ -48,9 +48,17 @@ pub fn check_read_only(args: Vec<str>) fails { Forbidden } {
         fail Forbidden { command: "$name sans -p" }
     }
     for a in args {
-        // Un `;` isolé enchaîne une seconde commande tmux.
-        if a == ";" || a == "\\;" {
+        // Un argument qui finit par `;` enchaîne une seconde commande tmux.
+        if a.ends_with(";") {
             fail Forbidden { command: "enchaînement de commandes" }
+        }
+        // `#(…)` dans un format lance une commande shell.
+        if a.contains("#(") {
+            fail Forbidden { command: "commande shell dans un format" }
+        }
+        // `display-message -I` écrit dans un pane.
+        if a == "-I" {
+            fail Forbidden { command: "$name -I" }
         }
     }
 }

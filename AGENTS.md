@@ -16,7 +16,8 @@ Pages) ; `docs/src/fonctionnement.md` décrit l'architecture.
 1. **Lecture seule.** Aucune commande tmux qui modifie l'état : pas de
    `send-keys`, `pipe-pane`, `kill-*`, `select-*`, `resize-*`, `set-*`.
    Toute requête passe par `Tmux.query`, qui applique la liste blanche
-   `READ_ONLY_COMMANDS` (`src/tmux/tmux.blood`). N'élargis pas cette liste à
+   `READ_ONLY_COMMANDS` (`src/tmux/tmux.blood`). Seule exception : le client
+   de contrôle (`Tmux.control_command`, `attach-session -f ignore-size`). N'élargis pas cette liste à
    une commande qui écrit. Rien n'est jamais écrit sur l'entrée d'un client de
    contrôle.
 2. **Redaction avant envoi.** Toute donnée issue des terminaux, de

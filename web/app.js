@@ -295,7 +295,8 @@ async function analyze() {
   const b = $("analyze");
   b.disabled = true;
   try {
-    await fetch("/api/analyze", { method: "POST", headers: { "X-Paraclet": "analyze" } });
+    const r = await fetch("/api/analyze", { method: "POST", headers: { "X-Paraclet": "analyze" } });
+    if (!r.ok) b.disabled = false;
   } catch (_) {
     b.disabled = false;
   }

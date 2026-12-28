@@ -76,6 +76,9 @@ pub struct Options {
     settle_ms: u64 = 1500
     targets: Vec<str> = []
     journal: str = ""
+    /// Pane où tourne Paraclet (`$TMUX_PANE`) : jamais observé, sinon ses
+    /// propres conseils reviendraient comme sortie et relanceraient des analyses.
+    self_pane: str = ""
 }
 
 /// `HH:MM:SS` d'un horodatage mur (ms), avec le décalage horaire local (s).

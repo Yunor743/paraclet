@@ -63,7 +63,7 @@ L'interface écoute sur `127.0.0.1` uniquement, par défaut. Elle affiche les
 terminaux **en clair** (ce sont les tiens) : ne l'expose pas au réseau.
 
 - L'en-tête `Host` doit désigner la machine locale (`127.0.0.1`, `localhost`,
-  `[::1]` avec le bon port) : une page piégée qui ferait pointer un nom de
+  `[::1]`, ou l'adresse `[web] bind`, avec le bon port) : une page piégée qui ferait pointer un nom de
   domaine vers `127.0.0.1` (DNS rebinding) reçoit `421`.
 - `POST /api/analyze` exige un en-tête personnalisé, qu'un site tiers ne peut
   pas envoyer sans pré-vol CORS, jamais accordé.
@@ -72,8 +72,9 @@ terminaux **en clair** (ce sont les tiens) : ne l'expose pas au réseau.
   `nosniff`, `no-referrer`.
 - Toutes les données (sorties de terminaux comprises, qui viennent des cibles
   auditées) sont insérées comme texte, jamais comme HTML.
-- Une connexion lente ou malformée est coupée (3 s pour la requête, 5 s pour
-  la réponse) sans gêner les autres.
+- Le serveur traite une connexion à la fois : une connexion lente ou
+  malformée est coupée après 3 s (requête) ou 5 s (réponse), et ne retarde
+  les autres que de ce délai.
 
 Si le port est déjà pris, Paraclet le signale et continue sans interface ;
 change-le avec `--port` ou `[web] port`.

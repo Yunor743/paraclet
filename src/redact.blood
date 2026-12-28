@@ -12,6 +12,9 @@ priv struct Builtin {
 priv fn builtins() -> Vec<Builtin> {
     [
         Builtin { name: "pem_private_key", pattern: r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----" },
+        // Blocs tronqués par l'écran : début sans fin, ou fin sans début.
+        Builtin { name: "pem_head", pattern: r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\r?\n[A-Za-z0-9+/=]{16,})+" },
+        Builtin { name: "pem_tail", pattern: r"(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]*PRIVATE KEY-----" },
         Builtin { name: "aws_access_key", pattern: r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b" },
         Builtin { name: "aws_secret", pattern: r#"(?i)aws_secret_access_key["']?[ \t]*[=:][ \t]*["']?(?P<s>[A-Za-z0-9/+=]{40})"# },
         Builtin { name: "github_token", pattern: r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})" },
@@ -155,12 +158,18 @@ priv fn Redactor.apply(mut r: Redactor, idx: u64, text: str) -> str {
     if spans.is_empty() {
         return text.clone()
     }
+    let is_pem = r.rules[idx].name.starts_with("pem")
     let out = ""
     let last: u64 = 0
     for sp in spans {
         let (a, b) = sp
         out.push(text[last..a])
-        out.push(r.placeholder(paraclet.util.sub(text, a, b)))
+        let value = paraclet.util.sub(text, a, b)
+        let ph = r.placeholder(value)
+        if is_pem {
+            r.register_lines(value, ph)
+        }
+        out.push(ph)
         last = b
     }
     out.push(text[last..])
@@ -197,4 +206,15 @@ priv fn short_p_applies(line: str, value: str) -> bool {
         }
     }
     line.trim_start().starts_with("sshpass") || line.contains("mysql")
+}
+
+/// Un bloc PEM masqué : chacune de ses lignes devient aussi une valeur connue,
+/// pour masquer les morceaux du bloc visibles ailleurs (écran qui a défilé).
+priv fn Redactor.register_lines(mut r: Redactor, block: str, ph: str) {
+    for line in block.lines() {
+        let l = line.trim()
+        if l.len() >= 16 && !l.contains("-----") && !r.map.contains(l) {
+            r.map.insert(l.clone(), ph.clone())
+        }
+    }
 }
