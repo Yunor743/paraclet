@@ -1,0 +1,39 @@
+# TODO
+
+## Optional integrations
+
+Goal: make Paraclet visible in the tools people already use, so its advice
+shows up where they look. Every integration stays optional and off by
+default. Paraclet keeps working on its own, and it stays read-only: an
+integration may read context or show what Paraclet says, never act on a
+target.
+
+### herdr
+
+[herdr](https://github.com/ogulcancelik/herdr) is a terminal workspace for
+coding agents: it shows in a sidebar which agent is working, blocked or
+done.
+
+- Let Paraclet show up there as one more agent, with its state: watching,
+  analysis running, new finding.
+- Look at herdr's socket API to see whether Paraclet can report that state
+  itself instead of relying on screen detection.
+- Check that Paraclet can still watch the tmux session it was started for
+  when it runs inside herdr.
+
+### Burp MCP
+
+[Burp MCP](https://portswigger.net/burp/documentation/desktop/tools/burp-mcp)
+lets an agent talk to Burp Suite. It is built into Burp Suite Professional;
+an older open-source extension,
+[PortSwigger/mcp-server](https://github.com/PortSwigger/mcp-server), does the
+same through an extension and listens on `127.0.0.1:9876` by default.
+
+- Read the proxy history and the issues Burp found, so analyses see the web
+  side of the engagement and not just the terminal.
+- Use read tools only: no request sent from Paraclet, no scan started.
+- Mask secrets in what comes from Burp (cookies, tokens, Authorization
+  headers) with the same redaction as the terminal, before anything reaches
+  the model.
+- Keep the engagement scope as the filter: ignore traffic to hosts out of
+  scope.
