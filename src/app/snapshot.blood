@@ -1,0 +1,115 @@
+/// Instantané JSON de l'état, servi par `/api/state` à l'interface web.
+namespace paraclet.app
+
+priv fn jb(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+priv fn jopt(v: Option<i64>) -> str {
+    match v {
+        .Some(n) => "$n",
+        .None => "null",
+    }
+}
+
+/// Hôte et port de l'URL de base, sans chemin (affichage).
+pub fn host_of(url: str) -> str {
+    let rest = url.clone()
+    if paraclet.util.find(rest, "://", 0) is .Some(i) {
+        rest = paraclet.util.from(rest, i + 3)
+    }
+    if paraclet.util.find(rest, "/", 0) is .Some(i) {
+        rest = paraclet.util.sub(rest, 0, i)
+    }
+    if paraclet.util.find(rest, "@", 0) is .Some(i) {
+        rest = paraclet.util.from(rest, i + 1)
+    }
+    rest
+}
+
+pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
+    let o = std.bytes.Bytes.new()
+    o.push_str("{\"rev\":$rev")
+    o.push_str(",\"version\":${js(paraclet.VERSION)}")
+    o.push_str(",\"server\":${js(a.tmux.describe())}")
+    let names = []
+    for s in a.sessions {
+        names.push(js(s.name))
+    }
+    o.push_str(",\"sessions\":[${std.text.join(names, ",")}]")
+    o.push_str(",\"model\":${js(a.cfg.llm.model)},\"endpoint\":${js(host_of(a.cfg.llm.base_url))}")
+    o.push_str(",\"dry_run\":${jb(a.opts.dry_run)},\"redact\":${jb(a.redactor.enabled())},\"secrets\":${a.redactor.secrets_seen()}")
+    o.push_str(",\"started\":${js(a.clock(a.started_ms))},\"now\":${js(a.clock(now_wall))}")
+    o.push_str(",\"llm\":{\"busy\":${jb(a.busy)},\"current\":${a.current},\"calls\":${a.calls},\"skipped\":${a.skipped},\"errors\":${a.errors}}")
+    match a.phase {
+        .Some(p) => o.push_str(",\"phase\":${js(p.label())},\"phase_index\":${p.index()}"),
+        .None => o.push_str(",\"phase\":\"\",\"phase_index\":-1"),
+    }
+    match a.timeline.current() {
+        .Some(e) => o.push_str(",\"focus\":{\"pane\":${js(e.pane_id)},\"label\":${js(e.label())},\"command\":${js(e.command)},\"path\":${js(e.path)},\"since\":${js(a.clock(e.started_ms))}}"),
+        .None => o.push_str(",\"focus\":null"),
+    }
+    o.push_str(",\"engagement\":{\"path\":${js(a.cfg.context.engagement_path)},\"text\":${js(a.engagement)}}")
+    let c = a.findings.counts()
+    o.push_str(",\"counts\":[${c[0]},${c[1]},${c[2]},${c[3]},${c[4]}]")
+
+    o.push_str(",\"findings\":[")
+    for i in 0..a.findings.findings.len() {
+        let f = a.findings.findings[i].clone()
+        if i > 0 { o.push_str(",") }
+        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"rank\":${f.severity.rank()},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(a.label_of(f.pane))},\"first\":${js(a.clock(f.first_ms))},\"last\":${js(a.clock(f.last_ms))},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
+    }
+    o.push_str("]")
+
+    o.push_str(",\"analyses\":[")
+    let first = if a.analyses.len() > 60 { a.analyses.len() - 60 } else { 0 }
+    for i in first..a.analyses.len() {
+        let an = a.analyses[i].clone()
+        if i > first { o.push_str(",") }
+        let ids = []
+        for f in an.finding_ids {
+            ids.push("$f")
+        }
+        o.push_str("{\"id\":${an.id},\"trigger\":${js(an.trigger)},\"pane\":${js(an.pane)},\"label\":${js(an.label)},\"at\":${js(a.clock(an.at_ms))},\"status\":${js(an.status)},\"advice\":${js(an.advice)},\"error\":${js(an.error)},\"merged\":${an.merged},\"tokens\":${an.tokens},\"findings\":[${std.text.join(ids, ",")}]}")
+    }
+    o.push_str("]")
+
+    o.push_str(",\"log\":[")
+    let lfirst = if a.log.len() > 30 { a.log.len() - 30 } else { 0 }
+    for i in lfirst..a.log.len() {
+        let l = a.log[i].clone()
+        if i > lfirst { o.push_str(",") }
+        o.push_str("{\"at\":${js(a.clock(l.at_ms))},\"text\":${js(l.text)},\"warn\":${jb(l.warn)}}")
+    }
+    o.push_str("]")
+
+    let focus_pane = a.engine.focus_pane()
+    o.push_str(",\"panes\":[")
+    for i in 0..a.panes.len() {
+        let p = a.panes[i].clone()
+        if i > 0 { o.push_str(",") }
+        let running = p.tracker.running_cmd() ?? ""
+        o.push_str("{\"id\":${js(p.meta.id)},\"label\":${js(p.meta.label())},\"session\":${js(p.meta.session_name)},\"window\":${js("${p.meta.window_index}:${p.meta.window_name}")},\"command\":${js(p.meta.command)},\"path\":${js(p.meta.path)},\"focused\":${jb(p.meta.id == focus_pane)},\"alternate\":${jb(p.meta.alternate || p.tracker.alternate())},\"osc133\":${jb(p.tracker.osc133_seen())},\"running\":${js(running)},\"commands\":[")
+        let cs = last_commands(p.commands, 12)
+        for k in 0..cs.len() {
+            let cmd = cs[k].clone()
+            if k > 0 { o.push_str(",") }
+            let secs: u64 = if cmd.ended_ms > cmd.started_ms { ((cmd.ended_ms - cmd.started_ms) / 1000).to_u64() } else { 0 }
+            o.push_str("{\"cmd\":${js(cmd.cmd)},\"at\":${js(a.clock(cmd.started_ms))},\"duration\":${js(paraclet.context.fmt_secs(secs))},\"exit\":${jopt(cmd.exit_code)},\"output\":${js(paraclet.util.clip(cmd.output, 20000))}}")
+        }
+        o.push_str("]}")
+    }
+    o.push_str("]")
+
+    o.push_str(",\"timeline\":[")
+    let stays = a.timeline.since(0)
+    let tfirst = if stays.len() > 60 { stays.len() - 60 } else { 0 }
+    for i in tfirst..stays.len() {
+        let e = stays[i].clone()
+        if i > tfirst { o.push_str(",") }
+        let secs = (e.duration_ms(now_wall) / 1000).to_u64()
+        o.push_str("{\"pane\":${js(e.pane_id)},\"label\":${js(e.label())},\"command\":${js(e.command)},\"at\":${js(a.clock(e.started_ms))},\"secs\":$secs,\"duration\":${js(paraclet.context.fmt_secs(secs))},\"current\":${jb(e.ended_ms == 0)}}")
+    }
+    o.push_str("]}")
+    o.to_str() ?? "{}"
+}

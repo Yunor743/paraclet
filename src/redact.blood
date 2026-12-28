@@ -91,7 +91,30 @@ pub fn Redactor.redact(mut r: Redactor, text: str) -> str {
     for i in 0..r.rules.len() {
         current = r.apply(i, current)
     }
-    current
+    r.mask_known(current)
+}
+
+/// Taille minimale d'une valeur connue remplacée partout.
+const MIN_KNOWN: u64 = 4
+
+/// Remplace toute occurrence d'une valeur déjà masquée ailleurs : un secret
+/// coupé par un repli de ligne échappe aux motifs, pas à sa valeur connue.
+/// Les valeurs les plus longues passent d'abord.
+pub fn Redactor.mask_known(r: Redactor, text: str) -> str {
+    let known: Vec<str> = []
+    for k in r.map.keys_view() {
+        if k.len() >= MIN_KNOWN {
+            known.push(k.clone())
+        }
+    }
+    known.sort_by { a, b => b.len().cmp(a.len()) }
+    let out = text.clone()
+    for k in known {
+        if out.contains(k) {
+            out = out.replace(k, r.map.lookup(k) ?? "<SECRET>")
+        }
+    }
+    out
 }
 
 priv fn Redactor.placeholder(mut r: Redactor, value: str) -> str {

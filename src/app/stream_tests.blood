@@ -1,0 +1,25 @@
+namespace paraclet.app
+
+test "replaying a real SSE stream fragment by fragment" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("tests/fixtures/sse_stream.txt")?
+        let p = paraclet.output.Printer.new(true)
+        let text = ""
+        let shown = ""
+        for line in raw.lines() {
+            if paraclet.llm.parse_sse_line(line) is .Delta(d) {
+                text.push(d)
+                let advice = paraclet.findings.parse_report(text).advice
+                assert !advice.is_empty()
+                shown.push(p.feed(d))
+                let _ = summary_line(text)
+                let _ = warning_line(text)
+            }
+        }
+        shown.push(p.finish())
+        let report = paraclet.findings.parse_report(text)
+        assert report.findings.len() == 1
+        assert shown.contains("ÉTAPES")
+        assert !shown.contains("paraclet")
+    }
+}

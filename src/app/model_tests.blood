@@ -1,0 +1,17 @@
+namespace paraclet.app
+
+test "local clock formatting" {
+    // 2026-12-28 13:02:03 UTC, en heure de Paris (UTC+1).
+    let ms: i64 = 1798462923000
+    assert hms(ms, 0) == "13:02:03"
+    assert hms(ms, 3600) == "14:02:03"
+    assert hms(ms, -14 * 3600) == "23:02:03"
+}
+
+test "veille summary lines" {
+    let advice = "CONTEXTE: scan nmap fini sur 10.10.11.42\nHYPOTHÈSE: ftp\nATTENTION: 10.10.12.7 est hors scope"
+    assert summary_line(advice) == "scan nmap fini sur 10.10.11.42"
+    assert warning_line(advice) == "10.10.12.7 est hors scope"
+    assert summary_line("rien de neuf") == "rien de neuf"
+    assert warning_line("CONTEXTE: x") == ""
+}

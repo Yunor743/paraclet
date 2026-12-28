@@ -1,9 +1,191 @@
-/// Paraclet : point d'entrée.
+/// Paraclet : point d'entrée et ligne de commande.
 namespace paraclet
 
 pub const VERSION: str = "0.1.0"
 
-pub fn main() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("paraclet $VERSION")
-    0
+/// Options communes à toutes les commandes.
+@derive(cli.Command)
+pub struct Common {
+    @cli.Command(short: "c", help: "Fichier de configuration (défaut : ~/.config/paraclet/config.toml)", default: "", value_name: "FICHIER")
+    config: str,
+    @cli.Command(short: "e", help: "Fichier d'engagement : scope, cibles, objectifs (remplace context.engagement_path)", default: "", value_name: "FICHIER")
+    engagement: str,
+    @cli.Command(short: "m", help: "Modèle à consulter (remplace llm.model)", default: "", value_name: "MODÈLE")
+    model: str,
+    @cli.Command(short: "t", help: "Session tmux à observer, par nom ou identifiant (répétable ; défaut : toutes)", value_name: "SESSION")
+    target: Vec<str>,
+    @cli.Command(short: "L", help: "Socket tmux par nom, comme tmux -L", default: "", value_name: "NOM")
+    socket_name: str,
+    @cli.Command(short: "S", help: "Socket tmux par chemin, comme tmux -S", default: "", value_name: "CHEMIN")
+    socket_path: str,
+    @cli.Command(help: "Désactive la redaction des secrets (CTF uniquement)")
+    no_redact: bool,
+}
+
+/// Options de `attach`.
+@derive(cli.Command)
+pub struct AttachOpts {
+    @cli.Command(help: "Port de l'interface web (remplace web.port)", default: "0", value_name: "PORT")
+    port: u64,
+    @cli.Command(help: "Sans interface web")
+    no_web: bool,
+    @cli.Command(help: "Tout sauf l'appel au modèle : affiche le contexte qui serait envoyé")
+    dry_run: bool,
+    @cli.Command(help: "Journal JSON Lines des analyses et constats (remplace journal.path)", default: "", value_name: "FICHIER")
+    journal: str,
+    @cli.Command(help: "Affiche les notifications brutes du control mode (débogage)")
+    events: bool,
+}
+
+/// Délai d'observation avant `state` et `prompt`.
+@derive(cli.Command)
+pub struct SettleOpts {
+    @cli.Command(help: "Secondes d'observation avant d'afficher", default: "1.5", value_name: "SECONDES")
+    settle: f64,
+}
+
+/// Paraclet : il se tient derrière toi. Conseiller de pentest qui observe tmux en lecture seule.
+@derive(cli.Command)
+@cli.Command(name: "paraclet", version: "0.1.0")
+pub enum Cmd {
+    /// S'attache à tmux, conseille sur la sortie standard et sert l'interface web (commande par défaut).
+    Attach { common: Common, run: AttachOpts }
+    /// Affiche l'état reconstruit de chaque pane, puis quitte.
+    State { common: Common, wait: SettleOpts }
+    /// Affiche le message qui serait envoyé au modèle pour le pane regardé, sans l'appeler.
+    Prompt { common: Common, wait: SettleOpts }
+    /// Vérifie la configuration, tmux, curl et l'accès au modèle.
+    Check { common: Common }
+}
+
+/// Erreur de démarrage, message prêt à afficher.
+pub struct StartError {
+    msg: str
+}
+
+priv fn home_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("HOME") ?? ""
+}
+
+/// Chemin de configuration par défaut (XDG), qu'il existe ou non.
+priv fn default_config_path() -> str needs { std.sys.Env } {
+    let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    let base = if !xdg.is_empty() { xdg } else { "${home_dir()}/.config" }
+    "$base/paraclet/config.toml"
+}
+
+/// Charge la configuration et applique les options de la ligne de commande.
+/// Renvoie aussi le fichier lu, ou "" sans fichier.
+pub fn load_config(c: Common) -> (paraclet.config.Config, str) needs { std.sys.Env, std.sys.Fs } fails { StartError } {
+    let home = home_dir()
+    let explicit = !c.config.is_empty()
+    let path = if explicit { paraclet.config.expand_path(c.config, "", home) } else { default_config_path() }
+    let exists = std.sys.Fs.exists(path) ?? false
+    if explicit && !exists {
+        fail StartError { msg: "fichier de configuration introuvable : $path" }
+    }
+    let text = ""
+    if exists {
+        text = std.sys.Fs.read_text(path) catch {
+            _ => fail StartError { msg: "lecture impossible : $path" },
+        }
+    }
+    let base = if exists { std.path.parent(path) ?? "" } else { "" }
+    let cfg = paraclet.config.parse(text, base, home) catch {
+        paraclet.config.ConfigError { msg } => fail StartError { msg: "${if exists { path } else { "configuration" }} : $msg" },
+    }
+    if !c.engagement.is_empty() {
+        cfg.context.engagement_path = paraclet.config.expand_path(c.engagement, "", home)
+    }
+    if !c.model.is_empty() {
+        cfg.llm.model = c.model.clone()
+    }
+    if !c.socket_name.is_empty() {
+        cfg.tmux.socket_name = c.socket_name.clone()
+    }
+    if !c.socket_path.is_empty() {
+        cfg.tmux.socket_path = paraclet.config.expand_path(c.socket_path, "", home)
+    }
+    (cfg, if exists { path } else { "" })
+}
+
+/// Clé API lue depuis la variable nommée par `api_key_env`.
+pub fn api_key(cfg: paraclet.config.Config) -> str needs { std.sys.Env, std.sys.Stdio } {
+    if cfg.llm.api_key_env.is_empty() {
+        return ""
+    }
+    let key = (std.sys.Env.var(cfg.llm.api_key_env) ?? "").trim()
+    if key.is_empty() && cfg.llm.base_url.starts_with("https://") {
+        std.sys.Stdio.eprintln("paraclet: attention : la variable ${cfg.llm.api_key_env} est vide ou absente : requêtes sans clé API")
+    }
+    key
+}
+
+priv fn color_wanted() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    let no_color = std.sys.Env.var("NO_COLOR") ?? ""
+    no_color.is_empty() && std.sys.Stdio.is_tty(1)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Signals } {
+    let args = std.os.args()
+    // `paraclet` seul, ou suivi directement d'options : `attach` par défaut.
+    let first = if args.is_empty() { "" } else { args[0].clone() }
+    if first.is_empty() || (first.starts_with("-") && first != "-h" && first != "--help" && first != "-V" && first != "--version") {
+        let with_cmd: Vec<str> = ["attach"]
+        for a in args {
+            with_cmd.push(a.clone())
+        }
+        args = with_cmd
+    }
+    let cmd = cli.parse<Cmd>(args) catch {
+        u => return cli.report(u),
+    }
+    let common = match cmd {
+        .Attach { common, .. } => common.clone(),
+        .State { common, .. } => common.clone(),
+        .Prompt { common, .. } => common.clone(),
+        .Check { common } => common.clone(),
+    }
+    let loaded = try load_config(common)
+    let (cfg, path) = match loaded {
+        .Ok(v) => v,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("paraclet: ${e.msg}")
+            return 1
+        },
+    }
+    if cmd is .Check { .. } {
+        return paraclet.check.run(cfg, path)
+    }
+    let opts = paraclet.app.Options { no_redact: common.no_redact, targets: common.target.clone(), color: color_wanted(), journal: cfg.journal.path.clone() }
+    match cmd {
+        .Attach { run, .. } => {
+            opts.dry_run = run.dry_run
+            opts.web = !run.no_web && cfg.web.enabled
+            opts.events = run.events
+            if !run.journal.is_empty() {
+                opts.journal = run.journal.clone()
+            }
+            if run.port > 0 {
+                cfg.web.port = run.port
+            }
+        },
+        .State { wait, .. } => {
+            opts.mode = paraclet.app.Mode.State
+            opts.settle_ms = (std.num.max(wait.settle, 0.0) * 1000.0).to_u64()
+        },
+        .Prompt { wait, .. } => {
+            opts.mode = paraclet.app.Mode.Prompt
+            opts.settle_ms = (std.num.max(wait.settle, 0.0) * 1000.0).to_u64()
+        },
+        .Check { .. } => {},
+    }
+    if cfg.web.port == 0 || cfg.web.port > 65535 {
+        std.sys.Stdio.eprintln("paraclet: port web invalide : ${cfg.web.port}")
+        return 1
+    }
+    let key = if opts.mode == paraclet.app.Mode.Attach && !opts.dry_run { api_key(cfg) } else { "" }
+    provide { std.tasks.PoolTasks } {
+        paraclet.app.run(cfg, opts, key)
+    }
 }

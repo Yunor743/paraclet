@@ -83,25 +83,28 @@ priv fn format_temperature(t: f64) -> str {
 
 /// Chaîne entre guillemets pour un fichier de configuration curl.
 pub fn curl_quote(s: str) -> str {
-    let out = "\""
+    // Travail sur les octets : seuls des échappements ASCII sont ajoutés, le
+    // texte UTF-8 passe tel quel (un découpage par octet couperait ses caractères).
+    let out = std.bytes.Bytes.with_capacity(s.len() + 16)
+    out.push_byte('"')
     for i in 0..s.len() {
         let c = s.byte(i)
         if c == '\\' {
-            out.push("\\\\")
+            out.push_str("\\\\")
         } else if c == '"' {
-            out.push("\\\"")
+            out.push_str("\\\"")
         } else if c == '\n' {
-            out.push("\\n")
+            out.push_str("\\n")
         } else if c == '\r' {
-            out.push("\\r")
+            out.push_str("\\r")
         } else if c == '\t' {
-            out.push("\\t")
+            out.push_str("\\t")
         } else {
-            out.push(paraclet.util.sub(s, i, i + 1))
+            out.push_byte(c)
         }
     }
-    out.push("\"")
-    out
+    out.push_byte('"')
+    out.to_str() ?? "\"\""
 }
 
 /// Marqueur ajouté par curl après le corps : statut HTTP et `Retry-After`.

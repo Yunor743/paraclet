@@ -1,0 +1,334 @@
+/// Boucle principale : trois tâches parallèles (collecteur tmux, appels au
+/// modèle, serveur web) et une boucle qui reçoit leurs événements, suit le
+/// focus, déclenche les analyses et publie l'état.
+namespace paraclet.app
+
+/// Tâche web : sert l'interface si la socket d'écoute a pu être ouverte.
+priv fn web_task(listener: Option<std.os.Fd>, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Clock } {
+    if listener is .Some(l) {
+        paraclet.web.serve(l, bind, port, state, stop)
+    }
+}
+
+/// Ouvre la socket d'écoute de l'interface web, ou `.None` (avec un message).
+priv fn open_listener(cfg: paraclet.config.WebConfig, enabled: bool) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Stdio } {
+    if !enabled {
+        return .None
+    }
+    let addr = std.sys.SocketAddr.parse_ip(cfg.bind, cfg.port.to_u16()) catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("paraclet: attention : adresse web invalide « ${cfg.bind} » : interface désactivée")
+            return .None
+        },
+    }
+    match try std.sys.Net.listen(addr, std.sys.ListenOptions {}) {
+        .Ok(fd) => .Some(fd),
+        .Err(e) => {
+            std.sys.Stdio.eprintln("paraclet: attention : impossible d'écouter sur ${cfg.bind}:${cfg.port} (${e.kind}) : interface web désactivée")
+            .None
+        },
+    }
+}
+
+/// Construit l'application et lance la boucle. Renvoie le code de sortie.
+pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs { std.tasks.Tasks, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Signals } {
+    let tmux = paraclet.tmux.Tmux.new(cfg.tmux.socket_name, cfg.tmux.socket_path)
+    let version = tmux.version() catch {
+        paraclet.tmux.TmuxError { msg } => {
+            std.sys.Stdio.eprintln("paraclet: $msg")
+            return 1
+        },
+    }
+    if version.0 < paraclet.tmux.MIN_MAJOR || (version.0 == paraclet.tmux.MIN_MAJOR && version.1 < paraclet.tmux.MIN_MINOR) {
+        std.sys.Stdio.eprintln("paraclet: tmux ${version.0}.${version.1} est trop ancien : tmux 3.2 ou plus récent est requis")
+        return 1
+    }
+    let redactor = paraclet.redact.Redactor.new(cfg.redact, cfg.redact.enabled && !opts.no_redact) catch {
+        paraclet.redact.BadPattern { name, why } => {
+            std.sys.Stdio.eprintln("paraclet: motif de redaction « $name » refusé : $why")
+            return 1
+        },
+    }
+    let engine = paraclet.trigger.Engine.new(cfg.trigger) catch {
+        paraclet.trigger.BadPattern { pattern, why } => {
+            std.sys.Stdio.eprintln("paraclet: motif notable « $pattern » refusé : $why")
+            return 1
+        },
+    }
+    let prompt_re: Option<regex.Matcher> = .None
+    if !cfg.state.prompt_regex.is_empty() {
+        prompt_re = .Some(regex.Matcher.compile(cfg.state.prompt_regex, regex.CompileOptions { budget: .Runtime }) catch {
+            regex.Refused { why, .. } => {
+                std.sys.Stdio.eprintln("paraclet: [state] prompt_regex refusée : $why")
+                return 1
+            },
+        })
+    }
+    let system_prompt = paraclet.llm.ADVISOR_SYSTEM_PROMPT
+    if !cfg.llm.system_prompt_path.is_empty() {
+        system_prompt = std.sys.Fs.read_text(cfg.llm.system_prompt_path) catch {
+            _ => {
+                std.sys.Stdio.eprintln("paraclet: prompt système illisible : ${cfg.llm.system_prompt_path}")
+                return 1
+            },
+        }
+    }
+    let a = App {
+        cfg: cfg.clone(),
+        opts: opts.clone(),
+        tmux: tmux.clone(),
+        redactor,
+        engine,
+        prompt_re,
+        system_prompt,
+        api_key: api_key.clone(),
+        printer: paraclet.output.Printer.new(opts.color),
+        timeline: paraclet.focus.Timeline.new(cfg.focus.timeline_entries),
+    }
+    a.tz_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
+    a.started_ms = wall_ms()
+    a.reload_engagement()
+    if !cfg.context.engagement_path.is_empty() && a.engagement.is_empty() {
+        a.warn("fichier d'engagement absent ou vide : ${cfg.context.engagement_path}")
+    }
+    if !a.redactor.enabled() {
+        std.sys.Stdio.eprintln("paraclet: attention : redaction désactivée, les secrets visibles dans tmux partiront en clair vers ${host_of(cfg.llm.base_url)}")
+    }
+    let listener = open_listener(cfg.web, opts.web && opts.mode == Mode.Attach)
+    let web_on = listener is .Some(_)
+    if opts.mode == Mode.Attach {
+        let web_line = if web_on { "interface http://${cfg.web.bind}:${cfg.web.port}" } else { "sans interface web" }
+        let llm_line = if opts.dry_run { "à blanc (aucun appel au modèle)" } else { "modèle ${cfg.llm.model} sur ${host_of(cfg.llm.base_url)}" }
+        std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION} : tmux ${version.0}.${version.1} (${tmux.describe()}), $llm_line, $web_line")
+    }
+    let code: u8 = 0
+    let orders = std.sync.Channel.new<paraclet.tmux.Order>(0)
+    let tevents = std.sync.Channel.new<paraclet.tmux.Event>(0)
+    let jobs = std.sync.Channel.new<paraclet.llm.Job>(0)
+    let outcomes = std.sync.Channel.new<paraclet.llm.Outcome>(0)
+    let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState {})
+    let stop = std.sync.Atomic.new(false)
+    let bind = cfg.web.bind.clone()
+    let port = cfg.web.port
+    let read_only = cfg.tmux.read_only_client
+    scope {
+        let collector = fork { paraclet.tmux.run_collector(tmux, read_only, orders, tevents) }
+        let worker = fork { paraclet.llm.run_worker(jobs, outcomes, stop) }
+        let web = fork { web_task(listener, bind, port, web_state, stop) }
+        code = main_loop(mut a, orders, tevents, jobs, outcomes, web_state)
+        stop.store(true, std.sync.Ordering.Relaxed)
+        let _ = orders.send(paraclet.tmux.Order.Stop)
+        jobs.close()
+        web.cancel()
+        collector.join_ok()
+        worker.join_ok()
+    }
+    match move listener {
+        .Some(fd) => std.sys.Net.close_quiet(move fd),
+        .None => {},
+    }
+    std.sync.Shared.release_mutex(move web_state)
+    orders.release()
+    tevents.release()
+    jobs.release()
+    outcomes.release()
+    code
+}
+
+/// Une notification tmux.
+priv fn App.on_tmux(mut a: App, ev: paraclet.tmux.Event, now: u64, mut sync_after: u64) needs { std.sys.Clock, std.sys.Stdio } {
+    match ev {
+        .Up { session } => a.on_up(session),
+        .Down { session, reason } => a.on_down(session, reason),
+        .Notif { session, notif } => {
+            if a.opts.events {
+                let detail = match notif {
+                    .Output { pane, data } => " $pane (${data.len()} octets)",
+                    .Other { args, .. } => " $args",
+                    _ => "",
+                }
+                std.sys.Stdio.eprintln("[$session] ${notif.name()}$detail")
+            }
+            match notif {
+                .Output { pane, data } => a.on_output(session, pane, data),
+                .SessionsChanged => { a.need_reconcile = true },
+                .SessionChanged { .. } => { a.need_reconcile = true },
+                .SessionRenamed { .. } => { a.need_reconcile = true },
+                .SessionWindowChanged { .. } => {
+                    a.need_focus = true
+                    a.need_sync = true
+                },
+                .WindowPaneChanged { .. } => {
+                    a.need_focus = true
+                    a.need_sync = true
+                },
+                .ClientSessionChanged { .. } => { a.need_focus = true },
+                .ClientDetached { .. } => { a.need_focus = true },
+                .Exit { .. } => {},
+                .Pause { .. } => {},
+                .Continue { .. } => {},
+                .Message { .. } => {},
+                _ => {
+                    // Fenêtres ajoutées, fermées, renommées, disposition modifiée :
+                    // on relit les panes, après un court délai qui regroupe les rafales.
+                    a.need_sync = true
+                    sync_after = now + 300
+                },
+            }
+        },
+    }
+}
+
+priv fn App.publish(mut a: App, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) needs { std.sys.Clock } {
+    a.rev += 1
+    let json = a.snapshot(a.rev, wall_ms())
+    let rev = a.rev
+    std.sync.Shared.with_mutex(web_state) { mut s =>
+        s.rev = rev
+        s.json = json.clone()
+    }
+    a.dirty = false
+}
+
+priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("paraclet: signaux indisponibles ($kind)")
+            return 1
+        },
+    }
+    let start = mono_ms()
+    let reconcile_ms = std.num.max((a.cfg.tmux.reconcile_secs * 1000.0).to_u64(), 1000)
+    let focus_ms = std.num.max((a.cfg.focus.poll_secs * 1000.0).to_u64(), 250)
+    let next_reconcile = start + reconcile_ms
+    let next_focus: u64 = 0
+    let next_engagement = start + 2000
+    let next_publish: u64 = 0
+    let sync_after: u64 = 0
+    let seen_requests: u64 = 0
+    let settle_at = start + a.opts.settle_ms
+    let code: u8 = 0
+    a.reconcile(orders)
+    loop {
+        match tevents.recv_timeout(100_000_000) {
+            .Ok(ev) => {
+                a.on_tmux(ev, mono_ms(), mut sync_after)
+                // Rafale : on vide ce qui attend déjà, sans dormir.
+                let burst: u64 = 0
+                while burst < 512 {
+                    match tevents.try_recv() {
+                        .Ok(more) => a.on_tmux(more, mono_ms(), mut sync_after),
+                        .Err(_) => break,
+                    }
+                    burst += 1
+                }
+            },
+            .Err(_) => {},
+        }
+        loop {
+            match outcomes.try_recv() {
+                .Ok(o) => a.on_outcome(o),
+                .Err(_) => break,
+            }
+        }
+        let now = mono_ms()
+        let sig = std.sys.Signals.try_recv(signals) ?? .None
+        if sig is .Some(_) {
+            if a.opts.mode == Mode.Attach {
+                std.sys.Stdio.eprintln("paraclet: arrêt")
+            }
+            break
+        }
+        if a.need_reconcile || now >= next_reconcile {
+            a.reconcile(orders)
+            next_reconcile = now + reconcile_ms
+        }
+        if a.need_sync && now >= sync_after {
+            a.sync_panes()
+        }
+        if a.need_focus || now >= next_focus {
+            a.poll_focus()
+            next_focus = now + focus_ms
+        }
+        if now >= next_engagement {
+            a.reload_engagement()
+            next_engagement = now + 2000
+        }
+        let requests = std.sync.Shared.with_mutex(web_state) { mut s => s.analyze_requests }
+        if requests > seen_requests {
+            seen_requests = requests
+            a.engine.request_manual()
+            a.push_log("Analyse demandée depuis l’interface.", false)
+        }
+        match a.opts.mode {
+            .Attach => {
+                if a.engine.poll(now, a.busy) is .Some(t) {
+                    a.fire(t, jobs)
+                }
+            },
+            .State => {
+                if now >= settle_at {
+                    a.dump_state()
+                    break
+                }
+            },
+            .Prompt => {
+                if now >= settle_at {
+                    code = a.print_prompt()
+                    break
+                }
+            },
+        }
+        if a.dirty && now >= next_publish {
+            a.publish(web_state)
+            next_publish = now + 250
+        }
+    }
+    let _ = try std.sys.Signals.close(move signals)
+    code
+}
+
+/// `paraclet state` : l'état reconstruit de chaque pane.
+pub fn App.dump_state(mut a: App) needs { std.sys.Stdio, std.sys.Clock } {
+    let focus = a.engine.focus_pane()
+    let out = "paraclet ${paraclet.VERSION} : ${a.panes.len()} pane(s) observé(s) sur ${a.sessions.len()} session(s), ${a.tmux.describe()}\n"
+    if focus.is_empty() {
+        out.push("aucun client humain attaché\n")
+    }
+    for p in a.panes {
+        let mark = if p.meta.id == focus { " [regardé]" } else { "" }
+        let detect = if p.tracker.osc133_seen() { "osc133" } else { "regex" }
+        out.push("\n${p.meta.id} ${p.meta.label()}$mark — ${p.meta.command} — ${p.meta.path}\n")
+        out.push("   détection : $detect, ${p.tracker.archive_len()} ligne(s) archivée(s)${if p.tracker.alternate() || p.meta.alternate { ", écran alternatif" } else { "" }}\n")
+        if p.tracker.running_cmd() is .Some(r) {
+            out.push("   en cours : $r\n")
+        }
+        for c in last_commands(p.commands, 5) {
+            let code = match c.exit_code {
+                .Some(e) => "code $e",
+                .None => "code ?",
+            }
+            out.push("   ${a.clock(c.started_ms)} $code — ${c.cmd}\n")
+        }
+        for l in paraclet.util.last_n(p.tracker.tail(3), 3) {
+            out.push("   | $l\n")
+        }
+    }
+    emit(out)
+}
+
+/// `paraclet prompt` : ce qui serait envoyé au modèle pour le pane regardé.
+pub fn App.print_prompt(mut a: App) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    let focus = a.engine.focus_pane()
+    if focus.is_empty() {
+        std.sys.Stdio.eprintln("paraclet: aucun client humain attaché : le contexte sera sans terminal regardé")
+    }
+    let t = paraclet.trigger.Trigger { kind: .Manual, pane: focus }
+    let built = paraclet.context.build(a.context_input(t), a.cfg.context.token_budget)
+    built.text = a.redactor.mask_known(built.text)
+    emit("--- prompt système ---\n${a.system_prompt}\n--- message (environ ${built.approx_tokens()} tokens, empreinte ${built.hash}) ---\n${built.text}")
+    if a.redactor.secrets_seen() > 0 {
+        std.sys.Stdio.eprintln("paraclet: ${a.redactor.secrets_seen()} secret(s) masqué(s)")
+    }
+    0
+}

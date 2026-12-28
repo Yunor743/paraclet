@@ -1,0 +1,20 @@
+namespace paraclet.util
+
+test "find positions are absolute" {
+    assert find("abc```def```", "```", 0) == .Some(3)
+    assert find("abc```def```", "```", 4) == .Some(9)
+    assert find("été```x", "```", 2) == .Some(5)
+    assert find("abc", "z", 0) is .None
+    assert find("abc", "a", 5) is .None
+}
+
+test "owned slices and clipping" {
+    assert sub("hello", 1, 3) == "el"
+    assert from("hello", 3) == "lo"
+    assert clip("ééé", 3) == "é"
+    assert strip_prefix("--port=1", "--port=") == .Some("1")
+    assert last_n(["a", "b", "c"], 2) == ["b", "c"]
+    assert json_str("a\"b\n") == "\"a\\\"b\\n\""
+    assert hex64(255) == "00000000000000ff"
+    assert fnv1a_hex("") == "cbf29ce484222325"
+}

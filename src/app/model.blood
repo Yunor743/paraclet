@@ -1,0 +1,116 @@
+/// État de l'application : panes observés, sessions, analyses, fil de veille.
+namespace paraclet.app
+
+/// Une commande détectée, archivée dans l'historique du pane.
+pub struct CmdRecord {
+    cmd: str
+    started_ms: i64
+    ended_ms: i64
+    exit_code: Option<i64>
+    output: str
+    source: str
+}
+
+pub struct PaneState {
+    meta: paraclet.pane.Meta
+    tracker: paraclet.pane.Tracker
+    commands: Vec<CmdRecord> = []
+    /// Horodatage mur de la dernière sortie (ms).
+    last_output_ms: i64 = 0
+}
+
+/// Une session observée et son client de contrôle.
+pub struct SessionState {
+    id: str
+    name: str
+    /// Un client de contrôle est demandé ou actif.
+    attached: bool = false
+    /// Prochaine tentative d'attachement (horloge monotone, ms).
+    next_attempt: u64 = 0
+    delay_ms: u64
+    up_since: u64 = 0
+}
+
+/// Une consultation du modèle.
+pub struct Analysis {
+    id: u64
+    trigger: str
+    pane: str
+    label: str
+    at_ms: i64
+    merged: u64
+    /// `streaming`, `done`, `skipped`, `error` ou `dry-run`.
+    status: str
+    text: str = ""
+    advice: str = ""
+    error: str = ""
+    finding_ids: Vec<u64> = []
+    tokens: u64 = 0
+    hash: str = ""
+    /// Contexte envoyé (redacté), conservé seulement pour le journal.
+    context: str = ""
+}
+
+/// Ligne du fil de veille (colonne de droite de l'interface).
+pub struct LogLine {
+    at_ms: i64
+    text: str
+    warn: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Mode {
+    Attach
+    State
+    Prompt
+}
+
+/// Options de lancement (ligne de commande).
+pub struct Options {
+    mode: Mode = Mode.Attach
+    dry_run: bool = false
+    no_redact: bool = false
+    web: bool = true
+    events: bool = false
+    color: bool = false
+    settle_ms: u64 = 1500
+    targets: Vec<str> = []
+    journal: str = ""
+}
+
+/// `HH:MM:SS` d'un horodatage mur (ms), avec le décalage horaire local (s).
+pub fn hms(wall_ms: i64, offset_secs: i64) -> str {
+    let secs = wall_ms / 1000 + offset_secs
+    let day = ((secs % 86400) + 86400) % 86400
+    let d = day.to_u64()
+    "${paraclet.util.two(d / 3600)}:${paraclet.util.two((d % 3600) / 60)}:${paraclet.util.two(d % 60)}"
+}
+
+/// Résumé d'une ligne pour le fil de veille : la première rubrique utile.
+pub fn summary_line(advice: str) -> str {
+    for line in advice.lines() {
+        let t = line.trim()
+        for label in ["CONTEXTE:", "CONTEXTE :"] {
+            if t.starts_with(label) {
+                return paraclet.util.clip(paraclet.util.from(t, label.len()).trim(), 160)
+            }
+        }
+    }
+    let first = advice.trim()
+    if paraclet.util.find(first, "\n", 0) is .Some(i) {
+        return paraclet.util.clip(paraclet.util.sub(first, 0, i), 160)
+    }
+    paraclet.util.clip(first, 160)
+}
+
+/// La ligne ATTENTION, si le conseil en contient une.
+pub fn warning_line(advice: str) -> str {
+    for line in advice.lines() {
+        let t = line.trim()
+        if t.starts_with("ATTENTION") {
+            let rest = if paraclet.util.find(t, ":", 0) is .Some(c) { paraclet.util.from(t, c + 1).trim() } else { "" }
+            return paraclet.util.clip(rest, 160)
+        }
+    }
+    ""
+}

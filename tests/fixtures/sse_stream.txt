@@ -1,0 +1,44 @@
+data: {"choices":[{"delta":{"role":"assistant"}}]}
+
+data: {"choices":[{"delta":{"content":"CONTEXTE: l'humain énumère l"}}]}
+
+data: {"choices":[{"delta":{"content":"e service FTP de 10.10.11.42.\n"}}]}
+
+data: {"choices":[{"delta":{"content":"HYPOTHÈSE: vsftpd 3.0.3 accepte"}}]}
+
+data: {"choices":[{"delta":{"content":" peut-être la connexion anonyme.\n"}}]}
+
+data: {"choices":[{"delta":{"content":"PROCHAINE"}}]}
+
+data: {"choices":[{"delta":{"content":"S ÉTAPES:\n"}}]}
+
+data: {"choices":[{"delta":{"content":"1. Tester l'accès anonyme —"}}]}
+
+data: {"choices":[{"delta":{"content":" `ftp anonymous@10.10.11.42`\n"}}]}
+
+data: {"choices":[{"delta":{"content":"2. Lister les partages — `nxc ft"}}]}
+
+data: {"choices":[{"delta":{"content":"p 10.10.11.42 -u anonymous -p ''`\n"}}]}
+
+data: {"choices":[{"delta":{"content":"ATTENTION: 10.10.12.7 n"}}]}
+
+data: {"choices":[{"delta":{"content":"'est pas dans le scope.\n"}}]}
+
+data: {"choices":[{"delta":{"content":""}}]}
+
+data: {"choices":[{"delta":{"content":"\n"}}]}
+
+data: {"choices":[{"delta":{"content":"```pa"}}]}
+
+data: {"choices":[{"delta":{"content":"raclet\n"}}]}
+
+data: {"choices":[{"delta":{"content":"{\"phase\": \"énum\", \"constats\": [{\"titre\": \"vsftpd 3.0.3 exposé\", \"gravite\": \"moyenne\", \"cible\": \""}}]}
+
+data: {"choices":[{"delta":{"content":"10.10.11.42:21\", \"preuve\": \"21/tcp open ftp vsftpd 3.0.3\", \"action\": \"tester l'accès anonyme\"}]}\n"}}]}
+
+data: {"choices":[{"delta":{"content":"`"}}]}
+
+data: {"choices":[{"delta":{"content":"``\n"}}]}
+
+data: [DONE]
+

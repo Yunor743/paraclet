@@ -70,3 +70,15 @@ test "user patterns and disable" {
     let off = Redactor.new(cfg, false)?
     assert off.redact("PASS=x123456") == "PASS=x123456"
 }
+
+test "known values are masked even when split from their pattern" {
+    let r = red()?
+    let a = r.redact("export DB_PASSWORD=hunter2")
+    assert a == "export DB_PASSWORD=<SECRET_1>"
+    // Ligne repliée : le motif `PASSWORD=` est coupé, la valeur reste reconnue.
+    assert r.redact("ORD=hunter2 echo x; export DB_PASSWO") == "ORD=<SECRET_1> echo x; export DB_PASSWO"
+    // Les valeurs trop courtes ne sont pas remplacées partout.
+    let s = r.redact("PASS=abc")
+    assert r.redact("abc def") == "abc def"
+    assert s == "PASS=<SECRET_2>"
+}

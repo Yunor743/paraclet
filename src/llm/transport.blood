@@ -150,3 +150,33 @@ pub fn chat(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> (
         }
     }
 }
+
+/// `GET {base}/models` : vérifie l'accès au serveur sans consommer de tokens.
+/// Renvoie le statut HTTP et le début du corps.
+pub fn probe_models(base_url: str, api_key: str, curl: str, connect_timeout_secs: u64) -> (u64, str) needs { std.sys.Process } fails { LlmError } {
+    let b = base_url.trim()
+    while b.ends_with("/") {
+        b = paraclet.util.sub(b, 0, b.len() - 1)
+    }
+    let lines: Vec<str> = ["url = ${curl_quote("$b/models")}", "silent", "show-error", "connect-timeout = ${std.num.max(connect_timeout_secs, 1)}", "max-time = 20"]
+    if !api_key.is_empty() {
+        lines.push("header = ${curl_quote("Authorization: Bearer $api_key")}")
+    }
+    lines.push("write-out = ${curl_quote("${STATUS_MARKER}%{http_code} \n")}")
+    let cmd = std.sys.command(curl)
+    std.sys.arg(mut cmd, "--config")
+    std.sys.arg(mut cmd, "-")
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }) catch {
+        std.sys.IoError { kind, .. } => fail LlmError { msg: "impossible de lancer « $curl » : $kind" },
+    }
+    let _ = try child.write_all(std.bytes.of_str("${std.text.join(lines, "\n")}\n"))
+    child.close_stdin()
+    let out = std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { kind, .. } => fail LlmError { msg: "curl : $kind" },
+    }
+    let t = split_trailer(out.stdout)
+    if t.status == 0 {
+        fail LlmError { msg: "pas de réponse : ${paraclet.util.clip(out.stderr.trim(), 200)}" }
+    }
+    (t.status, paraclet.util.clip(t.body.trim(), 200))
+}

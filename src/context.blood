@@ -261,6 +261,9 @@ pub fn build(input: Input, token_budget: u64) -> Built {
     for a in input.history {
         history.push("## ${a.at} [${a.trigger} ${a.pane}]\n${a.text.trim()}\n\n")
     }
+    if input.history.is_empty() {
+        history.push("\n")
+    }
 
     // 6. Constats connus
     let known = "# 6. Constats déjà connus\n"
