@@ -1,36 +1,36 @@
-/// Boucle principale : trois tâches parallèles (collecteur tmux, appels au
-/// modèle, serveur web) et une boucle qui reçoit leurs événements, suit le
-/// focus, déclenche les analyses et publie l'état.
+/// Main loop: three parallel tasks (tmux collector, model calls, web server)
+/// and one loop that receives their events, follows the focus, fires the
+/// analyses and publishes the state.
 namespace paraclet.app
 
-/// Tâche web : sert l'interface si la socket d'écoute a pu être ouverte.
+/// Web task: serves the UI if the listening socket could be opened.
 priv fn web_task(listener: Option<std.os.Fd>, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Clock } {
     if listener is .Some(l) {
         paraclet.web.serve(l, bind, port, state, stop)
     }
 }
 
-/// Ouvre la socket d'écoute de l'interface web, ou `.None` (avec un message).
+/// Opens the web UI's listening socket, or `.None` (with a message).
 priv fn open_listener(cfg: paraclet.config.WebConfig, enabled: bool) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Stdio } {
     if !enabled {
         return .None
     }
     let addr = std.sys.SocketAddr.parse_ip(cfg.bind, cfg.port.to_u16()) catch {
         std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("paraclet: attention : adresse web invalide « ${cfg.bind} » : interface désactivée")
+            std.sys.Stdio.eprintln("paraclet: warning: invalid web address \"${cfg.bind}\", the web UI is off")
             return .None
         },
     }
     match try std.sys.Net.listen(addr, std.sys.ListenOptions {}) {
         .Ok(fd) => .Some(fd),
         .Err(e) => {
-            std.sys.Stdio.eprintln("paraclet: attention : impossible d'écouter sur ${cfg.bind}:${cfg.port} (${e.kind}) : interface web désactivée")
+            std.sys.Stdio.eprintln("paraclet: warning: cannot listen on ${cfg.bind}:${cfg.port} (${e.kind}), the web UI is off")
             .None
         },
     }
 }
 
-/// Construit l'application et lance la boucle. Renvoie le code de sortie.
+/// Builds the application and runs the loop. Returns the exit code.
 pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs { std.tasks.Tasks, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Signals } {
     let tmux = paraclet.tmux.Tmux.new(cfg.tmux.socket_name, cfg.tmux.socket_path)
     let version = tmux.version() catch {
@@ -40,18 +40,18 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
         },
     }
     if version.0 < paraclet.tmux.MIN_MAJOR || (version.0 == paraclet.tmux.MIN_MAJOR && version.1 < paraclet.tmux.MIN_MINOR) {
-        std.sys.Stdio.eprintln("paraclet: tmux ${version.0}.${version.1} est trop ancien : tmux 3.2 ou plus récent est requis")
+        std.sys.Stdio.eprintln("paraclet: tmux ${version.0}.${version.1} is too old, tmux 3.2 or newer is required")
         return 1
     }
     let redactor = paraclet.redact.Redactor.new(cfg.redact, cfg.redact.enabled && !opts.no_redact) catch {
         paraclet.redact.BadPattern { name, why } => {
-            std.sys.Stdio.eprintln("paraclet: motif de redaction « $name » refusé : $why")
+            std.sys.Stdio.eprintln("paraclet: redaction pattern \"$name\" rejected: $why")
             return 1
         },
     }
     let engine = paraclet.trigger.Engine.new(cfg.trigger) catch {
         paraclet.trigger.BadPattern { pattern, why } => {
-            std.sys.Stdio.eprintln("paraclet: motif notable « $pattern » refusé : $why")
+            std.sys.Stdio.eprintln("paraclet: notable pattern \"$pattern\" rejected: $why")
             return 1
         },
     }
@@ -59,7 +59,7 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     if !cfg.state.prompt_regex.is_empty() {
         prompt_re = .Some(regex.Matcher.compile(cfg.state.prompt_regex, regex.CompileOptions { budget: .Runtime }) catch {
             regex.Refused { why, .. } => {
-                std.sys.Stdio.eprintln("paraclet: [state] prompt_regex refusée : $why")
+                std.sys.Stdio.eprintln("paraclet: [state] prompt_regex rejected: $why")
                 return 1
             },
         })
@@ -68,7 +68,7 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     if !cfg.llm.system_prompt_path.is_empty() {
         system_prompt = std.sys.Fs.read_text(cfg.llm.system_prompt_path) catch {
             _ => {
-                std.sys.Stdio.eprintln("paraclet: prompt système illisible : ${cfg.llm.system_prompt_path}")
+                std.sys.Stdio.eprintln("paraclet: cannot read the system prompt: ${cfg.llm.system_prompt_path}")
                 return 1
             },
         }
@@ -89,17 +89,17 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     a.started_ms = wall_ms()
     a.reload_engagement()
     if !cfg.context.engagement_path.is_empty() && !a.engagement_missing && a.engagement.trim().is_empty() {
-        a.warn("fichier d'engagement vide : ${cfg.context.engagement_path}")
+        a.warn("the engagement file is empty: ${cfg.context.engagement_path}")
     }
     if !a.redactor.enabled() {
-        std.sys.Stdio.eprintln("paraclet: attention : redaction désactivée, les secrets visibles dans tmux partiront en clair vers ${host_of(cfg.llm.base_url)}")
+        std.sys.Stdio.eprintln("paraclet: warning: redaction is off, secrets visible in tmux will be sent in clear to ${host_of(cfg.llm.base_url)}")
     }
     let listener = open_listener(cfg.web, opts.web && opts.mode == Mode.Attach)
     let web_on = listener is .Some(_)
     if opts.mode == Mode.Attach {
-        let web_line = if web_on { "interface http://${cfg.web.bind}:${cfg.web.port}" } else { "sans interface web" }
-        let llm_line = if opts.dry_run { "à blanc (aucun appel au modèle)" } else { "modèle ${cfg.llm.model} sur ${host_of(cfg.llm.base_url)}" }
-        std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION} : tmux ${version.0}.${version.1} (${tmux.describe()}), $llm_line, $web_line")
+        let web_line = if web_on { "web UI at http://${cfg.web.bind}:${cfg.web.port}" } else { "no web UI" }
+        let llm_line = if opts.dry_run { "dry run (no model calls)" } else { "model ${cfg.llm.model} on ${host_of(cfg.llm.base_url)}" }
+        std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION}: tmux ${version.0}.${version.1} (${tmux.describe()}), $llm_line, $web_line")
     }
     let code: u8 = 0
     let orders = std.sync.Channel.new<paraclet.tmux.Order>(0)
@@ -135,7 +135,7 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     code
 }
 
-/// Une notification tmux.
+/// A tmux notification.
 priv fn App.on_tmux(mut a: App, ev: paraclet.tmux.Event, now: u64, mut sync_after: u64) needs { std.sys.Clock, std.sys.Stdio } {
     match ev {
         .Up { session } => a.on_up(session),
@@ -143,7 +143,7 @@ priv fn App.on_tmux(mut a: App, ev: paraclet.tmux.Event, now: u64, mut sync_afte
         .Notif { session, notif } => {
             if a.opts.events {
                 let detail = match notif {
-                    .Output { pane, data } => " $pane (${data.len()} octets)",
+                    .Output { pane, data } => " $pane (${data.len()} bytes)",
                     .Other { args, .. } => " $args",
                     _ => "",
                 }
@@ -169,8 +169,8 @@ priv fn App.on_tmux(mut a: App, ev: paraclet.tmux.Event, now: u64, mut sync_afte
                 .Continue { .. } => {},
                 .Message { .. } => {},
                 _ => {
-                    // Fenêtres ajoutées, fermées, renommées, disposition modifiée :
-                    // on relit les panes, après un court délai qui regroupe les rafales.
+                    // Windows added, closed or renamed, layout changed: read the
+                    // panes again, after a short delay that groups bursts together.
                     a.need_sync = true
                     sync_after = now + 300
                 },
@@ -193,7 +193,7 @@ priv fn App.publish(mut a: App, web_state: view std.sync.Shared<std.sync.Mutex<p
 priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch {
         std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("paraclet: signaux indisponibles ($kind)")
+            std.sys.Stdio.eprintln("paraclet: signals are not available ($kind)")
             return 1
         },
     }
@@ -213,7 +213,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         match tevents.recv_timeout(100_000_000) {
             .Ok(ev) => {
                 a.on_tmux(ev, mono_ms(), mut sync_after)
-                // Rafale : on vide ce qui attend déjà, sans dormir.
+                // Burst: drain what is already waiting, without sleeping.
                 let burst: u64 = 0
                 while burst < 512 {
                     match tevents.try_recv() {
@@ -235,7 +235,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         let sig = std.sys.Signals.try_recv(signals) ?? .None
         if sig is .Some(_) {
             if a.opts.mode == Mode.Attach {
-                std.sys.Stdio.eprintln("paraclet: arrêt")
+                std.sys.Stdio.eprintln("paraclet: stopping")
             }
             break
         }
@@ -258,7 +258,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         if requests > seen_requests {
             seen_requests = requests
             a.engine.request_manual()
-            a.push_log("Analyse demandée depuis l’interface.", false)
+            a.push_log("Analysis requested from the web UI.", false)
         }
         match a.opts.mode {
             .Attach => {
@@ -284,32 +284,32 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             next_publish = now + 250
         }
     }
-    // Fermeture en fin de programme : un échec ici n'a plus de conséquence.
+    // Closing at the very end: a failure here no longer matters.
     let _ = try std.sys.Signals.close(move signals)
     code
 }
 
-/// `paraclet state` : l'état reconstruit de chaque pane.
+/// `paraclet state`: the rebuilt state of each pane.
 pub fn App.dump_state(mut a: App) needs { std.sys.Stdio } {
     let focus = a.engine.focus_pane()
-    let out = "paraclet ${paraclet.VERSION} : ${a.panes.len()} pane(s) observé(s) sur ${a.sessions.len()} session(s), ${a.tmux.describe()}\n"
+    let out = "paraclet ${paraclet.VERSION}: ${a.panes.len()} pane(s) watched in ${a.sessions.len()} session(s), ${a.tmux.describe()}\n"
     if focus.is_empty() {
-        out.push("aucun client humain attaché\n")
+        out.push("no human client attached\n")
     }
     for p in a.panes {
-        let mark = if p.meta.id == focus { " [regardé]" } else { "" }
+        let mark = if p.meta.id == focus { " [watched]" } else { "" }
         let detect = if p.tracker.osc133_seen() { "osc133" } else { "regex" }
-        out.push("\n${p.meta.id} ${p.meta.label()}$mark — ${p.meta.command} — ${p.meta.path}\n")
-        out.push("   détection : $detect, ${p.tracker.archive_len()} ligne(s) archivée(s)${if p.tracker.alternate() || p.meta.alternate { ", écran alternatif" } else { "" }}\n")
+        out.push("\n${p.meta.id} ${p.meta.label()}$mark · ${p.meta.command} · ${p.meta.path}\n")
+        out.push("   detection: $detect, ${p.tracker.archive_len()} archived line(s)${if p.tracker.alternate() || p.meta.alternate { ", alternate screen" } else { "" }}\n")
         if p.tracker.running_cmd() is .Some(r) {
-            out.push("   en cours : $r\n")
+            out.push("   running: $r\n")
         }
         for c in last_commands(p.commands, 5) {
             let code = match c.exit_code {
-                .Some(e) => "code $e",
-                .None => "code ?",
+                .Some(e) => "exit $e",
+                .None => "exit ?",
             }
-            out.push("   ${a.clock(c.started_ms)} $code — ${c.cmd}\n")
+            out.push("   ${a.clock(c.started_ms)} $code · ${c.cmd}\n")
         }
         for l in paraclet.util.last_n(p.tracker.tail(3), 3) {
             out.push("   | $l\n")
@@ -318,18 +318,18 @@ pub fn App.dump_state(mut a: App) needs { std.sys.Stdio } {
     emit(out)
 }
 
-/// `paraclet prompt` : ce qui serait envoyé au modèle pour le pane regardé.
+/// `paraclet prompt`: what would be sent to the model for the watched pane.
 pub fn App.print_prompt(mut a: App) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Process } {
     let focus = a.engine.focus_pane()
     if focus.is_empty() {
-        std.sys.Stdio.eprintln("paraclet: aucun client humain attaché : le contexte sera sans terminal regardé")
+        std.sys.Stdio.eprintln("paraclet: no human client attached, the context will have no watched terminal")
     }
     let t = paraclet.trigger.Trigger { kind: .Manual, pane: focus }
     let built = paraclet.context.build(a.context_input(t), a.cfg.context.token_budget)
     built.text = a.redactor.mask_known(built.text)
-    emit("--- prompt système ---\n${a.system_prompt}\n--- message (environ ${built.approx_tokens()} tokens, empreinte ${built.hash}) ---\n${built.text}")
+    emit("--- system prompt ---\n${a.system_prompt}\n--- message (about ${built.approx_tokens()} tokens, hash ${built.hash}) ---\n${built.text}")
     if a.redactor.secrets_seen() > 0 {
-        std.sys.Stdio.eprintln("paraclet: ${a.redactor.secrets_seen()} secret(s) masqué(s)")
+        std.sys.Stdio.eprintln("paraclet: ${a.redactor.secrets_seen()} secret(s) masked")
     }
     0
 }

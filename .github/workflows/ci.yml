@@ -11,24 +11,24 @@ permissions:
 
 jobs:
   nix:
-    name: Build et tests (Nix)
+    name: Build and tests (Nix)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
-      # Paquet hors ligne avec tous les tests Blood, fichiers web embarqués à jour.
+      # Offline package with every Blood test, embedded web files up to date.
       - name: nix flake check
         run: nix flake check -L
-      - name: Archive de release (binaire statique)
+      - name: Release archive (static binary)
         run: nix build .#release -L && ls -l result/
 
   e2e:
-    name: Scénario de bout en bout
+    name: End-to-end scenario
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
-      - name: Build et scénario
+      - name: Build and run the scenario
         run: |
           nix develop -c bash -euo pipefail -c '
             blood pkg fetch

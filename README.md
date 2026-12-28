@@ -1,39 +1,39 @@
 # Paraclet
 
 <p align="center">
-  <img src="docs/src/assets/paraclet.png" alt="Gravure : deux figures encapuchonnées côte à côte partagent un même halo rouge ; la seconde a une fente rouge à la place du visage" width="420">
+  <img src="docs/src/assets/paraclet-shroud.png" alt="Red stamp on black: a holy shroud bearing a bleeding face, framed by a gothic arch, with the inscription S · PARACLETVS · ORA · PRO · NOBIS above the name Paraclet" width="440">
 </p>
 
-<p align="center"><em>Celui qu'on appelle à ses côtés.</em></p>
+<p align="center"><em>The one you call to your side.</em></p>
 
-Paraclet se tient derrière toi pendant un pentest ou un CTF. Il observe ta
-session **tmux en lecture seule**, comprend ce que tu fais et, au bon moment,
-demande à un modèle de langage ce qu'un pentester expérimenté ferait ensuite.
-Ses conseils et ses constats s'affichent sur sa sortie standard et dans une
-interface web locale, sur `http://127.0.0.1:6666`. Il ne tape jamais rien à ta
-place, et il masque les secrets avant tout envoi au modèle.
+Paraclet stands behind you during a pentest or a CTF. It watches your tmux
+session **read-only**, follows what you are doing and, at the right moment,
+asks a language model what an experienced pentester would do next. Its advice
+and findings show up on its standard output and in a local web UI at
+`http://127.0.0.1:6666`. It never types anything for you, and it masks
+secrets before anything is sent to the model.
 
-## Lancer
+## Run it
 
-Avec Nix :
+With Nix:
 
 ```console
 $ nix run github:Yunor743/paraclet -- -e engagement.md
 ```
 
-Sans Nix, prends le binaire statique de la
-[dernière release](https://github.com/Yunor743/paraclet/releases), puis :
+Without Nix, grab the static binary from the
+[latest release](https://github.com/Yunor743/paraclet/releases), then:
 
 ```console
-$ ./paraclet check                  # tmux, curl, modèle : tout est prêt ?
-$ ./paraclet -e engagement.md       # dans un pane tmux, à côté de ton travail
+$ ./paraclet check                  # tmux, curl, model: is everything ready?
+$ ./paraclet -e engagement.md       # in a tmux pane, next to your work
 ```
 
-Il faut tmux ≥ 3.2, curl et un modèle compatible OpenAI. Par défaut, c'est
-Ollama en local avec `qwen2.5-coder:14b`.
+You need tmux 3.2 or newer, curl and an OpenAI-compatible model. By default
+that is Ollama running locally with `qwen2.5-coder:14b`.
 
 ## Documentation
 
-Tout le reste est sur **<https://yunor743.github.io/paraclet/>** :
-installation, configuration, marques de shell, interface web, sécurité et
-développement. Les sources de la documentation sont dans [`docs/`](docs/src).
+Everything else lives at **<https://yunor743.github.io/paraclet/>**:
+installation, configuration, shell marks, web UI, security and development.
+The sources of the documentation are in [`docs/`](docs/src).

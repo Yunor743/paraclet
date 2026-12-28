@@ -36,12 +36,12 @@ test "curl config keeps the key off the command line" {
     assert cfg.contains("url = \"http://127.0.0.1:9/v1/chat/completions\"\n")
     assert cfg.contains("header = \"Authorization: Bearer sk-test-key\"\n")
     assert cfg.contains("no-buffer\n")
-    // Le corps JSON est échappé pour curl : \n devient \\n, " devient \".
+    // The JSON body is escaped for curl: \n becomes \\n and " becomes \".
     assert cfg.contains("ligne 1\\\\n\\\\\\\"guillemets\\\\\\\" et \\\\\\\\ barre")
     assert curl_quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
     assert curl_quote("été → ❯") == "\"été → ❯\""
     let accents = curl_config(Call { url: "http://x", model: "m", messages: [Msg.system(ADVISOR_SYSTEM_PROMPT)], stream: true, temperature: 0.2, max_tokens: 1, connect_timeout_secs: 1, timeout_secs: 1 })
-    assert accents.contains("PROCHAINES ÉTAPES")
+    assert accents.contains("NEXT STEPS")
 }
 
 test "sse lines" {

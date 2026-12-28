@@ -1,32 +1,32 @@
-# Marques de shell (OSC 133)
+# Shell marks (OSC 133)
 
-Les marques **OSC 133** sont des séquences invisibles qu'un shell émet autour
-de son prompt et de chaque commande. Beaucoup de terminaux les utilisent déjà
-(navigation entre commandes, statut). Pour Paraclet, elles délimitent chaque
-commande sans ambiguïté :
+**OSC 133** marks are invisible sequences a shell prints around its prompt
+and around each command. Many terminals already use them (jumping between
+commands, showing their status). For Paraclet, they mark out each command
+with no guesswork:
 
-| Marque | Moment | Ce que Paraclet en tire |
+| Mark | When | What Paraclet gets from it |
 |---|---|---|
-| `133;A` | début du prompt | fin de la commande précédente |
-| `133;B` | fin du prompt | début du texte tapé |
-| `133;C` | la commande démarre | début de la sortie ; `cmdline_url=` donne la commande exacte |
-| `133;D;code` | la commande est finie | **code de sortie** |
+| `133;A` | prompt starts | the previous command is over |
+| `133;B` | prompt ends | where the typed text starts |
+| `133;C` | the command starts | where the output starts; `cmdline_url=` gives the exact command |
+| `133;D;code` | the command is done | the **exit code** |
 
-Elles traversent tmux sans être affichées : Paraclet les lit dans le flux brut
-de chaque pane.
+They go through tmux without being displayed: Paraclet reads them in the raw
+output of each pane.
 
 ## zsh
 
-À la fin de `~/.zshrc` (après la définition de ton prompt) :
+At the end of `~/.zshrc` (after your prompt is set):
 
 ```zsh
-# Marques OSC 133 pour Paraclet.
+# OSC 133 marks for Paraclet.
 _paraclet_precmd() {
   local ret=$?
   print -n "\e]133;D;${ret}\a\e]133;A\a"
 }
 _paraclet_preexec() {
-  # La commande exacte, encodée pour cmdline_url.
+  # The exact command, encoded for cmdline_url.
   local c=${1//\%/%25}
   c=${c//;/%3B}
   c=${c//$'\n'/%0A}
@@ -40,17 +40,17 @@ add-zsh-hook preexec _paraclet_preexec
 PS1="${PS1}%{"$'\e]133;B\a'"%}"
 ```
 
-`precmd` doit lire `$?` avant toute autre commande : si d'autres hooks
-`precmd` existent, `_paraclet_precmd` doit être le premier (`add-zsh-hook`
-l'ajoute à la fin ; place ces lignes avant les autres hooks, ou ajoute-le avec
-`precmd_functions=(_paraclet_precmd $precmd_functions)`).
+`precmd` has to read `$?` before any other command runs. If you have other
+`precmd` hooks, `_paraclet_precmd` must come first: `add-zsh-hook` appends it
+at the end, so either put these lines before your other hooks, or add it with
+`precmd_functions=(_paraclet_precmd $precmd_functions)`.
 
 ## bash
 
-À la fin de `~/.bashrc` :
+At the end of `~/.bashrc`:
 
 ```bash
-# Marques OSC 133 pour Paraclet.
+# OSC 133 marks for Paraclet.
 _paraclet_prompt() {
   local ret=$?
   printf '\e]133;D;%s\a\e]133;A\a' "$ret"
@@ -60,34 +60,33 @@ PS1="${PS1}"'\[\e]133;B\a\]'
 PS0=$'\e]133;C\a'
 ```
 
-`_paraclet_prompt` est placée **en tête** de `PROMPT_COMMAND` pour lire le
-code de sortie avant qu'une autre commande ne l'écrase. bash ne fournit pas la
-commande à `PS0` : Paraclet la reconstitue depuis le texte tapé après la
-marque B.
+`_paraclet_prompt` goes **first** in `PROMPT_COMMAND` so it reads the exit
+code before another command overwrites it. bash doesn't hand the command to
+`PS0`, so Paraclet rebuilds it from the text typed after the B mark.
 
-Ces deux extraits sont vérifiés avec zsh 5.9 et bash 5.3.
+Both snippets were tested with zsh 5.9 and bash 5.3.
 
-## Vérifier
+## Check that it works
 
-Dans un pane, tape une ou deux commandes, puis :
+In a pane, type a command or two, then:
 
 ```console
 $ paraclet state --settle 3
-%3 audit:recon [regardé] — zsh — /home/op
-   détection : osc133, 120 ligne(s) archivée(s)
-   14:01:58 code 2 — ls /nonexistent
-   14:02:04 code 0 — echo ok
+
+%3 audit:recon [watched] · zsh · /home/op
+   detection: osc133, 120 archived line(s)
+   14:01:58 exit 2 · ls /nonexistent
+   14:02:04 exit 0 · echo ok
 ```
 
-`détection : osc133` : les marques sont vues. `regex` : Paraclet utilise le
-repli par regex de prompt (les marques n'apparaissent qu'après la première
-commande lancée depuis le démarrage de Paraclet).
+`detection: osc133` means the marks are seen. `regex` means Paraclet is using
+the prompt regex fallback (marks only show up after the first command run
+since Paraclet started).
 
-## Sans marques
+## Without marks
 
-Le repli reconnaît une ligne de prompt avec
-[`prompt_regex`](configuration.md#state) : la ligne qui suit le prompt est la
-commande, la sortie court jusqu'au prompt suivant. C'est moins fiable (une
-sortie qui ressemble à un prompt trompe la détection) et le code de sortie est
-inconnu. Si ton prompt est exotique, adapte la regex ou, mieux, active les
-marques.
+The fallback recognizes a prompt line with
+[`prompt_regex`](configuration.md#state): the text after the prompt is the
+command, and the output runs until the next prompt. It is less reliable (an
+output line that looks like a prompt fools it) and the exit code is unknown.
+If your prompt is unusual, adjust the regex or, better, turn on the marks.

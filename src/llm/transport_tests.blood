@@ -1,6 +1,6 @@
 namespace paraclet.llm
 
-/// Lit une requête HTTP complète (en-têtes et corps annoncé par Content-Length).
+/// Reads a full HTTP request (headers, plus the body announced by Content-Length).
 priv fn read_request(fd: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
     loop {
@@ -23,7 +23,7 @@ priv fn read_request(fd: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys
     }
 }
 
-/// Sert les réponses dans l'ordre, une par connexion. Renvoie les requêtes reçues.
+/// Serves the responses in order, one per connection. Returns the requests it got.
 priv fn serve(listener: std.os.Fd, responses: Vec<str>) -> Vec<str> needs { std.sys.Net } fails { std.sys.IoError } {
     let seen = []
     for resp in responses {
@@ -105,7 +105,7 @@ test "non streamed answer and fatal error" {
             let v = parse_gate(first?)?
             assert !v.significant && v.reason == "rien"
             assert r is .Err(e) && e.msg.contains("401") && !e.retryable
-            // 401 n'est pas repris : le serveur n'a vu que deux requêtes.
+            // 401 is not retried: the server only saw two requests.
             let seen = joined?
             assert seen.len() == 2
         }

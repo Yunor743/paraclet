@@ -1,24 +1,24 @@
-// Paraclet : interface de lecture des constats.
+// Paraclet: the web UI to browse findings.
 //
-// Toutes les données viennent de /api/state et sont insérées avec textContent :
-// la sortie des terminaux provient des cibles auditées et peut contenir du HTML
-// hostile. Aucun innerHTML n'est utilisé avec des données.
+// All data comes from /api/state and is inserted with textContent: terminal
+// output comes from the audited targets and may hold hostile HTML. innerHTML
+// is never used with data.
 "use strict";
 
-const SEVERITIES = ["info", "faible", "moyenne", "haute", "critique"];
-const PHASES = ["recon", "énum", "exploit", "post", "rapport"];
+const SEVERITIES = ["info", "low", "medium", "high", "critical"];
+const PHASES = ["recon", "enum", "exploit", "post", "report"];
 const POLL_MS = 1000;
 
 const ui = {
   rev: 0,
   state: null,
-  view: "constats",
+  view: "findings",
   selected: null,
   filter: new Set(SEVERITIES),
   failures: 0,
 };
 
-// Construit un élément : h("li", { class: "x", onclick: f }, "texte", enfant…)
+// Builds an element: h("li", { class: "x", onclick: f }, "text", child...)
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -40,7 +40,7 @@ function fill(el, ...nodes) {
   el.replaceChildren(...nodes.flat().filter(Boolean));
 }
 
-// Texte avec les `commandes` mises en valeur.
+// Text with the `commands` highlighted.
 function withCode(text) {
   const parts = String(text).split("`");
   const out = [];
@@ -51,14 +51,14 @@ function withCode(text) {
   return out;
 }
 
-// Conseil du modèle : rubriques en gras, ATTENTION mise en évidence.
+// The model's advice: section labels in bold, WARNING stands out.
 function renderAdvice(text, streaming) {
   const pre = h("pre", { class: "advice" });
   const lines = String(text || "").split("\n");
   lines.forEach((line, i) => {
-    const m = line.match(/^(\s*)(CONTEXTE|HYPOTHÈSE|PROCHAINES ÉTAPES|ATTENTION)(\s*:?)(.*)$/);
+    const m = line.match(/^(\s*)(CONTEXT|HYPOTHESIS|NEXT STEPS|WARNING)(\s*:?)(.*)$/);
     if (m) {
-      const warn = m[2] === "ATTENTION";
+      const warn = m[2] === "WARNING";
       pre.append(m[1], h("span", { class: warn ? "label warn" : "label" }, m[2] + m[3]));
       const rest = h("span", { class: warn ? "warn" : null }, ...withCode(m[4]));
       pre.append(rest);
@@ -71,13 +71,13 @@ function renderAdvice(text, streaming) {
   return pre;
 }
 
-// Les étapes numérotées de la dernière analyse, pour l'encadré « Je propose ».
+// The numbered steps of the latest analysis, for the "I suggest" box.
 function proposals(advice) {
   const steps = [];
   let inSteps = false;
   for (const line of String(advice || "").split("\n")) {
-    if (/^\s*PROCHAINES ÉTAPES/.test(line)) { inSteps = true; continue; }
-    if (/^\s*(ATTENTION|CONTEXTE|HYPOTHÈSE)/.test(line)) inSteps = false;
+    if (/^\s*NEXT STEPS/.test(line)) { inSteps = true; continue; }
+    if (/^\s*(WARNING|CONTEXT|HYPOTHESIS)/.test(line)) inSteps = false;
     const m = line.match(/^\s*\d+[.)]\s*(.+)$/);
     if (inSteps && m) steps.push(m[1]);
   }
@@ -90,7 +90,7 @@ function pips(rank) {
   return box;
 }
 
-// --- vues -------------------------------------------------------------------
+// --- views ------------------------------------------------------------------
 
 function renderFilters(s) {
   const counts = s.counts || [0, 0, 0, 0, 0];
@@ -111,7 +111,7 @@ function renderFindings(s) {
     .filter((f) => ui.filter.has(f.severity))
     .sort((a, b) => b.rank - a.rank || b.id - a.id);
   if (list.length === 0) {
-    fill($("findings"), h("li", { class: "empty" }, (s.findings || []).length ? "Aucun constat pour ces gravités." : "Aucun constat pour l’instant. Paraclet observe."));
+    fill($("findings"), h("li", { class: "empty" }, (s.findings || []).length ? "No findings for these severities." : "No findings yet. Paraclet is watching."));
   } else {
     fill($("findings"), list.map((f) => h("li", null,
       h("button", {
@@ -126,25 +126,25 @@ function renderFindings(s) {
   }
   const f = (s.findings || []).find((x) => x.id === ui.selected) || list[0];
   if (!f) {
-    fill($("finding-detail"), h("p", { class: "muted" }, "Le détail d’un constat s’affiche ici."));
+    fill($("finding-detail"), h("p", { class: "muted" }, "Pick a finding to see its details here."));
     return;
   }
   ui.selected = f.id;
   fill($("finding-detail"),
     h("h3", null, f.title),
     h("dl", null,
-      h("dt", null, "gravité"), h("dd", null, pips(f.rank), " ", f.severity),
-      h("dt", null, "cible"), h("dd", null, f.target || "—"),
+      h("dt", null, "severity"), h("dd", null, pips(f.rank), " ", f.severity),
+      h("dt", null, "target"), h("dd", null, f.target || "none"),
       h("dt", null, "terminal"), h("dd", null, `${f.pane} ${f.label || ""}`),
-      h("dt", null, "vu"), h("dd", null, `${f.seen} fois, de ${f.first} à ${f.last}`)),
-    f.evidence ? [h("p", { class: "muted" }, "Preuve"), h("pre", null, f.evidence)] : null,
-    f.action ? [h("p", { class: "muted" }, "Que faire"), h("p", null, ...withCode(f.action))] : null);
+      h("dt", null, "seen"), h("dd", null, `${f.seen} time(s), from ${f.first} to ${f.last}`)),
+    f.evidence ? [h("p", { class: "muted" }, "Evidence"), h("pre", null, f.evidence)] : null,
+    f.action ? [h("p", { class: "muted" }, "What to do"), h("p", null, ...withCode(f.action))] : null);
 }
 
 function renderAnalyses(s) {
   const list = (s.analyses || []).slice().reverse();
   if (list.length === 0) {
-    fill($("analyses"), h("li", { class: "empty" }, "Aucune analyse pour l’instant."));
+    fill($("analyses"), h("li", { class: "empty" }, "No analyses yet."));
     return;
   }
   fill($("analyses"), list.map((a) => {
@@ -152,15 +152,15 @@ function renderAnalyses(s) {
     const body = a.status === "error"
       ? h("p", { class: "error" }, a.error)
       : a.status === "skipped"
-        ? h("p", { class: "muted" }, `Portier : rien de significatif${a.error ? ` (${a.error})` : ""}.`)
+        ? h("p", { class: "muted" }, `Gate: nothing significant${a.error ? ` (${a.error})` : ""}.`)
         : renderAdvice(a.advice, a.status === "streaming");
     return h("li", { class: quiet ? "analysis quiet" : "analysis" },
       h("div", { class: "analysis-head" },
         h("strong", null, a.at),
         h("span", null, a.trigger + (a.merged > 1 ? ` (+${a.merged - 1})` : "")),
         h("span", null, `${a.pane} ${a.label || ""}`),
-        h("span", null, a.status === "streaming" ? "en cours" : a.status === "dry-run" ? "à blanc" : ""),
-        a.findings && a.findings.length ? h("span", null, `${a.findings.length} constat(s)`) : null),
+        h("span", null, a.status === "streaming" ? "running" : a.status === "dry-run" ? "dry run" : ""),
+        a.findings && a.findings.length ? h("span", null, `${a.findings.length} finding(s)`) : null),
       body);
   }));
 }
@@ -168,95 +168,107 @@ function renderAnalyses(s) {
 function renderPanes(s) {
   const panes = s.panes || [];
   if (panes.length === 0) {
-    fill($("panes"), h("p", { class: "empty" }, "Aucun terminal observé."));
+    fill($("panes"), h("p", { class: "empty" }, "No terminal watched yet."));
     return;
   }
   fill($("panes"), panes.map((p) => h("article", { class: p.focused ? "pane focused" : "pane" },
     h("div", { class: "pane-head" },
       h("span", null, h("span", { class: "pane-id" }, p.id), " ", p.label),
       h("span", null,
-        p.focused ? h("span", { class: "tag" }, "regardé") : null, " ",
-        h("span", { class: "tag", title: p.osc133 ? "commandes délimitées par OSC 133" : "commandes devinées par la regex de prompt" }, p.osc133 ? "osc133" : "regex"),
-        p.alternate ? [" ", h("span", { class: "tag" }, "écran alternatif")] : null)),
-    h("div", { class: "pane-sub" }, `${p.command} — ${p.path}`),
-    p.running ? h("p", null, "en cours : ", h("code", null, p.running)) : null,
+        p.focused ? h("span", { class: "tag" }, "watched") : null, " ",
+        h("span", { class: "tag", title: p.osc133 ? "commands marked by OSC 133" : "commands guessed with the prompt regex" }, p.osc133 ? "osc133" : "regex"),
+        p.alternate ? [" ", h("span", { class: "tag" }, "alternate screen")] : null)),
+    h("div", { class: "pane-sub" }, `${p.command} · ${p.path}`),
+    p.running ? h("p", null, "running: ", h("code", null, p.running)) : null,
     (p.commands || []).length
       ? h("ol", { class: "cmds" }, p.commands.slice().reverse().map((c) => h("li", { class: "cmd" },
           h("div", { class: "cmd-line" },
-            h("span", { class: "cmd-text" }, c.cmd || "(sans commande)"),
+            h("span", { class: "cmd-text" }, c.cmd || "(no command)"),
             h("span", { class: c.exit !== null && c.exit !== 0 ? "cmd-exit bad" : "cmd-exit" },
-              `${c.at} · ${c.duration} · ${c.exit === null ? "code ?" : `code ${c.exit}`}`)),
-          c.output ? h("details", null, h("summary", null, "sortie"), h("pre", { class: "pre" }, c.output)) : null)))
-      : h("p", { class: "muted" }, "Aucune commande détectée."))));
+              `${c.at} · ${c.duration} · ${c.exit === null ? "exit ?" : `exit ${c.exit}`}`)),
+          c.output ? h("details", null, h("summary", null, "output"), h("pre", { class: "pre" }, c.output)) : null)))
+      : h("p", { class: "muted" }, "No command detected yet."))));
 }
 
 function renderTimeline(s) {
   const t = (s.timeline || []).slice().reverse();
   if (t.length === 0) {
-    fill($("timeline"), h("li", { class: "empty" }, "Aucun client humain observé."));
+    fill($("timeline"), h("li", { class: "empty" }, "No human client seen yet."));
     return;
   }
   const max = Math.max(...t.map((x) => x.secs), 1);
   fill($("timeline"), t.map((x) => {
-    // Largeur par le CSSOM : la CSP refuse les attributs style.
+    // Width through the CSSOM: the CSP refuses style attributes.
     const bar = h("div", { class: "stay-bar" });
     bar.style.width = `${Math.max(2, Math.round(100 * x.secs / max))}%`;
     return h("li", { class: x.current ? "stay current" : "stay" },
       h("time", null, x.at),
       h("span", null, x.duration),
-      h("span", null, `${x.pane} ${x.label} — ${x.command}`, bar));
+      h("span", null, `${x.pane} ${x.label} · ${x.command}`, bar));
   }));
 }
 
 function renderEngagement(s) {
   const e = s.engagement || {};
-  $("engagement-path").textContent = e.path ? e.path : "Aucun fichier d’engagement : le scope est inconnu.";
+  $("engagement-path").textContent = e.path ? e.path : "No engagement file: the scope is unknown.";
   $("engagement").textContent = e.text || "";
 }
 
 function renderSide(s) {
   const busy = s.llm && s.llm.busy;
   const watch = $("watch");
-  watch.textContent = s.dry_run ? "veille · à blanc" : busy ? "veille · analyse en cours" : "veille";
+  watch.textContent = s.dry_run ? "watching · dry run" : busy ? "watching · analysis running" : "watching";
   watch.classList.toggle("busy", Boolean(busy));
 
   fill($("log"), (s.log || []).slice(-8).map((l) => h("li", null,
     h("time", null, l.at.slice(0, 5)),
     h("span", { class: l.warn ? "say warn" : "say" }, ...withCode(l.text)))));
 
-  const last = (s.analyses || []).slice().reverse().find((a) => a.status === "done" || a.status === "streaming");
-  const steps = last ? proposals(last.advice) : [];
+  // An analysis still streaming may not have reached its steps yet: keep
+  // showing the previous ones until it does. A finished analysis without
+  // steps really means there is nothing new.
+  let last = null;
+  let steps = [];
+  for (const a of (s.analyses || []).slice().reverse()) {
+    if (a.status !== "done" && a.status !== "streaming") continue;
+    const found = proposals(a.advice);
+    if (found.length || a.status === "done") {
+      last = a;
+      steps = found;
+      break;
+    }
+  }
   fill($("propose-text"), steps.length
     ? h("ol", null, steps.map((x) => h("li", null, ...withCode(x))))
-    : h("p", { class: "muted" }, last ? "Rien de neuf à proposer." : "Rien pour l’instant. J’observe."));
+    : h("p", { class: "muted" }, last ? "Nothing new to suggest." : "Nothing yet. Watching."));
   $("analyze").disabled = Boolean(busy);
 
   const idx = typeof s.phase_index === "number" ? s.phase_index : -1;
   fill($("phases"), PHASES.map((p, i) => h("li", { class: i < idx ? "done" : i === idx ? "now" : null, "aria-current": i === idx ? "step" : null }, p)));
 
   fill($("meta"),
-    h("dt", null, "modèle"), h("dd", null, s.model || "—"),
-    h("dt", null, "tmux"), h("dd", null, s.server || "—"),
-    h("dt", null, "redaction"), h("dd", null, s.redact ? `active · ${s.secrets} secret(s) masqué(s)` : "désactivée"),
-    h("dt", null, "depuis"), h("dd", null, s.started || "—"));
+    h("dt", null, "model"), h("dd", null, s.model || "none"),
+    h("dt", null, "tmux"), h("dd", null, s.server || "none"),
+    h("dt", null, "redaction"), h("dd", null, s.redact ? `on · ${s.secrets} secret(s) masked` : "off"),
+    h("dt", null, "since"), h("dd", null, s.started || "now"));
 
   const f = s.focus;
-  $("status-left").textContent = `[${(s.sessions || []).join(" ") || "aucune session"}]${f ? ` ${f.pane} ${f.label}*` : ""}`;
-  $("status-mid").textContent = `${(s.findings || []).length} constat(s) · ${(s.analyses || []).length} analyse(s)`;
-  $("status-right").textContent = busy ? "analyse en cours" : s.dry_run ? "à blanc : aucun appel au modèle" : "en veille";
+  $("status-left").textContent = `[${(s.sessions || []).join(" ") || "no session"}]${f ? ` ${f.pane} ${f.label}*` : ""}`;
+  $("status-mid").textContent = `${(s.findings || []).length} finding(s) · ${(s.analyses || []).length} analysis(es)`;
+  $("status-right").textContent = busy ? "analysis running" : s.dry_run ? "dry run: no model calls" : "watching";
 }
 
 function render() {
   const s = ui.state;
   if (!s) return;
-  $("count-constats").textContent = (s.findings || []).length;
+  $("count-findings").textContent = (s.findings || []).length;
   $("count-analyses").textContent = (s.analyses || []).length;
-  $("count-terminaux").textContent = (s.panes || []).length;
+  $("count-terminals").textContent = (s.panes || []).length;
   renderSide(s);
-  if (ui.view === "constats") { renderFilters(s); renderFindings(s); }
+  if (ui.view === "findings") { renderFilters(s); renderFindings(s); }
   if (ui.view === "analyses") renderAnalyses(s);
-  if (ui.view === "terminaux") renderPanes(s);
-  if (ui.view === "parcours") renderTimeline(s);
+  if (ui.view === "terminals") renderPanes(s);
+  if (ui.view === "timeline") renderTimeline(s);
   if (ui.view === "engagement") renderEngagement(s);
 }
 
@@ -267,7 +279,7 @@ function show(view) {
     else b.removeAttribute("aria-current");
   }
   for (const sec of document.querySelectorAll(".view")) sec.hidden = sec.id !== `view-${view}`;
-  try { localStorage.setItem("paraclet.view", view); } catch (_) { /* stockage indisponible */ }
+  try { localStorage.setItem("paraclet.view", view); } catch (_) { /* storage not available */ }
   if (location.hash !== `#${view}`) history.replaceState(null, "", `#${view}`);
   render();
 }
@@ -285,7 +297,7 @@ async function poll() {
     }
   } catch (e) {
     ui.failures += 1;
-    $("status-right").textContent = ui.failures > 2 ? "Paraclet ne répond plus" : "…";
+    $("status-right").textContent = ui.failures > 2 ? "Paraclet is not responding" : "...";
   } finally {
     setTimeout(poll, ui.failures > 2 ? POLL_MS * 3 : POLL_MS);
   }
@@ -309,11 +321,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (e.target.closest("input, textarea")) return;
     if (e.key === "a" && !e.ctrlKey && !e.metaKey && !e.altKey) analyze();
   });
-  // Vue demandée par l'adresse (#analyses), sinon la dernière vue ouverte.
+  // The view asked for in the address (#analyses), or else the last one opened.
   let saved = location.hash.slice(1) || null;
   if (!saved) {
-    try { saved = localStorage.getItem("paraclet.view"); } catch (_) { /* stockage indisponible */ }
+    try { saved = localStorage.getItem("paraclet.view"); } catch (_) { /* storage not available */ }
   }
-  show(saved && document.getElementById(`view-${saved}`) ? saved : "constats");
+  show(saved && document.getElementById(`view-${saved}`) ? saved : "findings");
   poll();
 });

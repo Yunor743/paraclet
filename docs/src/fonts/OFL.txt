@@ -1,4 +1,4 @@
-Polices embarquées dans l’interface web de Paraclet, sous SIL Open Font License 1.1.
+Fonts embedded in the Paraclet web UI and documentation, under the SIL Open Font License 1.1.
 
 jacquard-24.woff2 (Jacquard 24)
 Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-type-jacquard)
@@ -6,7 +6,7 @@ Copyright 2023 The Soft Type Project Authors (https://github.com/scfried/soft-ty
 ibm-plex-mono-400.woff2, ibm-plex-mono-600.woff2 (IBM Plex Mono)
 Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
-Fichiers téléchargés sans modification depuis Google Fonts (sous-ensemble latin).
+Files downloaded unchanged from Google Fonts (latin subset).
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

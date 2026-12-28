@@ -13,7 +13,7 @@ test "parse list-clients output" {
 
 test "human client excludes control clients" {
     let cs = parse_clients(SAMPLE)
-    // Le client de contrôle (%0) est le plus actif mais n'est pas humain.
+    // The control client (%0) is the most active one, but it is not human.
     assert pick_human(cs) == .Some(2)
     assert pick_human([]) is .None
 }
@@ -30,7 +30,7 @@ test "timeline records stays" {
     t.clear(7000)
     assert t.current() is .None
     assert t.update(cs[0], 8000)
-    // Capacité 2 : le plus ancien séjour est oublié.
+    // Capacity 2: the oldest stay is forgotten.
     assert t.entries.len() == 2
     assert t.since(7500).len() == 1
 }

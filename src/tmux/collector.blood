@@ -1,19 +1,19 @@
-/// Collecteur : un client de contrôle (`tmux -C attach-session -f ignore-size`)
-/// par session observée, lus à tour de rôle par une seule tâche.
+/// The collector: one control client (`tmux -C attach-session -f ignore-size`)
+/// per watched session, all read in turn by a single task.
 ///
-/// Les clients de contrôle ne servent qu'à recevoir les notifications. Rien
-/// n'est jamais écrit sur leur entrée standard : elle reste ouverte tant que le
-/// client vit, et sa fermeture le détache proprement.
+/// Control clients are only there to receive notifications. Nothing is ever
+/// written to their standard input: it stays open while the client lives, and
+/// closing it detaches the client cleanly.
 namespace paraclet.tmux
 
-/// Ordres envoyés au collecteur.
+/// Orders sent to the collector.
 pub enum Order {
     Attach(str)
     Detach(str)
     Stop
 }
 
-/// Ce que le collecteur remonte.
+/// What the collector reports back.
 pub enum Event {
     Notif { session: str, notif: Notif }
     Up { session: str }
@@ -26,29 +26,29 @@ priv linear struct Client {
     parser: Parser
     pending: std.bytes.Bytes
     dead: bool
-    /// Une ligne trop longue est en cours d’abandon.
+    /// A line that grew too long is being thrown away.
     discarding: bool
     reason: str
 }
 
-/// Taille maximale d'une ligne en attente : au-delà, c'est une sortie
-/// pathologique et la ligne est abandonnée.
+/// Largest pending line we keep. Anything longer is pathological output and
+/// the line is dropped.
 const MAX_PENDING: u64 = 16_777_216
 
 priv fn close_client(move c: Client) needs { std.sys.Process } {
     let Client { child, .. } = c
     child.close_stdin()
-    // Laisse au client le temps de se détacher ; sinon il est tué juste après.
+    // Give the client a moment to detach; otherwise it gets killed right after.
     let _ = try child.wait_within(500_000_000)
     child.abort()
 }
 
-/// Boucle du collecteur, jusqu'à l'ordre `Stop` ou la fermeture du canal d'ordres.
+/// The collector loop. Runs until the `Stop` order or until the order channel closes.
 pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, events: std.sync.Channel<Event>) needs { std.sys.Process } {
     let clients = Vec.new_linear<Client>()
     let running = true
     while running {
-        // Ordres en attente ; sans client, on attend le prochain ordre.
+        // Pending orders. With no client yet, wait for the next order.
         let first = true
         loop {
             let got = if first && clients.is_empty() {
@@ -90,7 +90,7 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
                                 let _ = events.send(Event.Up { session: id.clone() })
                             },
                             .Err(e) => {
-                                let _ = events.send(Event.Down { session: id.clone(), reason: "lancement impossible : ${e.kind}" })
+                                let _ = events.send(Event.Down { session: id.clone(), reason: "could not start: ${e.kind}" })
                             },
                         }
                     }
@@ -99,7 +99,7 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
                     for c in mut clients {
                         if c.session == id {
                             c.dead = true
-                            c.reason = "détaché"
+                            c.reason = "detached"
                         }
                     }
                 },
@@ -109,7 +109,7 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
         if !running {
             break
         }
-        // Lecture de chaque client, avec un délai court pour ne bloquer personne.
+        // Read each client with a short timeout so that none of them blocks the others.
         let wait: u64 = if clients.len() <= 1 { 100_000_000 } else { 20_000_000 }
         let chunk = std.bytes.Bytes.with_capacity(65536)
         for c in mut clients {
@@ -121,7 +121,7 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
                 std.sys.IoError { kind, .. } if kind is .TimedOut => std.u64.MAX,
                 std.sys.IoError { kind, .. } => {
                     c.dead = true
-                    c.reason = "lecture impossible : $kind"
+                    c.reason = "read failed: $kind"
                     std.u64.MAX
                 },
             }
@@ -130,7 +130,7 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
             }
             if n == 0 {
                 c.dead = true
-                c.reason = "fin du client de contrôle"
+                c.reason = "control client ended"
                 continue
             }
             c.pending.push_bytes(chunk.view_of())
@@ -139,7 +139,7 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
             let start: u64 = 0
             while index_of(view, '\n', start) is .Some(end) {
                 if c.discarding {
-                    // Fin d'une ligne démesurée déjà abandonnée : ce n'est pas une ligne.
+                    // Tail of an oversized line we already dropped: not a real line.
                     c.discarding = false
                 } else if c.parser.line(view[start..end]) is .Some(notif) {
                     if notif is .Exit { reason } {
@@ -154,11 +154,11 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
                     c.pending.push_bytes(view[start..])
                 }
             } else {
-                // Ligne démesurée : abandonnée jusqu'à son saut de ligne.
+                // Oversized line: drop everything up to its newline.
                 c.discarding = true
             }
         }
-        // Clients morts : retirés, puis signalés.
+        // Dead clients: remove them, then report them.
         let i: u64 = 0
         while i < clients.len() {
             if clients[i].dead {

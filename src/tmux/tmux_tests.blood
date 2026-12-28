@@ -20,9 +20,9 @@ test "version parsing" {
 }
 
 test "session and pane listings" {
-    let s = parse_sessions("$0|=|recon\n$3|=|web app\nbruit\n")
+    let s = parse_sessions("$0|=|recon\n$3|=|web app\nnoise\n")
     assert s.len() == 2 && s[1].id == "$3" && s[1].name == "web app"
-    let p = paraclet.pane.parse_panes("%3|=|$0|=|recon|=|@1|=|1|=|nmap|=|0|=|120|=|40|=|1|=|1|=|0|=|0|=|bash|=|/home/op\n%4|=|$0|=|recon|=|@1|=|1|=|nmap|=|1|=|80|=|40|=|0|=|1|=|1|=|1|=|vim|=|/srv/a|=|b\nmal formé\n")
+    let p = paraclet.pane.parse_panes("%3|=|$0|=|recon|=|@1|=|1|=|nmap|=|0|=|120|=|40|=|1|=|1|=|0|=|0|=|bash|=|/home/op\n%4|=|$0|=|recon|=|@1|=|1|=|nmap|=|1|=|80|=|40|=|0|=|1|=|1|=|1|=|vim|=|/srv/a|=|b\nnot a pane\n")
     assert p.len() == 2
     assert p[0].id == "%3" && p[0].width == 120 && p[0].active && p[0].label() == "recon:nmap"
     assert p[1].alternate && p[1].in_mode && p[1].command == "vim" && p[1].path == "/srv/a|=|b"
@@ -32,5 +32,5 @@ test "control command never writes" {
     let t = Tmux.new("sock", "")
     assert t.server_args() == ["-L", "sock"]
     assert Tmux.new("a", "/tmp/s").server_args() == ["-S", "/tmp/s"]
-    assert Tmux.new("", "").describe() == "serveur par défaut"
+    assert Tmux.new("", "").describe() == "default server"
 }

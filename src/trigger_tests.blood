@@ -14,7 +14,7 @@ test "command finished waits for idle" {
     let t = t0 + s(30)
     e.on_command_finished("%1", t)
     assert e.poll(t + 3900, false) is .None
-    // Une sortie tardive repousse le déclenchement.
+    // Late output pushes the trigger back.
     e.on_output("%1", t + s(3))
     assert e.poll(t + s(5), false) is .None
     let trig = e.poll(t + s(7), false)
@@ -41,7 +41,7 @@ test "focus change must be stable" {
     let trig = e.poll(t0 + 29500, false)
     assert trig is .Some(tr) && tr.kind == Kind.FocusChanged && tr.pane == "%3"
     e.mark_fired(t0 + 29500)
-    // Revenir sur le pane déjà analysé ne redéclenche pas.
+    // Coming back to a pane already analyzed does not fire again.
     e.on_focus("%3", t0 + s(60))
     assert e.poll(t0 + s(70), false) is .None
 }
@@ -52,9 +52,9 @@ test "min interval and merging while busy" {
     e.on_focus("%1", t0)
     e.mark_fired(t0)
     assert e.on_lines("%1", ["[+] admin:admin"]) == .Some(r"\[\+\]")
-    // Trop tôt (intervalle minimum de 20 s).
+    // Too early (minimum interval of 20 s).
     assert e.poll(t0 + s(5), false) is .None
-    // Appel en vol : en attente.
+    // A call is running: wait.
     e.on_command_finished("%1", t0 + s(21))
     assert e.poll(t0 + s(30), true) is .None
     let trig = e.poll(t0 + s(30), false)

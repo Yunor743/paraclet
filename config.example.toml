@@ -1,92 +1,92 @@
-# Paraclet : exemple de configuration.
+# Paraclet: example config.
 #
-# Copier dans ~/.config/paraclet/config.toml (ou passer --config <fichier>).
-# Toutes les clés sont optionnelles : la valeur indiquée est la valeur par
-# défaut, sauf mention contraire. Une clé inconnue est refusée au démarrage.
-# Les chemins relatifs sont résolus depuis le dossier de ce fichier.
+# Copy it to ~/.config/paraclet/config.toml (or pass --config <file>).
+# Every key is optional: the value shown is the default, unless stated
+# otherwise. An unknown key is rejected at startup.
+# Relative paths are resolved from the directory of this file.
 
 [tmux]
-# Serveur tmux à observer. Rien = le serveur par défaut.
-# socket_name = "work"                  # comme tmux -L work
-# socket_path = "/tmp/tmux-1000/default" # comme tmux -S, prioritaire
-# Sessions à observer, par nom. Vide = toutes.
+# tmux server to watch. Nothing set means the default server.
+# socket_name = "work"                  # like tmux -L work
+# socket_path = "/tmp/tmux-1000/default" # like tmux -S, takes precedence
+# Sessions to watch, by name. Empty means all of them.
 sessions = []
-initial_capture_lines = 2000  # historique repris au démarrage (capture-pane)
-# Drapeau « read-only » sur les clients de contrôle. Laissé à false : quand un
-# client de contrôle est le seul client, tmux le choisit pour les commandes
-# lancées hors de tmux (scripts `tmux send-keys`…), qui échoueraient alors.
-# Paraclet n'écrit de toute façon jamais sur ses clients de contrôle.
+initial_capture_lines = 2000  # history picked up at startup (capture-pane)
+# "read-only" flag on the control clients. Left at false: when a control
+# client is the only client, tmux picks it for commands run from outside tmux
+# (`tmux send-keys` scripts and so on), which would then fail.
+# Paraclet never writes to its control clients anyway.
 read_only_client = false
-reconnect_initial_ms = 500    # backoff de reconnexion d'un client de contrôle
+reconnect_initial_ms = 500    # reconnect backoff for a control client
 reconnect_max_ms = 30000
-reconcile_secs = 15           # réconciliation des sessions, en filet de sécurité
+reconcile_secs = 15           # session reconciliation, as a safety net
 
 [state]
-scrollback_lines = 5000       # lignes finalisées gardées par pane
-max_commands = 50             # commandes détectées gardées par pane
-command_output_lines = 200    # lignes de sortie gardées par commande (début + fin)
-# Repli quand le shell n'émet pas OSC 133. Le groupe `cmd` capture la commande.
-# Chaîne vide = pas de repli.
+scrollback_lines = 5000       # finished lines kept per pane
+max_commands = 50             # detected commands kept per pane
+command_output_lines = 200    # output lines kept per command (start + end)
+# Fallback when the shell does not emit OSC 133. The `cmd` group captures the
+# command. An empty string means no fallback.
 prompt_regex = '^(?:\S+@\S+?)?[^\s$#❯➜»]{0,40}[$#❯➜»]\s(?P<cmd>.*)$'
 
 [focus]
-poll_secs = 2.0               # interrogation de list-clients, en plus des notifications
+poll_secs = 2.0               # list-clients polling, on top of notifications
 timeline_entries = 500
 
 [trigger]
 on_command_finished = true
-idle_secs = 4.0               # silence requis après la fin d'une commande
+idle_secs = 4.0               # quiet time needed after a command finishes
 on_focus_change = true
-focus_stable_secs = 3.0       # focus stable avant d'analyser un nouveau pane
+focus_stable_secs = 3.0       # how long focus must stay put before a new pane is analyzed
 notable_patterns = ['\[\+\]', '(?i)password', '(?i)login successful', 'Nmap done', 'flag\{']
-heartbeat_secs = 120.0        # 0 = pas de heartbeat
-min_interval_secs = 20.0      # intervalle minimum entre deux appels au modèle
+heartbeat_secs = 120.0        # 0 means no heartbeat
+min_interval_secs = 20.0      # shortest gap between two model calls
 
 [context]
-# engagement_path = "engagement.md"   # (pas de défaut) scope, cibles, objectifs, notes ; ou option -e
-token_budget = 6000           # budget approximatif du prompt (1 token ≈ 4 caractères)
+# engagement_path = "engagement.md"   # (no default) scope, targets, goals, notes; or option -e
+token_budget = 6000           # rough prompt budget (1 token is about 4 characters)
 timeline_minutes = 15
-history_size = 5              # analyses précédentes renvoyées au modèle
+history_size = 5              # previous analyses sent back to the model
 recent_commands = 5
 other_pane_lines = 6
 max_other_panes = 12
 
 [redact]
-enabled = true                # --no-redact pour les CTF uniquement
-# Motifs supplémentaires (aucun par défaut). Le groupe nommé `s`, sinon le
-# groupe 1, sinon tout le motif est remplacé par <SECRET_N>.
+enabled = true                # --no-redact for CTFs only
+# Extra patterns (none by default). The named group `s`, or else group 1, or
+# else the whole match is replaced by <SECRET_N>.
 # [[redact.patterns]]
-# name = "nom_du_client"
+# name = "client_name"
 # regex = '(?i)\bacme[-_ ]?corp\b'
 
 [llm]
-# Toute API compatible OpenAI : /chat/completions est ajouté à base_url.
+# Any OpenAI-compatible API: /chat/completions is appended to base_url.
 #   Ollama     : base_url = "http://127.0.0.1:11434/v1"
 #   llama.cpp  : base_url = "http://127.0.0.1:8080/v1"
 #   vLLM       : base_url = "http://127.0.0.1:8000/v1"
 #   OpenRouter : base_url = "https://openrouter.ai/api/v1", api_key_env = "OPENROUTER_API_KEY"
 base_url = "http://127.0.0.1:11434/v1"
-# NOM de la variable d'environnement qui contient la clé, jamais la clé elle-même.
-api_key_env = "OPENROUTER_API_KEY"   # (pas de défaut) inutile pour un serveur local
+# The NAME of the environment variable that holds the key, never the key itself.
+api_key_env = "OPENROUTER_API_KEY"   # (no default) not needed for a local server
 model = "qwen2.5-coder:14b"
-# Modèle « portier » optionnel, petit et peu cher : il répond {"significant": bool}
-# et le modèle principal n'est appelé que si significant = true.
+# Optional "gate" model, small and cheap: it answers {"significant": bool}
+# and the main model is only called when significant = true.
 # gate_model = "qwen2.5:3b"
 stream = true
 temperature = 0.2
 max_tokens = 1200
 connect_timeout_secs = 10
-timeout_secs = 120            # aussi : inactivité maximale du flux
-max_retries = 3               # 429, 5xx, erreurs réseau
-retry_initial_ms = 1000       # backoff exponentiel, Retry-After respecté
-# system_prompt_path = "conseiller.md"   # remplace le prompt système intégré
-curl = "curl"                 # binaire curl utilisé pour parler au modèle
+timeout_secs = 120            # also the longest the stream may stay silent
+max_retries = 3               # 429, 5xx, network errors
+retry_initial_ms = 1000       # exponential backoff, Retry-After is honored
+# system_prompt_path = "advisor.md"   # replaces the built-in system prompt
+curl = "curl"                 # curl binary used to talk to the model
 
 [web]
-enabled = true                # interface de lecture des constats
-bind = "127.0.0.1"            # n'exposez pas l'interface au réseau
+enabled = true                # web UI to browse findings
+bind = "127.0.0.1"            # do not expose the UI to the network
 port = 6666
 
 [journal]
-# Journal JSON Lines des analyses et constats (contexte redacté). Vide = aucun.
+# JSON Lines journal of analyses and findings (redacted context). Empty means none.
 path = ""

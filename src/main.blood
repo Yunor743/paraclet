@@ -1,64 +1,64 @@
-/// Paraclet : point d'entrée et ligne de commande.
+/// Paraclet: entry point and command line.
 namespace paraclet
 
 pub const VERSION: str = "0.1.0"
 
-/// Options communes à toutes les commandes.
+/// Options shared by every command.
 @derive(cli.Command)
 pub struct Common {
-    @cli.Command(short: "c", help: "Fichier de configuration (défaut : ~/.config/paraclet/config.toml)", default: "", value_name: "FICHIER")
+    @cli.Command(short: "c", help: "Config file (default: ~/.config/paraclet/config.toml)", default: "", value_name: "FILE")
     config: str,
-    @cli.Command(short: "e", help: "Fichier d'engagement : scope, cibles, objectifs (remplace context.engagement_path)", default: "", value_name: "FICHIER")
+    @cli.Command(short: "e", help: "Engagement file: scope, targets, goals (overrides context.engagement_path)", default: "", value_name: "FILE")
     engagement: str,
-    @cli.Command(short: "m", help: "Modèle à consulter (remplace llm.model)", default: "", value_name: "MODÈLE")
+    @cli.Command(short: "m", help: "Model to ask (overrides llm.model)", default: "", value_name: "MODEL")
     model: str,
-    @cli.Command(short: "t", help: "Session tmux à observer, par nom ou identifiant (répétable ; défaut : toutes)", value_name: "SESSION")
+    @cli.Command(short: "t", help: "tmux session to watch, by name or id (repeatable; default: all of them)", value_name: "SESSION")
     target: Vec<str>,
-    @cli.Command(short: "L", help: "Socket tmux par nom, comme tmux -L", default: "", value_name: "NOM")
+    @cli.Command(short: "L", help: "tmux socket by name, like tmux -L", default: "", value_name: "NAME")
     socket_name: str,
-    @cli.Command(short: "S", help: "Socket tmux par chemin, comme tmux -S", default: "", value_name: "CHEMIN")
+    @cli.Command(short: "S", help: "tmux socket by path, like tmux -S", default: "", value_name: "PATH")
     socket_path: str,
-    @cli.Command(help: "Désactive la redaction des secrets (CTF uniquement)")
+    @cli.Command(help: "Turn off secret redaction (CTFs only)")
     no_redact: bool,
 }
 
-/// Options de `attach`.
+/// Options for `attach`.
 @derive(cli.Command)
 pub struct AttachOpts {
-    @cli.Command(help: "Port de l'interface web (remplace web.port)", default: "0", value_name: "PORT")
+    @cli.Command(help: "Web UI port (overrides web.port)", default: "0", value_name: "PORT")
     port: u64,
-    @cli.Command(help: "Sans interface web")
+    @cli.Command(help: "No web UI")
     no_web: bool,
-    @cli.Command(help: "Tout sauf l'appel au modèle : affiche le contexte qui serait envoyé")
+    @cli.Command(help: "Do everything except calling the model: print the context that would be sent")
     dry_run: bool,
-    @cli.Command(help: "Journal JSON Lines des analyses et constats (remplace journal.path)", default: "", value_name: "FICHIER")
+    @cli.Command(help: "JSON Lines journal of analyses and findings (overrides journal.path)", default: "", value_name: "FILE")
     journal: str,
-    @cli.Command(help: "Affiche les notifications brutes du control mode (débogage)")
+    @cli.Command(help: "Print the raw control mode notifications (debugging)")
     events: bool,
 }
 
-/// Délai d'observation avant `state` et `prompt`.
+/// How long to watch before `state` and `prompt` print.
 @derive(Copy, cli.Command)
 pub struct SettleOpts {
-    @cli.Command(help: "Secondes d'observation avant d'afficher", default: "1.5", value_name: "SECONDES")
+    @cli.Command(help: "Seconds to watch before printing", default: "1.5", value_name: "SECONDS")
     settle: f64,
 }
 
-/// Paraclet : il se tient derrière toi. Conseiller de pentest qui observe tmux en lecture seule.
+/// Paraclet: it stands behind you. A pentest advisor that watches tmux, read-only.
 @derive(cli.Command)
 @cli.Command(name: "paraclet", version: "0.1.0")
 pub enum Cmd {
-    /// S'attache à tmux, conseille sur la sortie standard et sert l'interface web (commande par défaut).
+    /// Attach to tmux, give advice on standard output and serve the web UI (default command).
     Attach { common: Common, run: AttachOpts }
-    /// Affiche l'état reconstruit de chaque pane, puis quitte.
+    /// Print the rebuilt state of each pane, then quit.
     State { common: Common, wait: SettleOpts }
-    /// Affiche le message qui serait envoyé au modèle pour le pane regardé, sans l'appeler.
+    /// Print the message that would be sent to the model for the watched pane, without calling it.
     Prompt { common: Common, wait: SettleOpts }
-    /// Vérifie la configuration, tmux, curl et l'accès au modèle.
+    /// Check the config, tmux, curl and access to the model.
     Check { common: Common }
 }
 
-/// Erreur de démarrage, message prêt à afficher.
+/// Startup error, with a message ready to print.
 pub struct StartError {
     msg: str
 }
@@ -67,32 +67,32 @@ priv fn home_dir() -> str needs { std.sys.Env } {
     std.sys.Env.var("HOME") ?? ""
 }
 
-/// Chemin de configuration par défaut (XDG), qu'il existe ou non.
+/// Default config path (XDG), whether it exists or not.
 priv fn default_config_path() -> str needs { std.sys.Env } {
     let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
     let base = if !xdg.is_empty() { xdg } else { "${home_dir()}/.config" }
     "$base/paraclet/config.toml"
 }
 
-/// Charge la configuration et applique les options de la ligne de commande.
-/// Renvoie aussi le fichier lu, ou "" sans fichier.
+/// Loads the config and applies the command line options. Also returns the
+/// file that was read, or "" when there was none.
 pub fn load_config(c: Common) -> (paraclet.config.Config, str) needs { std.sys.Env, std.sys.Fs } fails { StartError } {
     let home = home_dir()
     let explicit = !c.config.is_empty()
     let path = if explicit { paraclet.config.expand_path(c.config, "", home) } else { default_config_path() }
     let exists = std.sys.Fs.exists(path) ?? false
     if explicit && !exists {
-        fail StartError { msg: "fichier de configuration introuvable : $path" }
+        fail StartError { msg: "config file not found: $path" }
     }
     let text = ""
     if exists {
         text = std.sys.Fs.read_text(path) catch {
-            _ => fail StartError { msg: "lecture impossible : $path" },
+            _ => fail StartError { msg: "cannot read $path" },
         }
     }
     let base = if exists { std.path.parent(path) ?? "" } else { "" }
     let cfg = paraclet.config.parse(text, base, home) catch {
-        paraclet.config.ConfigError { msg } => fail StartError { msg: "${if exists { path } else { "configuration" }} : $msg" },
+        paraclet.config.ConfigError { msg } => fail StartError { msg: "${if exists { path } else { "config" }}: $msg" },
     }
     if !c.engagement.is_empty() {
         cfg.context.engagement_path = paraclet.config.expand_path(c.engagement, "", home)
@@ -100,7 +100,7 @@ pub fn load_config(c: Common) -> (paraclet.config.Config, str) needs { std.sys.E
     if !c.model.is_empty() {
         cfg.llm.model = c.model.clone()
     }
-    // La ligne de commande l'emporte sur le fichier, y compris d'un type de socket à l'autre.
+    // The command line wins over the file, even from one kind of socket to the other.
     if !c.socket_name.is_empty() {
         cfg.tmux.socket_name = c.socket_name.clone()
         cfg.tmux.socket_path = ""
@@ -112,14 +112,14 @@ pub fn load_config(c: Common) -> (paraclet.config.Config, str) needs { std.sys.E
     (cfg, if exists { path } else { "" })
 }
 
-/// Clé API lue depuis la variable nommée par `api_key_env`.
+/// API key read from the variable named by `api_key_env`.
 pub fn api_key(cfg: paraclet.config.Config) -> str needs { std.sys.Env, std.sys.Stdio } {
     if cfg.llm.api_key_env.is_empty() {
         return ""
     }
     let key = (std.sys.Env.var(cfg.llm.api_key_env) ?? "").trim()
     if key.is_empty() && cfg.llm.base_url.starts_with("https://") {
-        std.sys.Stdio.eprintln("paraclet: attention : la variable ${cfg.llm.api_key_env} est vide ou absente : requêtes sans clé API")
+        std.sys.Stdio.eprintln("paraclet: warning: the variable ${cfg.llm.api_key_env} is empty or missing, requests go out without an API key")
     }
     key
 }
@@ -130,12 +130,12 @@ priv fn color_wanted() -> bool needs { std.sys.Env, std.sys.Stdio } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Signals } {
-    // Un navigateur qui ferme sa connexion, ou une sortie standard redirigée vers un
-    // tube fermé, ne doit pas tuer Paraclet : l'écriture échoue, simplement.
-    // Les processus lancés (tmux, curl) retrouvent le comportement par défaut.
+    // A browser that closes its connection, or a standard output piped into a
+    // closed pipe, must not kill Paraclet: the write just fails. Processes we
+    // start (tmux, curl) get the default behavior back.
     std.sys.Process.ignore_sigpipe()
     let args = std.os.args()
-    // `paraclet` seul, ou suivi directement d'options : `attach` par défaut.
+    // `paraclet` alone, or followed directly by options, means `attach`.
     let first = if args.is_empty() { "" } else { args[0].clone() }
     if first.is_empty() || (first.starts_with("-") && first != "-h" && first != "--help" && first != "-V" && first != "--version") {
         let with_cmd: Vec<str> = ["attach"]
@@ -188,7 +188,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         .Check { .. } => {},
     }
     if cfg.web.port == 0 || cfg.web.port > 65535 {
-        std.sys.Stdio.eprintln("paraclet: port web invalide : ${cfg.web.port}")
+        std.sys.Stdio.eprintln("paraclet: invalid web port: ${cfg.web.port}")
         return 1
     }
     let key = if opts.mode == paraclet.app.Mode.Attach && !opts.dry_run { api_key(cfg) } else { "" }

@@ -1,4 +1,4 @@
-/// Cœur de Paraclet : ce que la boucle principale fait de chaque événement.
+/// The heart of Paraclet: what the main loop does with each event.
 namespace paraclet.app
 
 pub struct App {
@@ -36,12 +36,12 @@ pub struct App {
     errors: u64 = 0
 }
 
-/// Horloge monotone en millisecondes.
+/// Monotonic clock in milliseconds.
 pub fn mono_ms() -> u64 needs { std.sys.Clock } {
     std.sys.Clock.now() / 1_000_000
 }
 
-/// Horloge murale en millisecondes depuis l'époque Unix.
+/// Wall clock in milliseconds since the Unix epoch.
 pub fn wall_ms() -> i64 needs { std.sys.Clock } {
     std.sys.Clock.wall().ns / 1_000_000
 }
@@ -50,13 +50,13 @@ pub fn App.clock(a: App, wall: i64) -> str {
     hms(wall, a.tz_offset)
 }
 
-/// Message de fonctionnement sur la sortie d'erreur.
+/// Status message on standard error.
 pub fn App.info(a: App, msg: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("paraclet: $msg")
 }
 
 pub fn App.warn(mut a: App, msg: str) needs { std.sys.Stdio, std.sys.Clock } {
-    std.sys.Stdio.eprintln("paraclet: attention : $msg")
+    std.sys.Stdio.eprintln("paraclet: warning: $msg")
     a.push_log(msg, true)
 }
 
@@ -77,7 +77,7 @@ pub fn tail_log(v: Vec<LogLine>, n: u64) -> Vec<LogLine> {
     out
 }
 
-/// La session est-elle à observer (filtre `-t` ou `[tmux] sessions`) ?
+/// Should this session be watched (`-t` filter or `[tmux] sessions`)?
 pub fn App.wanted(a: App, s: paraclet.tmux.Session) -> bool {
     let filter = if a.opts.targets.is_empty() { a.cfg.tmux.sessions.clone() } else { a.opts.targets.clone() }
     if filter.is_empty() {
@@ -95,7 +95,7 @@ pub fn App.observed(a: App, session_id: str) -> bool {
     false
 }
 
-/// Aligne les clients de contrôle sur les sessions existantes.
+/// Brings the control clients in line with the sessions that exist.
 pub fn App.reconcile(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     a.need_reconcile = false
     let list = a.tmux.sessions() catch {
@@ -117,7 +117,7 @@ pub fn App.reconcile(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>) 
             kept.push(s.clone())
         } else if s.attached {
             let _ = orders.send(paraclet.tmux.Order.Detach(s.id.clone()))
-            a.info("session ${s.name} fermée")
+            a.info("session ${s.name} closed")
         }
     }
     a.sessions = kept
@@ -146,7 +146,7 @@ pub fn App.reconcile(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>) 
     a.dirty = true
 }
 
-/// Un client de contrôle s'est attaché.
+/// A control client is attached.
 pub fn App.on_up(mut a: App, session: str) needs { std.sys.Clock, std.sys.Stdio } {
     let now = mono_ms()
     let name = ""
@@ -156,19 +156,19 @@ pub fn App.on_up(mut a: App, session: str) needs { std.sys.Clock, std.sys.Stdio 
             name = s.name.clone()
         }
     }
-    a.info("observe la session $name ($session)")
+    a.info("watching session $name ($session)")
     a.need_sync = true
     a.need_focus = true
 }
 
-/// Un client de contrôle s'est arrêté : nouvelle tentative avec backoff.
+/// A control client stopped: try again later, with backoff.
 pub fn App.on_down(mut a: App, session: str, reason: str) needs { std.sys.Clock, std.sys.Stdio } {
     let now = mono_ms()
     let max = std.num.max(a.cfg.tmux.reconnect_max_ms, a.cfg.tmux.reconnect_initial_ms)
     for s in mut a.sessions {
         if s.id == session {
             s.attached = false
-            // Client resté en vie longtemps : la panne est nouvelle, on repart du délai initial.
+            // The client lived for a while: this is a fresh failure, start from the initial delay.
             if s.up_since > 0 && now > s.up_since + 30_000 {
                 s.delay_ms = a.cfg.tmux.reconnect_initial_ms
             }
@@ -177,7 +177,7 @@ pub fn App.on_down(mut a: App, session: str, reason: str) needs { std.sys.Clock,
             s.up_since = 0
         }
     }
-    a.info("client de contrôle de $session arrêté ($reason)")
+    a.info("control client for $session stopped ($reason)")
     a.need_reconcile = true
     a.need_sync = true
 }
@@ -197,8 +197,8 @@ priv fn App.new_pane(a: App, meta: paraclet.pane.Meta) -> PaneState {
     PaneState { meta: meta.clone(), tracker }
 }
 
-/// Relit la liste des panes : nouveaux panes amorcés avec leur historique,
-/// panes disparus oubliés.
+/// Reads the pane list again: new panes are seeded with their history, panes
+/// that are gone are forgotten.
 pub fn App.sync_panes(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     a.need_sync = false
     let out = a.tmux.query(["list-panes", "-a", "-F", paraclet.pane.PANE_FORMAT]) catch {
@@ -211,8 +211,8 @@ pub fn App.sync_panes(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sy
     let kept: Vec<PaneState> = []
     let seen: Set<str> = Set.new()
     for m in metas {
-        // Le pane de Paraclet n'est pas observé ; une fenêtre liée à plusieurs
-        // sessions liste ses panes plusieurs fois : on n'en garde qu'un.
+        // Paraclet's own pane is never watched. A window linked into several
+        // sessions lists its panes several times: keep only one.
         if !a.observed(m.session_id) || m.id == a.opts.self_pane || seen.contains(m.id) {
             continue
         }
@@ -237,7 +237,7 @@ pub fn App.sync_panes(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sy
     a.dirty = true
 }
 
-/// Amorce l'archive d'un pane avec son historique (`capture-pane`).
+/// Seeds a pane's archive with its history (`capture-pane`).
 priv fn App.seed(a: App, mut p: PaneState) needs { std.sys.Process } {
     let n = a.cfg.tmux.initial_capture_lines
     if n == 0 {
@@ -256,7 +256,7 @@ priv fn App.seed(a: App, mut p: PaneState) needs { std.sys.Process } {
     p.tracker.seed_lines(seed)
 }
 
-/// Sortie d'un pane, reçue du client de contrôle de `session`.
+/// Output from a pane, received from the control client of `session`.
 pub fn App.on_output(mut a: App, session: str, pane: str, data: Vec<u8>) needs { std.sys.Clock } {
     if pane == a.opts.self_pane {
         return
@@ -266,14 +266,14 @@ pub fn App.on_output(mut a: App, session: str, pane: str, data: Vec<u8>) needs {
     let idx = match a.pane_index(pane) {
         .Some(i) => i,
         .None => {
-            // Pane encore inconnu : on garde sa sortie, ses métadonnées suivront.
+            // Pane not known yet: keep its output, its metadata will follow.
             a.panes.push(a.new_pane(paraclet.pane.Meta { id: pane.clone(), session_id: session.clone() }))
             a.need_sync = true
             a.panes.len() - 1
         },
     }
-    // Une fenêtre liée à plusieurs sessions produit sa sortie sur chaque
-    // client : seule la session propriétaire du pane compte.
+    // A window linked into several sessions sends its output to every
+    // client: only the session that owns the pane counts.
     if a.panes[idx].meta.session_id != session {
         return
     }
@@ -304,7 +304,7 @@ pub fn App.on_output(mut a: App, session: str, pane: str, data: Vec<u8>) needs {
     a.dirty = true
 }
 
-/// Relit le client humain le plus actif et sa position.
+/// Finds the most recently active human client and where it is.
 pub fn App.poll_focus(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     a.need_focus = false
     let out = a.tmux.query(["list-clients", "-F", paraclet.focus.LIST_CLIENTS_FORMAT]) catch {
@@ -323,8 +323,8 @@ pub fn App.poll_focus(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sy
     let now = mono_ms()
     match paraclet.focus.pick_human(clients) {
         .Some(i) => {
-            // L'humain lit les conseils dans le pane de Paraclet : le pane
-            // analysé reste celui d'avant.
+            // The human is reading the advice in Paraclet's pane: keep
+            // analyzing the pane they were on before.
             if clients[i].pane_id == a.opts.self_pane {
                 return
             }
@@ -340,7 +340,7 @@ pub fn App.poll_focus(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sy
     }
 }
 
-/// Relit le fichier d'engagement s'il a changé.
+/// Reads the engagement file again if it changed.
 pub fn App.reload_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let path = a.cfg.context.engagement_path.clone()
     if path.is_empty() {
@@ -348,11 +348,11 @@ pub fn App.reload_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.
     }
     let read: Option<str> = try std.sys.Fs.read_text(path)
     let .Some(text) = read else {
-        // Illisible (absent, supprimé, pas de l'UTF-8) : on garde le contenu
-        // précédent et on le signale une seule fois.
+        // Unreadable (missing, deleted, not UTF-8): keep the previous content
+        // and say so only once.
         if !a.engagement_missing {
             a.engagement_missing = true
-            a.warn("fichier d'engagement illisible : $path")
+            a.warn("cannot read the engagement file: $path")
         }
         return
     }
@@ -362,13 +362,13 @@ pub fn App.reload_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.
         a.engagement = text
         a.dirty = true
         if !first {
-            a.info("engagement rechargé ($path)")
-            a.push_log("Engagement relu.", false)
+            a.info("engagement file reloaded ($path)")
+            a.push_log("Engagement file reloaded.", false)
         }
     }
 }
 
-/// L'écran visible d'un pane (`capture-pane -p -J`), lignes vides de fin retirées.
+/// The visible screen of a pane (`capture-pane -p -J`), without trailing empty lines.
 priv fn App.screen(a: App, pane: str) -> str needs { std.sys.Process } {
     let text = a.tmux.query(["capture-pane", "-p", "-J", "-t", pane.clone()]) ?? ""
     let lines = text.lines()
@@ -394,11 +394,11 @@ priv fn App.command_view(mut a: App, c: CmdRecord) -> paraclet.context.CommandVi
     }
 }
 
-/// Entrée du contexte pour un déclencheur, toutes les données redactées.
+/// Context input for a trigger, with every piece of data redacted.
 pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> paraclet.context.Input needs { std.sys.Process, std.sys.Clock } {
     let now = wall_ms()
     let focus_pane = if trigger.pane.is_empty() { a.engine.focus_pane() } else { trigger.pane.clone() }
-    let detail = if !trigger.pattern.is_empty() { "motif ${trigger.pattern}" } else if trigger.merged > 1 { "${trigger.merged - 1} déclencheur(s) fusionné(s)" } else { "" }
+    let detail = if !trigger.pattern.is_empty() { "pattern ${trigger.pattern}" } else if trigger.merged > 1 { "${trigger.merged - 1} merged trigger(s)" } else { "" }
     let input = paraclet.context.Input {
         trigger: trigger.kind.label(),
         trigger_detail: detail,
@@ -445,7 +445,7 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
             path: a.redactor.redact(e.path),
         })
     }
-    // Autres panes, les plus récemment actifs d'abord.
+    // Other panes, most recently active first.
     let others: Vec<PaneState> = []
     for p in a.panes {
         if p.meta.id != focus_pane {
@@ -457,8 +457,8 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
         if input.others.len() >= a.cfg.context.max_other_panes {
             break
         }
-        // Redaction du bloc entier : un secret sur plusieurs lignes (clé PEM)
-        // échapperait aux motifs ligne par ligne.
+        // Redact the whole block at once: a secret spread over several lines
+        // (a PEM key) would slip past patterns applied line by line.
         let raw = []
         for l in p.tracker.tail(a.cfg.context.other_pane_lines * 3) {
             if !l.trim().is_empty() {
@@ -511,7 +511,7 @@ pub fn App.label_of(a: App, pane: str) -> str {
     }
 }
 
-/// Paramètres d'un appel au modèle.
+/// Parameters of a model call.
 pub fn App.call_for(a: App, model: str, messages: Vec<paraclet.llm.Msg>, stream: bool, max_tokens: u64) -> paraclet.llm.Call {
     paraclet.llm.Call {
         url: paraclet.llm.endpoint(a.cfg.llm.base_url),
@@ -527,14 +527,14 @@ pub fn App.call_for(a: App, model: str, messages: Vec<paraclet.llm.Msg>, stream:
     }
 }
 
-/// Exécute un déclencheur : contexte, puis appel au modèle (ou affichage à blanc).
+/// Runs a trigger: build the context, then call the model (or print it in a dry run).
 pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     let now = mono_ms()
     let wall = wall_ms()
     let input = a.context_input(trigger)
     let built = paraclet.context.build(input, a.cfg.context.token_budget)
-    // Dernière passe sur le message entier : un secret découvert dans une
-    // section est masqué dans toutes les autres.
+    // Last pass over the whole message: a secret found in one section is
+    // masked in every other section too.
     built.text = a.redactor.mask_known(built.text)
     if built.hash == a.last_hash && trigger.kind != paraclet.trigger.Kind.Manual {
         a.engine.mark_skipped()
@@ -561,8 +561,8 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
     emit(a.printer.header(paraclet.output.Header { time: a.clock(wall), trigger: an.trigger.clone(), pane: pane.clone(), label: label.clone(), merged: trigger.merged }))
     if a.opts.dry_run {
         an.status = "dry-run"
-        an.advice = "Contexte de ${built.approx_tokens()} tokens environ (à blanc : aucun appel au modèle)."
-        let shown = "--- prompt système ---\n${a.system_prompt}\n--- message ---\n${built.text}\n"
+        an.advice = "Context of about ${built.approx_tokens()} tokens (dry run: no model call)."
+        let shown = "--- system prompt ---\n${a.system_prompt}\n--- message ---\n${built.text}\n"
         emit(shown)
         a.journal_analysis(an)
         a.analyses.push(an)
@@ -585,7 +585,7 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
     }
     if jobs.send(job) is .Err(_) {
         an.status = "error"
-        an.error = "le travailleur LLM est arrêté"
+        an.error = "the LLM worker has stopped"
         a.analyses.push(an)
         return
     }
@@ -616,7 +616,7 @@ priv fn App.analysis_index(a: App, id: u64) -> Option<u64> {
     .None
 }
 
-/// Résultat (partiel ou final) d'un appel au modèle.
+/// Result of a model call, partial or final.
 pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
     match o {
         .Delta { id, text } => {
@@ -636,7 +636,7 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
             let .Some(i) = a.analysis_index(id) else { return }
             let report = paraclet.findings.parse_report(text)
             if a.analyses[i].text.is_empty() {
-                // Réponse non streamée : on l'affiche d'un bloc.
+                // The answer was not streamed: print it in one go.
                 let shown = a.printer.feed("$text\n")
                 emit("$shown${a.printer.finish()}")
             }
@@ -658,7 +658,7 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
                 }
             }
             if report.nothing_new {
-                a.push_log("Rien de neuf.", false)
+                a.push_log("Nothing new.", false)
             } else {
                 a.push_log(summary_line(report.advice), false)
                 let warn = warning_line(report.advice)
@@ -678,8 +678,8 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
                 a.analyses[i].error = reason.clone()
                 a.journal_analysis(a.analyses[i])
             }
-            let why = if reason.is_empty() { "" } else { " : $reason" }
-            emit(a.printer.note("portier : rien de significatif$why"))
+            let why = if reason.is_empty() { "" } else { ": $reason" }
+            emit(a.printer.note("gate: nothing significant$why"))
             a.dirty = true
         },
         .Failed { id, error } => {
@@ -691,8 +691,8 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
                 a.analyses[i].error = error.clone()
                 a.journal_analysis(a.analyses[i])
             }
-            emit(a.printer.note("appel au modèle en échec : $error"))
-            a.warn("appel au modèle en échec : $error")
+            emit(a.printer.note("model call failed: $error"))
+            a.warn("model call failed: $error")
         },
     }
 }
@@ -704,7 +704,7 @@ priv fn App.finish_printer(mut a: App) needs { std.sys.Stdio } {
     }
 }
 
-// --- journal JSON Lines ----------------------------------------------------
+// --- JSON Lines journal ----------------------------------------------------
 
 priv fn App.journal_line(a: App, line: str) needs { std.sys.Fs, std.sys.Stdio } {
     let path = a.opts.journal.clone()
@@ -721,7 +721,7 @@ priv fn App.journal_line(a: App, line: str) needs { std.sys.Fs, std.sys.Stdio } 
         w?
     }
     if r is .Err(_) {
-        std.sys.Stdio.eprintln("paraclet: attention : écriture du journal $path impossible")
+        std.sys.Stdio.eprintln("paraclet: warning: cannot write the journal $path")
     }
 }
 
@@ -737,7 +737,7 @@ priv fn App.journal_finding(a: App, f: paraclet.findings.Finding, is_new: bool) 
     a.journal_line("{\"type\":\"finding\",\"new\":${if is_new { "true" } else { "false" }},\"id\":${f.id},\"at_ms\":${f.last_ms},\"severity\":${js(f.severity.label())},\"title\":${js(f.title)},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
 }
 
-/// Écrit sur la sortie standard ; un tube fermé n'arrête pas Paraclet.
+/// Writes to standard output. A closed pipe does not stop Paraclet.
 pub fn emit(s: str) needs { std.sys.Stdio } {
     if s.is_empty() {
         return
@@ -749,12 +749,12 @@ priv fn js(s: str) -> str {
     paraclet.util.json_str(s)
 }
 
-/// Écrit une ligne sur la sortie standard.
+/// Writes one line to standard output.
 pub fn emit_line(s: str) needs { std.sys.Stdio } {
     emit("$s\n")
 }
 
-/// Une session attend une nouvelle tentative d'attachement et son délai est écoulé.
+/// A session is waiting for another attach attempt and its delay is over.
 pub fn App.retry_due(a: App, now: u64) -> bool {
     for s in a.sessions {
         if !s.attached && s.next_attempt > 0 && now >= s.next_attempt {

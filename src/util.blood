@@ -1,21 +1,21 @@
-/// Petits outils partagés : sous-chaînes possédées, recherche, JSON, temps.
+/// Small shared helpers: owned substrings, search, JSON, time.
 namespace paraclet.util
 
-/// Copie possédée de `s[a..b]` (un découpage seul n'est qu'une vue).
+/// An owned copy of `s[a..b]` (a plain slice is only a view).
 pub fn sub(s: str, a: u64, b: u64) -> str {
     let out = ""
     out.push(s[a..b])
     out
 }
 
-/// Copie possédée de `s[a..]`.
+/// An owned copy of `s[a..]`.
 pub fn from(s: str, a: u64) -> str {
     let out = ""
     out.push(s[a..])
     out
 }
 
-/// Position de `needle` dans `s` à partir de `start`.
+/// Position of `needle` in `s`, starting at `start`.
 pub fn find(s: str, needle: str, start: u64) -> Option<u64> {
     if needle.is_empty() || start > s.len() {
         return .None
@@ -23,7 +23,7 @@ pub fn find(s: str, needle: str, start: u64) -> Option<u64> {
     (try s.find_from(needle, start)).ok()
 }
 
-/// Coupe `s` à `max` octets au plus, sur une frontière de caractère.
+/// Cuts `s` to at most `max` bytes, on a character boundary.
 pub fn clip(s: str, max: u64) -> str {
     if s.len() <= max {
         return s.clone()
@@ -31,7 +31,7 @@ pub fn clip(s: str, max: u64) -> str {
     sub(s, 0, s.floor_char_boundary(max))
 }
 
-/// Les `n` derniers éléments.
+/// The last `n` items.
 pub fn last_n(v: Vec<str>, n: u64) -> Vec<str> {
     let first = if v.len() > n { v.len() - n } else { 0 }
     let out = []
@@ -41,7 +41,7 @@ pub fn last_n(v: Vec<str>, n: u64) -> Vec<str> {
     out
 }
 
-/// Empreinte FNV-1a 64 bits, en hexadécimal.
+/// 64-bit FNV-1a hash, in hexadecimal.
 pub fn fnv1a_hex(data: str) -> str {
     let h: u64 = 0xcbf29ce484222325
     for i in 0..data.len() {
@@ -63,14 +63,14 @@ pub fn hex64(v: u64) -> str {
     out
 }
 
-/// Chaîne JSON échappée, guillemets compris.
+/// An escaped JSON string, quotes included.
 pub fn json_str(s: str) -> str {
     let b = std.bytes.Bytes.new()
     std.json.push_str(mut b, s)
     b.to_str() ?? "\"\""
 }
 
-/// Remplace toutes les occurrences de `from` par `to`.
+/// Replaces every occurrence of `pat` with `to`.
 pub fn replace_all(s: str, pat: str, to: str) -> str {
     if pat.is_empty() {
         return s.clone()
@@ -78,7 +78,7 @@ pub fn replace_all(s: str, pat: str, to: str) -> str {
     s.replace(pat, to)
 }
 
-/// Les deux chiffres d'un nombre de 0 à 99.
+/// The two digits of a number from 0 to 99.
 pub fn two(n: u64) -> str {
     if n < 10 { "0$n" } else { "$n" }
 }

@@ -1,18 +1,19 @@
-/// Configuration : un seul fichier TOML, toutes les clés optionnelles.
+/// Configuration: a single TOML file where every key is optional.
 ///
-/// Une clé inconnue est une erreur (une faute de frappe ne doit pas passer
-/// inaperçue), et la clé API n'est jamais lue depuis le fichier : seul le nom de
-/// la variable d'environnement qui la contient y figure.
+/// An unknown key is an error, so a typo never goes unnoticed. The API key is
+/// never read from the file: only the name of the environment variable that
+/// holds it lives there.
 namespace paraclet.config
 
-/// Regex de prompt du repli sans OSC 133 : `user@hôte:chemin$ commande`,
-/// `❯ commande`, `# commande`… Le groupe `cmd` capture la commande tapée.
+/// Prompt regex used as a fallback when the shell emits no OSC 133 marks:
+/// `user@host:path$ command`, `❯ command`, `# command` and so on. The `cmd`
+/// group captures the typed command.
 pub const DEFAULT_PROMPT_REGEX: str = r"^(?:\S+@\S+?)?[^\s$#❯➜»]{0,40}[$#❯➜»]\s(?P<cmd>.*)$"
 
 pub struct TmuxConfig {
     socket_name: str = ""
     socket_path: str = ""
-    /// Noms des sessions à observer ; vide = toutes.
+    /// Names of the sessions to watch; empty means all of them.
     sessions: Vec<str> = []
     initial_capture_lines: u64 = 2000
     read_only_client: bool = false
@@ -106,7 +107,7 @@ pub struct Config {
     journal: JournalConfig = JournalConfig {}
 }
 
-/// Erreur de configuration, message prêt à afficher.
+/// Configuration error, with a message ready to print.
 pub struct ConfigError {
     msg: str
 }
@@ -121,16 +122,16 @@ priv fn bad(msg: str) -> ConfigError {
     ConfigError { msg: msg.clone() }
 }
 
-/// Analyse un document TOML. Les chemins relatifs sont résolus depuis `base_dir`, `~` vers `home`.
+/// Parses a TOML document. Relative paths resolve from `base_dir`, `~` to `home`.
 pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError } {
     let doc = toml.parse(text) catch {
-        toml.Error { line, col, msg, .. } => fail bad("TOML invalide (ligne $line, colonne $col) : $msg"),
+        toml.Error { line, col, msg, .. } => fail bad("invalid TOML (line $line, column $col): $msg"),
     }
     let cfg = Config {}
-    let .Table(sections) = doc else { fail bad("le document TOML n'est pas une table") }
+    let .Table(sections) = doc else { fail bad("the TOML document is not a table") }
     for e in sections {
         let section = e.key.clone()
-        let .Table(entries) = e.value else { fail bad("« $section » doit être une section [${section}]") }
+        let .Table(entries) = e.value else { fail bad("\"$section\" must be a [${section}] section") }
         if section == "tmux" {
             for kv in entries { read_tmux(mut cfg.tmux, kv)? }
         } else if section == "state" {
@@ -150,7 +151,7 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
         } else if section == "journal" {
             for kv in entries { read_journal(mut cfg.journal, kv)? }
         } else {
-            fail bad("section inconnue [$section]")
+            fail bad("unknown section [$section]")
         }
     }
     cfg.context.engagement_path = expand_path(cfg.context.engagement_path, base_dir, home)
@@ -161,26 +162,26 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
     cfg
 }
 
-/// Vérifications de cohérence après lecture.
+/// Consistency checks once everything is read.
 pub fn validate(cfg: Config) fails { ConfigError } {
     if cfg.web.port == 0 || cfg.web.port > 65535 {
-        fail bad("[web] port doit être entre 1 et 65535")
+        fail bad("[web] port must be between 1 and 65535")
     }
     if cfg.llm.base_url.is_empty() {
-        fail bad("[llm] base_url est vide")
+        fail bad("[llm] base_url is empty")
     }
     if !cfg.llm.base_url.starts_with("http://") && !cfg.llm.base_url.starts_with("https://") {
-        fail bad("[llm] base_url doit commencer par http:// ou https://")
+        fail bad("[llm] base_url must start with http:// or https://")
     }
     if cfg.llm.model.is_empty() {
-        fail bad("[llm] model est vide")
+        fail bad("[llm] model is empty")
     }
     if cfg.llm.temperature < 0.0 || cfg.llm.temperature > 2.0 {
-        fail bad("[llm] temperature doit être entre 0 et 2")
+        fail bad("[llm] temperature must be between 0 and 2")
     }
 }
 
-/// Résout `~/` et les chemins relatifs à `base_dir`.
+/// Resolves `~/`, and paths relative to `base_dir`.
 pub fn expand_path(p: str, base_dir: str, home: str) -> str {
     if p.is_empty() || p.starts_with("/") {
         return p.clone()
@@ -195,26 +196,26 @@ pub fn expand_path(p: str, base_dir: str, home: str) -> str {
 }
 
 
-// --- lecture typée -------------------------------------------------------
+// --- typed reads ---------------------------------------------------------
 
 priv fn want_str(sec: str, kv: toml.Entry) -> str fails { ConfigError } {
     match kv.value {
         .Str { v } => v.clone(),
-        _ => fail bad("[$sec] ${kv.key} doit être une chaîne"),
+        _ => fail bad("[$sec] ${kv.key} must be a string"),
     }
 }
 
 priv fn want_bool(sec: str, kv: toml.Entry) -> bool fails { ConfigError } {
     match kv.value {
         .Bool { v } => v,
-        _ => fail bad("[$sec] ${kv.key} doit être true ou false"),
+        _ => fail bad("[$sec] ${kv.key} must be true or false"),
     }
 }
 
 priv fn want_u64(sec: str, kv: toml.Entry) -> u64 fails { ConfigError } {
     match kv.value {
         .Int { v } if v >= 0 => v.to_u64(),
-        _ => fail bad("[$sec] ${kv.key} doit être un entier positif"),
+        _ => fail bad("[$sec] ${kv.key} must be a positive integer"),
     }
 }
 
@@ -222,24 +223,24 @@ priv fn want_f64(sec: str, kv: toml.Entry) -> f64 fails { ConfigError } {
     match kv.value {
         .Float { v } if v >= 0.0 => v,
         .Int { v } if v >= 0 => v.to_f64(),
-        _ => fail bad("[$sec] ${kv.key} doit être un nombre positif"),
+        _ => fail bad("[$sec] ${kv.key} must be a positive number"),
     }
 }
 
 priv fn want_strs(sec: str, kv: toml.Entry) -> Vec<str> fails { ConfigError } {
-    let .Array(items) = kv.value else { fail bad("[$sec] ${kv.key} doit être une liste de chaînes") }
+    let .Array(items) = kv.value else { fail bad("[$sec] ${kv.key} must be a list of strings") }
     let out = []
     for it in items {
         match it {
             .Str { v } => out.push(v.clone()),
-            _ => fail bad("[$sec] ${kv.key} doit être une liste de chaînes"),
+            _ => fail bad("[$sec] ${kv.key} must be a list of strings"),
         }
     }
     out
 }
 
 priv fn unknown(sec: str, kv: toml.Entry) -> ConfigError {
-    bad("clé inconnue [$sec] ${kv.key}")
+    bad("unknown key [$sec] ${kv.key}")
 }
 
 priv fn read_tmux(mut c: TmuxConfig, kv: toml.Entry) fails { ConfigError } {
@@ -300,9 +301,9 @@ priv fn read_redact(mut c: RedactConfig, kv: toml.Entry) fails { ConfigError } {
     if k == "enabled" {
         c.enabled = want_bool("redact", kv)?
     } else if k == "patterns" {
-        let .Array(items) = kv.value else { fail bad("[[redact.patterns]] doit être un tableau de tables") }
+        let .Array(items) = kv.value else { fail bad("[[redact.patterns]] must be an array of tables") }
         for it in items {
-            let .Table(fields) = it else { fail bad("[[redact.patterns]] doit être un tableau de tables") }
+            let .Table(fields) = it else { fail bad("[[redact.patterns]] must be an array of tables") }
             let name = ""
             let re = ""
             for f in fields {
@@ -311,7 +312,7 @@ priv fn read_redact(mut c: RedactConfig, kv: toml.Entry) fails { ConfigError } {
                 else { fail unknown("redact.patterns", f) }
             }
             if re.is_empty() {
-                fail bad("[[redact.patterns]] « $name » : regex manquante")
+                fail bad("[[redact.patterns]] \"$name\": missing regex")
             }
             c.patterns.push(UserPattern { name, regex: re })
         }
@@ -323,7 +324,7 @@ priv fn read_redact(mut c: RedactConfig, kv: toml.Entry) fails { ConfigError } {
 priv fn read_llm(mut c: LlmConfig, kv: toml.Entry) fails { ConfigError } {
     let k = kv.key.clone()
     if k == "api_key" {
-        fail bad("[llm] api_key est refusée en clair : mettez la clé dans une variable d'environnement et son nom dans api_key_env")
+        fail bad("[llm] a plaintext api_key is refused: put the key in an environment variable and its name in api_key_env")
     }
     if k == "base_url" { c.base_url = want_str("llm", kv)? }
     else if k == "api_key_env" { c.api_key_env = want_str("llm", kv)? }

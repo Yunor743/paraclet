@@ -1,26 +1,26 @@
-# Engagement : Lantern (Hack The Box)
+# Engagement: Lantern (Hack The Box)
 
 ## Scope
 
-- Autorisé : 10.10.11.42 (`lantern.htb`, `portail.lantern.htb`)
-- Interdit : tout le reste, en particulier 10.10.12.0/24 (autres joueurs)
-- Pas de déni de service, pas de bruteforce massif (au plus 1 000 essais)
+- Allowed: 10.10.11.42 (`lantern.htb`, `portal.lantern.htb`)
+- Forbidden: everything else, especially 10.10.12.0/24 (other players)
+- No denial of service, no large brute force (1,000 attempts at most)
 
-## Objectifs
+## Goals
 
 1. user.txt
 2. root.txt
 
-## Fenêtre et contraintes
+## Window and constraints
 
-- Machine réinitialisée chaque nuit : noter les identifiants trouvés.
-- VPN : tun0, adresse 10.10.14.7.
+- The machine is reset every night: write down any credentials you find.
+- VPN: tun0, address 10.10.14.7.
 
 ## Notes
 
-- 80/tcp redirige vers `portail.lantern.htb` : ajouté à /etc/hosts.
-- Le formulaire de connexion renvoie un message différent si l'utilisateur existe.
+- 80/tcp redirects to `portal.lantern.htb`, added to /etc/hosts.
+- The login form returns a different message when the user exists.
 
-## Constats confirmés
+## Confirmed findings
 
-- (vide)
+- (none yet)

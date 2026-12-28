@@ -1,10 +1,10 @@
 {
-  description = "Paraclet : il se tient derrière toi. Conseiller de pentest qui observe tmux en lecture seule.";
+  description = "Paraclet: it stands behind you. A pentest advisor that watches tmux read-only.";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    # Sources de Blood au tag de la toolchain : fournissent hors ligne les
-    # paquets officiels verrouillés dans package.lock (regex, toml).
+    # Blood sources at the toolchain tag: they provide, offline, the official
+    # packages pinned in package.lock (regex, toml).
     blood-src = {
       url = "github:anomalyco/blood/v0.0.25";
       flake = false;
@@ -18,7 +18,7 @@
       blood-src,
     }:
     let
-      # La toolchain Blood n'est publiée que pour x86_64-linux (et arm64, non testé ici).
+      # The Blood toolchain is only published for x86_64-linux (and arm64, not tested here).
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       clang = pkgs.llvmPackages_19.clang;
@@ -29,7 +29,7 @@
       };
       paraclet-static = paraclet.override { static = true; };
       release = pkgs.callPackage ./nix/release.nix { inherit paraclet-static; };
-      # Documentation (mdBook), publiée sur GitHub Pages.
+      # Documentation (mdBook), published on GitHub Pages.
       docs = pkgs.runCommand "paraclet-docs" { nativeBuildInputs = [ pkgs.mdbook ]; } ''
         cp -r ${./docs} docs
         chmod -R u+w docs
@@ -51,7 +51,7 @@
       apps.${system}.default = {
         type = "app";
         program = "${paraclet}/bin/paraclet";
-        meta.description = "Lance Paraclet (attach par défaut)";
+        meta.description = "Runs Paraclet (attach by default)";
       };
 
       devShells.${system}.default = pkgs.mkShell {
@@ -69,19 +69,19 @@
           pkgs.zig
         ];
         shellHook = ''
-          echo "paraclet : $(blood --version)"
+          echo "paraclet: $(blood --version)"
           echo "  blood test        tests"
-          echo "  blood build -o paraclet   binaire"
-          echo "  scripts/e2e.sh    scénario de bout en bout"
+          echo "  blood build -o paraclet   binary"
+          echo "  scripts/e2e.sh    end-to-end scenario"
           echo "  mdbook serve docs documentation"
         '';
       };
 
       checks.${system} = {
         inherit paraclet;
-        # Les fichiers embarqués doivent refléter web/.
+        # Embedded files must match web/.
         assets =
-          pkgs.runCommand "paraclet-assets-a-jour"
+          pkgs.runCommand "paraclet-assets-up-to-date"
             {
               nativeBuildInputs = [ pkgs.coreutils ];
             }

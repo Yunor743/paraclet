@@ -1,10 +1,10 @@
-// Bords déchirés des titres h1, comme sur la planche « Dix noms » : chaque
-// titre reçoit un tracé irrégulier, stable (dérivé de son texte), jamais tiré
-// au hasard à chaque chargement.
+// Torn edges for h1 titles, like on the "Ten names" board: each title gets
+// an uneven outline that is stable (derived from its text), never redrawn at
+// random on each load.
 (function () {
   "use strict";
 
-  // Générateur pseudo-aléatoire déterministe (mulberry32) amorcé par le texte.
+  // Deterministic pseudo-random generator (mulberry32) seeded by the text.
   function seeded(text) {
     let h = 2166136261;
     for (let i = 0; i < text.length; i++) {
@@ -19,7 +19,7 @@
     };
   }
 
-  // Même vocabulaire de déchirures que la planche : 0, 2, 3, 7 ou 12 %.
+  // Same set of tears as the board: 0, 2, 3, 7 or 12 %.
   const TEARS = [0, 2, 3, 7, 12];
 
   function tornPolygon(text) {

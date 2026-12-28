@@ -1,108 +1,111 @@
 # AGENTS.md
 
-Consignes pour les agents (et les humains) qui modifient Paraclet.
+Guidelines for agents (and humans) who change Paraclet.
 
-## Le projet
+## The project
 
-Paraclet observe une session tmux **en lecture seule**, détecte les commandes,
-suit le focus de l'humain, consulte un modèle compatible OpenAI au bon moment
-et publie conseils et constats sur sa sortie standard et dans une interface
-web locale (127.0.0.1:6666). Écrit en **Blood 0.0.25** (pré-alpha). La
-documentation utilisateur est dans `docs/src/` (mdBook, publiée sur GitHub
-Pages) ; `docs/src/fonctionnement.md` décrit l'architecture.
+Paraclet watches a tmux session **read-only**, finds the commands, follows
+the human's focus, asks an OpenAI-compatible model at the right moment, and
+publishes advice and findings on its standard output and in a local web UI
+(127.0.0.1:6666). Written in **Blood 0.0.25** (pre-alpha). The user
+documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
+`docs/src/how-it-works.md` describes the architecture.
 
-## Invariants à ne jamais casser
+## Invariants you must never break
 
-1. **Lecture seule.** Aucune commande tmux qui modifie l'état : pas de
-   `send-keys`, `pipe-pane`, `kill-*`, `select-*`, `resize-*`, `set-*`.
-   Toute requête passe par `Tmux.query`, qui applique la liste blanche
-   `READ_ONLY_COMMANDS` (`src/tmux/tmux.blood`). Seule exception : le client
-   de contrôle (`Tmux.control_command`, `attach-session -f ignore-size`). N'élargis pas cette liste à
-   une commande qui écrit. Rien n'est jamais écrit sur l'entrée d'un client de
-   contrôle.
-2. **Redaction avant envoi.** Toute donnée issue des terminaux, de
-   l'engagement ou des chemins passe par `Redactor.redact` avant d'entrer
-   dans le contexte, puis `mask_known` sur le message complet.
-3. **Clé API.** Jamais dans le fichier de configuration (`api_key` est
-   refusée), jamais sur la ligne de commande d'un processus (curl la reçoit
-   sur stdin), jamais dans un journal, un log ou l'instantané web.
-4. **Interface web.** Pas d'`innerHTML` avec des données (elles viennent des
-   cibles auditées), pas de ressource externe (CSP `default-src 'none'`),
-   contrôle de `Host`, en-tête `X-Paraclet` sur le POST. Le serveur ne fait
-   que lire un instantané et compter des demandes d'analyse.
-5. **Pas de TLS Blood.** Le transport HTTP passe par curl : la pile TLS de
-   Blood est déclarée non auditée par ses auteurs.
+1. **Read-only.** No tmux command that changes state: no `send-keys`,
+   `pipe-pane`, `kill-*`, `select-*`, `resize-*`, `set-*`. Every query goes
+   through `Tmux.query`, which enforces the `READ_ONLY_COMMANDS` allowlist
+   (`src/tmux/tmux.blood`). The only exception is the control client
+   (`Tmux.control_command`, `attach-session -f ignore-size`). Never widen the
+   allowlist to a command that writes. Nothing is ever written to a control
+   client's input.
+2. **Redact before sending.** Any data coming from the terminals, the
+   engagement file or paths goes through `Redactor.redact` before entering
+   the context, then `mask_known` runs on the whole message.
+3. **API key.** Never in the config file (`api_key` is refused), never on a
+   process command line (curl reads it from stdin), never in a journal, a log
+   or the web snapshot.
+4. **Web UI.** No `innerHTML` with data (it comes from the audited targets),
+   no outside resources (CSP `default-src 'none'`), `Host` header check,
+   `X-Paraclet` header on the POST. The server only reads a snapshot and
+   counts analysis requests.
+5. **No Blood TLS.** HTTP goes through curl: Blood's authors say its TLS stack
+   is unaudited.
+6. **Paraclet's own pane** (`$TMUX_PANE`) is never watched, otherwise its
+   advice feeds back into new analyses.
 
-## Commandes
+## Commands
 
-Tout se fait dans `nix develop` (toolchain Blood, Clang, tmux, curl, socat,
-mdBook, zig).
+Everything happens inside `nix develop` (Blood toolchain, Clang, tmux, curl,
+socat, mdBook, zig).
 
 ```console
-blood check                    # typage et ownership
-blood test --all-reaching      # tous les tests
-blood lint                     # aucun avertissement toléré (les conseils justifiés sont commentés)
+blood check                    # types and ownership
+blood test --all-reaching      # every test
+blood lint                     # no warning allowed (justified advice is commented)
 blood build -o paraclet
-scripts/e2e.sh ./paraclet      # scénario complet : tmux isolé, faux modèle, interface
-nix flake check                # paquet hors ligne + tests + fichiers embarqués à jour
-nix build .#release            # archive avec binaire statique
+scripts/e2e.sh ./paraclet      # full scenario: isolated tmux, fake model, web UI
+nix flake check                # offline package + tests + embedded files up to date
+nix build .#release            # archive with the static binary
 mdbook serve docs              # documentation
 ```
 
-Avant de conclure un changement : `blood test --all-reaching`, `blood lint`,
-`scripts/e2e.sh` si le comportement observable change, `nix flake check` si
-les dépendances, le flake ou `web/` changent.
+Before you call a change done: `blood test --all-reaching`, `blood lint`,
+`scripts/e2e.sh` if visible behavior changes, `nix flake check` if the
+dependencies, the flake or `web/` change.
 
-## Règles de travail
+## Working rules
 
-- **Langue** : français pour tout ce que lit un humain (messages, sortie,
-  interface, documentation, commentaires, messages de commit). Identifiants de
-  code et noms de tests en anglais.
-- **`web/` modifié ⇒ `scripts/gen-assets.sh`**, puis commit de
-  `src/web/assets.blood` avec la source.
-- **Dépendances Blood modifiées ⇒** `blood pkg lock` puis
-  `scripts/update-blood-receipts.sh` (réseau requis), sinon le build Nix hors
-  ligne échoue.
-- **Version** : `package.blood`, `src/main.blood` (`VERSION` et l'attribut
-  `version` de la ligne de commande) et `nix/package.nix` restent alignés.
-- **Documentation** : toute option, clé de configuration ou comportement
-  visible ajouté ou modifié est reporté dans `docs/src/` (et dans
-  `config.example.toml` pour une clé).
-- **Tests à côté du code** (`foo_tests.blood`). Logique pure testée sans
-  système (horloge injectée dans `trigger.blood`, fonctions pures dans
+- **Language**: English for everything a human reads (messages, output, web
+  UI, documentation, comments, commit messages). Write it plainly and
+  naturally, and don't use the em dash or en dash.
+- **`web/` changed means `scripts/gen-assets.sh`**, then commit
+  `src/web/assets.blood` together with the source.
+- **Blood dependencies changed means** `blood pkg lock` then
+  `scripts/update-blood-receipts.sh` (needs the network), otherwise the
+  offline Nix build fails.
+- **Version**: `package.blood`, `src/main.blood` (`VERSION` and the `version`
+  attribute of the command line) and `nix/package.nix` stay in sync. The
+  release workflow checks them.
+- **Documentation**: every option, config key or visible behavior you add or
+  change goes into `docs/src/` (and into `config.example.toml` for a key).
+- **Tests next to the code** (`foo_tests.blood`). Pure logic is tested
+  without the system (injected clock in `trigger.blood`, pure functions in
   `context.blood`, `findings.blood`, `web/server.blood`).
 
-## Tests qui touchent au système
+## Tests that touch the system
 
-- **Jamais le serveur tmux de l'utilisateur.** Les tests créent leur serveur
-  avec `-S` dans un dossier temporaire (`std.test.TempDir`) et le tuent à la
-  fin. Les scripts utilisent `mktemp -d`.
-- **Jamais d'entrée infinie** (`/dev/zero`, `yes`) vers un pty ou un client :
-  un client humain simulé lit un tube gardé ouvert sans données
-  (`sleep … > fifo`).
-- **Jamais de `pkill -f motif`** : le motif apparaît dans la ligne de commande
-  du shell qui l'exécute. Suivre les PID et les tuer explicitement.
-- Le bac à sable de Nix est en locale C, sans pty : les formats `-F` de tmux
-  utilisent le séparateur imprimable `|=|` (tmux remplace les tabulations par
-  `_` en locale C) et les requêtes passent `-u`.
+- **Never the user's tmux server.** Tests create their own server with `-S`
+  in a temporary folder (`std.test.TempDir`) and kill it at the end. Scripts
+  use `mktemp -d`.
+- **Never an endless input** (`/dev/zero`, `yes`) into a pty or a client: a
+  simulated human client reads from a pipe that stays open with no data
+  (`sleep ... > fifo`).
+- **Never `pkill -f pattern`**: the pattern shows up in the command line of
+  the shell running it. Track PIDs and kill them explicitly.
+- The Nix sandbox runs in the C locale, with no pty: tmux `-F` formats use the
+  printable separator `|=|` (tmux replaces tabs with `_` in the C locale) and
+  queries pass `-u`.
 
-## Écrire du Blood
+## Writing Blood
 
-- `s[a..b]` est une vue : `paraclet.util.sub` pour une copie. Couper au
-  milieu d'un caractère UTF-8 est fatal : travailler sur `std.bytes.Bytes`
-  pour manipuler des octets.
-- `$nom` interpole dans une chaîne : `$$` pour un dollar, ou `r"…"`.
-- Ressources linéaires (`IoChild`, `Fd`, tâches `fork`) : consommées sur
-  chaque chemin, y compris les erreurs (`try` puis traitement).
-- `read_stdout_within` échoue avec `TimedOut` à l'expiration du délai.
-- État mutable dans la boucle principale ; les tâches communiquent par
-  canaux et lisent des valeurs partageables.
-- Références hors ligne : `blood guide <sujet>`, `blood show --docs <symbole>`,
-  et `share/skill/` dans la toolchain.
+- `s[a..b]` is a view: use `paraclet.util.sub` for a copy. Slicing through
+  the middle of a UTF-8 character is fatal, so work on `std.bytes.Bytes` when
+  you handle bytes.
+- `$name` interpolates in a string: `$$` for a dollar sign, or `r"..."`.
+- Linear resources (`IoChild`, `Fd`, `fork` tasks): consumed on every path,
+  errors included (`try`, then handle the result).
+- `read_stdout_within` fails with `TimedOut` when the delay runs out.
+- Mutable state lives in the main loop; tasks talk through channels and read
+  shareable values.
+- Offline references: `blood guide <topic>`, `blood show --docs <symbol>`,
+  and `share/skill/` in the toolchain.
 
-## Charte graphique
+## Art direction
 
-Suie `#090808`, Os `#E2D8C4`, Sang `#C81420`, Caillot `#600C12`. Jacquard 24
-pour le nom et les grands titres (jamais sous 40 px), IBM Plex Mono pour tout
-le reste. **Le rouge signale une seule chose : l'IA intervient.** L'ombre se
-fait en traits, jamais en dégradé. Détails : `docs/src/charte.md`.
+Soot `#090808`, Bone `#E2D8C4`, Blood `#C81420`, Clot `#600C12`. Jacquard 24
+for the name and big titles (never below 40 px), IBM Plex Mono for
+everything else. **Red means one thing only: the AI is stepping in.**
+Shadows are drawn with lines, never gradients. Details:
+`docs/src/art-direction.md`.

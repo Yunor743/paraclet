@@ -1,9 +1,9 @@
-/// Décide quand consulter le modèle. Logique pure : l'horloge (millisecondes
-/// monotones) est passée en paramètre, ce qui permet de la simuler en test.
+/// Decides when to ask the model. Pure logic: the clock (monotonic
+/// milliseconds) is passed in, so tests can fake it.
 ///
-/// Priorités : motif notable, puis fin de commande, puis changement de focus,
-/// puis heartbeat. Pendant un appel, ou avant l'intervalle minimum, les
-/// déclencheurs restent en attente et sont fusionnés dans l'appel suivant.
+/// Priorities: notable pattern, then finished command, then focus change,
+/// then heartbeat. While a call is running, or before the minimum interval,
+/// triggers wait and get merged into the next call.
 namespace paraclet.trigger
 
 @derive(Copy, Eq)
@@ -28,9 +28,9 @@ pub fn Kind.label(k: Kind) -> str {
 pub struct Trigger {
     kind: Kind
     pane: str
-    /// Motif notable qui a déclenché, le cas échéant.
+    /// The notable pattern that fired, if any.
     pattern: str = ""
-    /// Nombre de déclencheurs fusionnés dans celui-ci.
+    /// How many triggers were merged into this one.
     merged: u64 = 1
 }
 
@@ -39,7 +39,7 @@ pub struct Engine {
     idle_ms: u64
     on_focus: bool
     focus_stable_ms: u64
-    /// 0 = pas de heartbeat.
+    /// 0 means no heartbeat.
     heartbeat_ms: u64
     min_interval_ms: u64
     notable: Vec<regex.Matcher>
@@ -62,7 +62,7 @@ priv fn ms(secs: f64) -> u64 {
     if secs <= 0.0 { 0 } else { (secs * 1000.0).to_u64() }
 }
 
-/// Erreur de motif notable invalide.
+/// An invalid notable pattern.
 pub struct BadPattern {
     pattern: str
     why: str
@@ -99,7 +99,7 @@ pub fn Engine.on_output(mut e: Engine, pane: str, now: u64) {
     }
 }
 
-/// Cherche un motif notable dans des lignes finalisées. Renvoie le motif trouvé.
+/// Looks for a notable pattern in finished lines. Returns the pattern found.
 pub fn Engine.on_lines(mut e: Engine, pane: str, lines: Vec<str>) -> Option<str> {
     for i in 0..e.notable.len() {
         for l in lines {
@@ -136,7 +136,7 @@ pub fn Engine.on_focus(mut e: Engine, pane: str, now: u64) {
     }
 }
 
-/// Analyse demandée explicitement (interface web).
+/// An analysis requested explicitly (web UI).
 pub fn Engine.request_manual(mut e: Engine) {
     e.pending_manual = true
 }
@@ -171,8 +171,8 @@ priv fn Engine.candidates(e: Engine, now: u64) -> Vec<Trigger> {
     out
 }
 
-/// Le déclencheur à exécuter maintenant, s'il y en a un. Une demande manuelle
-/// ignore l'intervalle minimum, jamais un appel en vol.
+/// The trigger to run now, if any. A manual request skips the minimum
+/// interval, but never a call that is already running.
 pub fn Engine.poll(e: Engine, now: u64, busy: bool) -> Option<Trigger> {
     if busy {
         return .None
@@ -193,13 +193,13 @@ pub fn Engine.poll(e: Engine, now: u64, busy: bool) -> Option<Trigger> {
     .Some(first)
 }
 
-/// Un appel part : tout ce qui était en attente est absorbé.
+/// A call goes out: everything that was waiting gets absorbed.
 pub fn Engine.mark_fired(mut e: Engine, now: u64) {
     e.last_call = .Some(now)
     e.clear_pending()
 }
 
-/// Contexte inchangé : rien n'est envoyé, mais on ne redéclenche pas en boucle.
+/// The context did not change: nothing is sent, and we don't fire again in a loop.
 pub fn Engine.mark_skipped(mut e: Engine) {
     e.clear_pending()
 }

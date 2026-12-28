@@ -1,7 +1,7 @@
-/* Paraclet : gravure liturgique, appliquée à la documentation.
-   Suie #090808, Os #E2D8C4, Sang #C81420, Caillot #600C12.
-   Le rouge signale l'intervention de l'IA ; dans la documentation, il ne
-   marque que les grands titres (le nom) et les liens, jamais la navigation. */
+/* Paraclet: liturgical engraving, applied to the documentation.
+   Soot #090808, Bone #E2D8C4, Blood #C81420, Clot #600C12.
+   Red means the AI is stepping in; in the documentation it only marks the
+   big titles (the name) and links, never the navigation. */
 
 @font-face {
   font-family: "Jacquard 24";
@@ -21,7 +21,7 @@
   font-display: swap;
 }
 
-/* Un seul thème, quel que soit celui choisi : la charte est sombre. */
+/* One theme, whichever is picked: the art direction is dark. */
 html.coal, html.light, html.rust, html.navy, html.ayu {
   --bg: #090808;
   --fg: #e2d8c4;
@@ -75,13 +75,13 @@ body { background: var(--bg); }
 .content main { max-width: 820px; }
 .content { line-height: 1.65; }
 
-/* Le sélecteur de thème n'a plus d'objet. */
+/* The theme picker has nothing left to pick. */
 #mdbook-theme-toggle { display: none; }
 
-/* --- titres « Dix noms » ------------------------------------------------
-   Gothique en pixels sur un bandeau de sang aux bords arrachés. Le tracé
-   déchiré est calculé par paraclet.js, une fois par titre. Jacquard 24 n'est
-   jamais employée sous 40 px. */
+/* --- "Ten names" titles -------------------------------------------------
+   Pixel blackletter on a band of blood with torn edges. The torn outline is
+   computed by paraclet.js, once per title. Jacquard 24 is never used below
+   40 px. */
 .content h1 {
   display: inline-block;
   margin: 0.2em 0 0.6em -6px;
@@ -114,7 +114,7 @@ body { background: var(--bg); }
 .content h2 a.header:link, .content h3 a.header:link,
 .content h2 a.header:visited, .content h3 a.header:visited { color: #e2d8c4; }
 
-/* Le nom, en grand, en tête d'introduction. */
+/* The name, large, at the top of the introduction. */
 .paraclet-name {
   font-family: "Jacquard 24", serif;
   font-size: 96px;
@@ -122,7 +122,7 @@ body { background: var(--bg); }
   margin: 0.1em 0 0.2em;
 }
 
-/* Gravures : un seul symbole, centré, frontal. */
+/* Engravings: one symbol, centered, facing you. */
 .gravure { text-align: center; margin: 1.5em 0; }
 .gravure img { max-width: min(100%, 420px); height: auto; display: inline-block; }
 .gravure figcaption { color: #9c9282; font-size: 0.85em; margin-top: 0.6em; }
@@ -132,7 +132,7 @@ code { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 pre { background: #110f0e !important; border-left: 2px solid #4a403b; }
 .hljs { background: #110f0e !important; }
 
-/* Encadrés : l'attention en rouge, le reste en traits. */
+/* Callouts: warnings in red, the rest in lines. */
 blockquote { border-left: 2px solid #4a403b; }
 .blockquote-tag-warning, .blockquote-tag-caution { border-left-color: #c81420 !important; }
 

@@ -13,24 +13,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
-      - name: Version cohérente avec l'étiquette
+      - name: Versions match the tag
         run: |
           want=${GITHUB_REF_NAME#v}
-          check() { grep -q "$2" "$1" || { echo "$1 : version différente de $want"; exit 1; }; }
+          check() { grep -q "$2" "$1" || { echo "$1: version does not match $want"; exit 1; }; }
           check package.blood "version: \"$want\""
           check src/main.blood "pub const VERSION: str = \"$want\""
           check src/main.blood "version: \"$want\")"
           check nix/package.nix "version = \"$want\";"
-      - name: Archive (binaire statique musl)
+      - name: Archive (static musl binary)
         run: |
           nix build .#release -L
           mkdir -p dist
           cp result/* dist/
           ls -l dist/
-      - name: Release GitHub
+      - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "Paraclet ${GITHUB_REF_NAME#v}" \
-            --notes "Binaire statique pour Linux x86_64 (processeur x86-64-v3). Vérifier avec \`sha256sum -c\`. Nécessite tmux ≥ 3.2 et curl. Avec Nix : \`nix run github:${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}\`."
+            --notes "Static binary for Linux x86_64 (x86-64-v3 CPU). Check it with \`sha256sum -c\`. Needs tmux 3.2 or newer and curl. With Nix: \`nix run github:${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}\`."

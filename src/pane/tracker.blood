@@ -1,14 +1,14 @@
-/// Suivi texte d'un pane : reconstitue les lignes qui défilent à partir du flux
-/// brut de `%output`, archive les lignes finalisées et détecte les commandes.
+/// Text tracking for a pane: rebuilds the scrolling lines from the raw
+/// `%output` stream, archives finished lines and detects commands.
 ///
-/// C'est un mini-terminal « une ligne » : retours chariot (barres de
-/// progression), effacements et déplacements de curseur sur la ligne courante
-/// suffisent à retrouver le texte d'un shell. L'écran alternatif (vim, htop…)
-/// n'est pas archivé. Les commandes sont délimitées par les marques OSC 133
-/// (A, B, C, D) quand le shell les émet, sinon par une regex de prompt.
+/// It is a small "one line" terminal: carriage returns (progress bars),
+/// erasing and cursor moves on the current line are enough to recover what a
+/// shell printed. The alternate screen (vim, htop...) is not archived.
+/// Commands are delimited by OSC 133 marks (A, B, C, D) when the shell emits
+/// them, and by a prompt regex otherwise.
 namespace paraclet.pane
 
-/// Comment une commande a été délimitée.
+/// How a command was delimited.
 @derive(Copy, Eq)
 pub enum Detection {
     Osc133
@@ -22,20 +22,20 @@ pub fn Detection.label(d: Detection) -> str {
     }
 }
 
-/// Une commande terminée.
+/// A finished command.
 pub struct Finished {
     pane: str
     cmd: str
-    /// Horodatages murs en millisecondes depuis l'époque Unix.
+    /// Wall clock timestamps, in milliseconds since the Unix epoch.
     started_ms: i64
     ended_ms: i64
     exit_code: Option<i64>
-    /// Début et fin de la sortie, tronquée au milieu si elle est longue.
+    /// Start and end of the output, cut in the middle when it is long.
     output: str
     source: Detection
 }
 
-/// Ce qu'un appel à `feed` a produit.
+/// What one call to `feed` produced.
 pub struct FeedResult {
     finished: Vec<Finished>
     new_lines: Vec<str>
@@ -44,7 +44,7 @@ pub struct FeedResult {
 priv struct Running {
     cmd: str
     started_ms: i64
-    /// Index absolu de la première ligne de sortie.
+    /// Absolute index of the first output line.
     output_start: u64
     source: Detection
 }
@@ -70,23 +70,23 @@ pub struct Tracker {
     seq: Vec<u8> = []
     utf8: Vec<u8> = []
     line: Vec<u32> = []
-    /// Position d'écriture dans la ligne logique.
+    /// Write position in the logical line.
     col: u64 = 0
-    /// Largeur du pane (0 = inconnue). Une ligne logique plus large que le
-    /// pane occupe plusieurs rangées : un retour chariot ne ramène qu'au début
-    /// de la rangée courante, comme dans un vrai terminal.
+    /// Pane width (0 means unknown). A logical line wider than the pane spans
+    /// several rows, and a carriage return only goes back to the start of the
+    /// current row, like in a real terminal.
     width: u64 = 0
-    /// Dernière colonne d'une rangée écrite : le repli aura lieu au prochain
-    /// caractère (le curseur reste sur cette colonne d'ici là).
+    /// The last column of a row was written: the wrap happens on the next
+    /// character (until then the cursor stays on that column).
     pending: bool = false
     alt: bool = false
     saved_line: Vec<u32> = []
     saved_col: u64 = 0
-    /// Archive en anneau : les lignes valides sont `archive[head..]`.
+    /// Ring archive: the valid lines are `archive[head..]`.
     archive: Vec<str> = []
     head: u64 = 0
     cap: u64
-    /// Nombre total de lignes archivées depuis le début.
+    /// Total number of lines archived since the start.
     total: u64 = 0
     osc133: bool = false
     has_input: bool = false
@@ -109,24 +109,24 @@ pub fn Tracker.new(pane: str, cap: u64, output_lines: u64, move prompt: Option<r
     }
 }
 
-/// Largeur du pane, en colonnes (0 = inconnue : pas d'émulation du repli).
+/// Pane width in columns (0 means unknown: no wrap emulation).
 pub fn Tracker.set_width(mut t: Tracker, width: u64) {
     t.width = width
     t.pending = false
 }
 
-/// Position réelle du curseur : en attente de repli, il est encore sur la
-/// dernière colonne de la rangée.
+/// The real cursor position: while a wrap is pending, it still sits on the
+/// last column of the row.
 priv fn Tracker.cursor(t: Tracker) -> u64 {
     if t.pending { t.col - 1 } else { t.col }
 }
 
-/// Début de la rangée physique qui contient la position `p`.
+/// Start of the physical row that holds position `p`.
 priv fn Tracker.row_start(t: Tracker, p: u64) -> u64 {
     if t.width == 0 { 0 } else { p - p % t.width }
 }
 
-/// Dernière position de la rangée qui contient `p` (ou la limite de ligne).
+/// Last position of the row that holds `p` (or the line limit).
 priv fn Tracker.row_end(t: Tracker, p: u64) -> u64 {
     if t.width == 0 { MAX_LINE } else { t.row_start(p) + t.width - 1 }
 }
@@ -136,7 +136,7 @@ priv fn Tracker.move_to(mut t: Tracker, p: u64) {
     t.pending = false
 }
 
-/// Traite un morceau de sortie brute.
+/// Handles a chunk of raw output.
 pub fn Tracker.feed(mut t: Tracker, data: [u8], now_ms: i64) -> FeedResult {
     t.now_ms = now_ms
     for i in 0..data.len() {
@@ -149,7 +149,7 @@ pub fn Tracker.feed(mut t: Tracker, data: [u8], now_ms: i64) -> FeedResult {
     }
 }
 
-/// Ligne en cours de saisie ou d'affichage, sans les espaces de fin.
+/// The line being typed or printed, without trailing spaces.
 pub fn Tracker.partial_line(t: Tracker) -> str {
     chars_to_str(t.line).trim_end()
 }
@@ -166,7 +166,7 @@ pub fn Tracker.set_alternate(mut t: Tracker, on: bool) {
     t.alt = on
 }
 
-/// Commande en cours, si une commande a commencé et n'est pas terminée.
+/// The running command, if one started and has not finished.
 pub fn Tracker.running_cmd(t: Tracker) -> Option<str> {
     match t.running {
         .Some(r) => .Some(r.cmd.clone()),
@@ -178,7 +178,7 @@ pub fn Tracker.archive_len(t: Tracker) -> u64 {
     t.archive.len() - t.head
 }
 
-/// Les `n` dernières lignes archivées.
+/// The last `n` archived lines.
 pub fn Tracker.tail(t: Tracker, n: u64) -> Vec<str> {
     let len = t.archive.len()
     let first = if len - t.head > n { len - n } else { t.head }
@@ -189,7 +189,7 @@ pub fn Tracker.tail(t: Tracker, n: u64) -> Vec<str> {
     out
 }
 
-/// Ajoute des lignes d'historique sans détecter de commandes.
+/// Adds history lines without detecting commands.
 pub fn Tracker.seed_lines(mut t: Tracker, lines: Vec<str>) {
     for l in lines {
         t.push_archive(l.clone())
@@ -202,7 +202,7 @@ priv fn Tracker.push_archive(mut t: Tracker, move line: str) {
     if t.archive.len() - t.head > t.cap {
         t.head += 1
     }
-    // Compactage amorti : on ne recopie l'anneau qu'une fois la moitié périmée.
+    // Amortized compaction: only copy the ring once half of it is stale.
     if t.head > 64 && t.head * 2 > t.archive.len() {
         let kept = []
         for i in t.head..t.archive.len() {
@@ -224,7 +224,7 @@ priv fn Tracker.step(mut t: Tracker, b: u8) {
                 t.seq.clear()
                 Scan.Osc
             } else if b == 'P' || b == 'X' || b == '^' || b == '_' || b == 'k' {
-                // DCS, SOS, PM, APC et titre tmux/screen (ESC k … ESC \).
+                // DCS, SOS, PM, APC and the tmux/screen title (ESC k ... ESC \).
                 Scan.Str
             } else if b == '(' || b == ')' || b == '*' || b == '+' || b == '#' || b == '%' {
                 Scan.EscIntermediate
@@ -275,12 +275,12 @@ priv fn Tracker.ground(mut t: Tracker, b: u8) {
     if b == 0x1b {
         t.scan = Scan.Esc
     } else if b == '\r' {
-        // Début de la rangée physique courante, pas de toute la ligne logique.
+        // Start of the current physical row, not of the whole logical line.
         t.move_to(t.row_start(t.cursor()))
     } else if b == '\n' {
         t.finalize()
     } else if b == 0x08 {
-        // Pas de remontée à la rangée précédente (pas de « reverse wrap »).
+        // Never climb back to the previous row (no "reverse wrap").
         let p = t.cursor()
         if p > t.row_start(p) {
             t.move_to(p - 1)
@@ -289,7 +289,7 @@ priv fn Tracker.ground(mut t: Tracker, b: u8) {
         let p = t.cursor()
         t.move_to(std.num.min((p / 8 + 1) * 8, t.row_end(p)))
     } else if b < 0x20 || b == 0x7f {
-        // Autres caractères de contrôle : ignorés.
+        // Other control characters are ignored.
     } else if b < 0x80 {
         t.put(b.to_u32())
     } else {
@@ -304,7 +304,7 @@ priv fn Tracker.ground(mut t: Tracker, b: u8) {
     }
 }
 
-/// Décode une séquence UTF-8 complète, ou U+FFFD si elle est invalide.
+/// Decodes a complete UTF-8 sequence, or U+FFFD when it is invalid.
 priv fn decode_scalar(b: Vec<u8>) -> u32 {
     let n = b.len()
     let bad: u32 = 0xfffd
@@ -327,7 +327,7 @@ priv fn Tracker.put(mut t: Tracker, c: u32) {
     if t.alt || t.col >= MAX_LINE {
         return
     }
-    // Repli en attente : `col` désigne déjà le début de la rangée suivante.
+    // Pending wrap: `col` already points at the start of the next row.
     t.pending = false
     if t.col < t.line.len() {
         t.line[t.col] = c
@@ -389,13 +389,13 @@ priv fn Tracker.csi(mut t: Tracker, fin: u8) {
     if t.alt {
         return
     }
-    // Toutes les opérations partent de la position réelle du curseur.
+    // Every operation starts from the real cursor position.
     let p = t.cursor()
     let start = t.row_start(p)
     if fin == 'K' {
         if n0 == 0 {
-            // Effacement jusqu'à la fin de la rangée ; au-delà, c'est la suite
-            // de la ligne logique que le shell redessine ensuite.
+            // Erase to the end of the row. Past that point it is the rest of
+            // the logical line, which the shell redraws next.
             t.line.truncate(std.num.min(p, t.line.len()))
         } else if n0 == 1 {
             let end = std.num.min(p + 1, t.line.len())
@@ -420,7 +420,7 @@ priv fn Tracker.csi(mut t: Tracker, fin: u8) {
     } else if fin == 'D' {
         t.move_to(if p - start > count { p - count } else { start })
     } else if fin == 'A' {
-        // Rangée du dessus, dans la même ligne logique (redessin d'une ligne repliée).
+        // The row above, in the same logical line (redrawing a wrapped line).
         if t.width > 0 {
             let up = std.num.min(count, p / t.width)
             t.move_to(p - up * t.width)
@@ -518,7 +518,7 @@ priv fn Tracker.osc(mut t: Tracker) {
     }
 }
 
-/// Termine la commande en cours, s'il y en a une, sortie partielle comprise.
+/// Finishes the running command, if any, partial output included.
 priv fn Tracker.finish_running(mut t: Tracker, code: Option<i64>) {
     let r = std.mem.replace(mut t.running, .None)
     if r is .Some(run) {
@@ -527,11 +527,11 @@ priv fn Tracker.finish_running(mut t: Tracker, code: Option<i64>) {
     }
 }
 
-/// Texte tapé depuis la marque B (lignes archivées et ligne courante).
+/// Text typed since the B mark (archived lines and the current line).
 priv fn Tracker.typed_since_input(t: Tracker) -> str {
     if !t.has_input {
-        // Marque B jamais vue (prompt affiché avant l'attachement) : la commande
-        // est la ligne courante, ou la dernière ligne finalisée, sans le prompt.
+        // B mark never seen (prompt printed before we attached): the command
+        // is the current line, or the last finished one, minus the prompt.
         let partial = t.partial_line()
         let last = if !partial.is_empty() {
             partial
@@ -559,7 +559,7 @@ priv fn Tracker.typed_since_input(t: Tracker) -> str {
     std.text.join(lines, "\n").trim()
 }
 
-/// Retire le prompt d'une ligne grâce au groupe `cmd` de la regex de prompt.
+/// Strips the prompt from a line using the `cmd` group of the prompt regex.
 priv fn strip_prompt(prompt: Option<regex.Matcher>, line: str) -> str {
     if prompt is .Some(re) {
         if re.captures(line) is .Some(caps) {
@@ -587,8 +587,8 @@ priv fn Tracker.output_since(t: Tracker, start: u64, include_partial: bool) -> V
 }
 
 priv fn Tracker.record(mut t: Tracker, r: Running, code: Option<i64>, move lines: Vec<str>) {
-    // Le fallback regex termine une commande quand le prompt suivant apparaît :
-    // ce prompt ne fait pas partie de la sortie.
+    // The regex fallback ends a command when the next prompt shows up, and
+    // that prompt is not part of the output.
     if r.source == Detection.PromptRegex && !lines.is_empty() {
         if t.prompt is .Some(re) {
             if regex.is_match(re, lines[lines.len() - 1]) {
@@ -610,8 +610,8 @@ priv fn Tracker.record(mut t: Tracker, r: Running, code: Option<i64>, move lines
     })
 }
 
-/// Fallback sans OSC 133 : une ligne de prompt finalisée termine la commande
-/// précédente et en commence une nouvelle si une commande a été tapée.
+/// Fallback without OSC 133: a finished prompt line ends the previous command
+/// and starts a new one if something was typed.
 priv fn Tracker.prompt_line(mut t: Tracker, line: str) {
     let cmd = match t.prompt {
         .Some(re) => match re.captures(line) {
@@ -635,12 +635,12 @@ priv fn Tracker.prompt_line(mut t: Tracker, line: str) {
     }
 }
 
-/// Fallback : un prompt vide affiché sur la ligne courante termine la commande.
+/// Fallback: an empty prompt shown on the current line ends the command.
 priv fn Tracker.check_partial_prompt(mut t: Tracker) {
     if t.osc133 || t.alt || t.running is .None {
         return
     }
-    // Ligne brute : l'espace qui suit le symbole de prompt compte.
+    // Raw line: the space after the prompt symbol matters.
     let partial = chars_to_str(t.line)
     let empty_prompt = match t.prompt {
         .Some(re) => match re.captures(partial) {
@@ -653,7 +653,7 @@ priv fn Tracker.check_partial_prompt(mut t: Tracker) {
         .None => false,
     }
     if empty_prompt {
-        // Ce prompt n'est pas de la sortie : on ne garde pas la ligne courante.
+        // This prompt is not output, so the current line is left out.
         let r = std.mem.replace(mut t.running, .None)
         if r is .Some(run) {
             let lines = t.output_since(run.output_start, false)
@@ -682,7 +682,7 @@ priv fn skip_chars(s: str, n: u64) -> str {
     out
 }
 
-/// Début et fin d'une longue sortie, avec un marqueur de troncature.
+/// Start and end of a long output, with a truncation marker.
 pub fn excerpt(lines: Vec<str>, max: u64) -> str {
     if lines.len() <= max {
         return std.text.join(lines, "\n")
@@ -693,14 +693,14 @@ pub fn excerpt(lines: Vec<str>, max: u64) -> str {
     for i in 0..head {
         out.push(lines[i].clone())
     }
-    out.push("[… ${lines.len() - head - tail} lignes tronquées …]")
+    out.push("[... ${lines.len() - head - tail} lines truncated ...]")
     for i in (lines.len() - tail)..lines.len() {
         out.push(lines[i].clone())
     }
     std.text.join(out, "\n")
 }
 
-/// Décode `%XX` (paramètre `cmdline_url` d'OSC 133).
+/// Decodes `%XX` (the `cmdline_url` parameter of OSC 133).
 pub fn percent_decode(s: str) -> str {
     let out: Vec<u8> = []
     let i: u64 = 0

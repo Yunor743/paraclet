@@ -1,8 +1,8 @@
 [book]
 title = "Paraclet"
-description = "Il se tient derrière toi : un conseiller de pentest qui observe tmux en lecture seule."
+description = "It stands behind you: a pentest advisor that watches tmux read-only."
 authors = ["Yunor743"]
-language = "fr"
+language = "en"
 src = "src"
 
 [build]

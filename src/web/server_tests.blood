@@ -9,7 +9,7 @@ test "request parsing" {
     let r = req("GET", "/api/state?since=4&x=1", "127.0.0.1:6666", "")
     assert r.method == "GET" && r.path == "/api/state" && r.param("since") == .Some("4")
     assert r.header("HOST") == .Some("127.0.0.1:6666")
-    assert parse_request("pas une requête") is .None
+    assert parse_request("not a request") is .None
     assert parse_request("GET / SPDY/3\r\n\r\n") is .None
 }
 
@@ -67,7 +67,7 @@ test "responses carry security headers" {
     assert head.ends_with("\r\n\r\n")
 }
 
-/// Lance curl et renvoie sa sortie (en-têtes compris).
+/// Runs curl and returns its output (headers included).
 priv fn curl(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("curl")
     for a in args {

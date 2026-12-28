@@ -4,12 +4,12 @@ priv fn red() -> Redactor fails { BadPattern } {
     Redactor.new(paraclet.config.RedactConfig {}, true)?
 }
 
-/// Vrai si `secret` disparaît de `input` au profit de `<SECRET_1>`.
+/// True when `secret` disappears from `input` in favor of `<SECRET_1>`.
 priv fn check_hidden(input: str, secret: str) -> bool fails { BadPattern } {
     let r = red()?
     let out = r.redact(input)
     if out.contains(secret) || !out.contains("<SECRET_1>") {
-        dbg("non masqué : $out")
+        dbg("not masked: $out")
         return false
     }
     true
@@ -59,7 +59,7 @@ test "placeholders are stable" {
     assert b.contains("PASS=<SECRET_1>")
     assert b.contains("PASS=<SECRET_2>")
     assert r.secrets_seen() == 2
-    // Une sortie déjà masquée n'est pas masquée une seconde fois.
+    // Output that is already masked is not masked a second time.
     assert r.redact(b) == b
 }
 
@@ -75,9 +75,9 @@ test "known values are masked even when split from their pattern" {
     let r = red()?
     let a = r.redact("export DB_PASSWORD=hunter2")
     assert a == "export DB_PASSWORD=<SECRET_1>"
-    // Ligne repliée : le motif `PASSWORD=` est coupé, la valeur reste reconnue.
+    // Wrapped line: the `PASSWORD=` pattern is cut, but the value is still known.
     assert r.redact("ORD=hunter2 echo x; export DB_PASSWO") == "ORD=<SECRET_1> echo x; export DB_PASSWO"
-    // Les valeurs trop courtes ne sont pas remplacées partout.
+    // Values that are too short are not replaced everywhere.
     let s = r.redact("PASS=abc")
     assert r.redact("abc def") == "abc def"
     assert s == "PASS=<SECRET_2>"
@@ -87,10 +87,10 @@ test "truncated pem blocks and their lines" {
     let r = red()?
     let full = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nQUJDREVGR0hJSktMTU5PUFFS\n-----END OPENSSH PRIVATE KEY-----"
     assert r.redact(full) == "<SECRET_1>"
-    // L'écran a défilé : seule la fin du bloc est visible.
+    // The screen scrolled: only the end of the block is visible.
     let tail = r.redact("QUJDREVGR0hJSktMTU5PUFFS\n-----END OPENSSH PRIVATE KEY-----\n$ ls")
     assert !tail.contains("QUJDREVG")
-    // Une ligne isolée du bloc, vue dans un autre pane.
+    // A single line of the block, seen in another pane.
     assert r.redact("    | b3BlbnNzaC1rZXktdjEAAAAA") == "    | <SECRET_1>"
     let head = r.redact("-----BEGIN RSA PRIVATE KEY-----\nTUlJRXBBSUJBQUtDQVFFQXdQ\n")
     assert !head.contains("TUlJRXBB")

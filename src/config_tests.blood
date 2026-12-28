@@ -17,7 +17,7 @@ test "example config is valid" {
         let cfg = parse(text, "/srv/audit", "/home/op")?
         assert cfg.web.port == 6666
         assert cfg.web.bind == "127.0.0.1"
-        // L'exemple ne contient que des valeurs par défaut.
+        // The example only holds default values.
         assert cfg.context.engagement_path == ""
         assert cfg.redact.patterns.is_empty()
         assert cfg.trigger.notable_patterns.len() == 5
@@ -36,9 +36,9 @@ test "defaults without a file" {
 }
 
 test "unknown keys and sections are refused" {
-    assert error_of("[llm]\nmodle = \"x\"\n") == "clé inconnue [llm] modle"
-    assert error_of("[nope]\na = 1\n") == "section inconnue [nope]"
-    assert error_of("[web]\nport = \"80\"\n").contains("entier")
+    assert error_of("[llm]\nmodle = \"x\"\n") == "unknown key [llm] modle"
+    assert error_of("[nope]\na = 1\n") == "unknown section [nope]"
+    assert error_of("[web]\nport = \"80\"\n").contains("integer")
 }
 
 test "plaintext api key is refused" {

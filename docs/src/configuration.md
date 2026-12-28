@@ -1,49 +1,48 @@
 # Configuration
 
-Un seul fichier TOML, cherché à `$XDG_CONFIG_HOME/paraclet/config.toml` (à
-défaut `~/.config/paraclet/config.toml`), ou désigné par `-c`. Toutes les clés
-sont optionnelles. Une **clé inconnue est une erreur** : une faute de frappe ne
-passe pas inaperçue. Les chemins relatifs sont résolus depuis le dossier du
-fichier, `~` vers le dossier personnel.
+One TOML file, looked up at `$XDG_CONFIG_HOME/paraclet/config.toml` (or
+`~/.config/paraclet/config.toml`), or given with `-c`. Every key is optional.
+An **unknown key is an error**, so a typo never goes unnoticed. Relative
+paths are resolved from the folder of the file, and `~` from your home.
 
-Le fichier [`config.example.toml`](https://github.com/Yunor743/paraclet/blob/main/config.example.toml)
-du dépôt reprend toutes les clés avec leur valeur par défaut et un commentaire.
+The [`config.example.toml`](https://github.com/Yunor743/paraclet/blob/main/config.example.toml)
+file in the repository lists every key with its default value and a comment.
 
-Les options de la ligne de commande l'emportent sur le fichier : `-e`, `-m`,
-`-t`, `-L`, `-S`, `--port`, `--journal`.
+Command line options win over the file: `-e`, `-m`, `-t`, `-L`, `-S`,
+`--port`, `--journal`. `-L` also clears a `socket_path` from the file, and
+`-S` clears a `socket_name`.
 
 ## `[tmux]`
 
-| Clé | Défaut | Rôle |
+| Key | Default | Role |
 |---|---|---|
-| `socket_name` | `""` | Serveur à observer, comme `tmux -L`. |
-| `socket_path` | `""` | Serveur à observer, comme `tmux -S` (prioritaire). |
-| `sessions` | `[]` | Sessions à observer, par nom ou `$id`. Vide : toutes. |
-| `initial_capture_lines` | `2000` | Historique repris au démarrage pour chaque pane (`capture-pane`). |
-| `read_only_client` | `false` | Ajoute le drapeau `read-only` aux clients de contrôle (voir plus bas). |
-| `reconnect_initial_ms` | `500` | Premier délai avant de relancer un client de contrôle arrêté. |
-| `reconnect_max_ms` | `30000` | Délai maximal (backoff exponentiel). |
-| `reconcile_secs` | `15` | Relecture périodique des sessions, en filet de sécurité. |
+| `socket_name` | `""` | Server to watch, like `tmux -L`. |
+| `socket_path` | `""` | Server to watch, like `tmux -S` (wins over `socket_name`). |
+| `sessions` | `[]` | Sessions to watch, by name or `$id`. Empty: all of them. |
+| `initial_capture_lines` | `2000` | History loaded for each pane at startup (`capture-pane`). |
+| `read_only_client` | `false` | Adds the `read-only` flag to the control clients (see below). |
+| `reconnect_initial_ms` | `500` | First delay before restarting a control client that stopped. |
+| `reconnect_max_ms` | `30000` | Longest delay (exponential backoff). |
+| `reconcile_secs` | `15` | Periodic re-read of the sessions, as a safety net. |
 
-**Pourquoi `read_only_client = false` ?** Quand un client de contrôle est le
-seul client attaché, tmux le choisit comme « client courant » pour les
-commandes lancées hors de tmux. Avec le drapeau `read-only`, tes propres
-scripts (`tmux send-keys …`) échoueraient alors avec « client is read-only ».
-Paraclet n'écrit de toute façon **jamais** sur ses clients de contrôle, et
-n'exécute que des commandes de lecture (voir
-[Sécurité](securite.md)).
+**Why `read_only_client = false`?** When a control client is the only client
+attached, tmux picks it as the "current client" for commands run from outside
+tmux. With the `read-only` flag, your own scripts (`tmux send-keys ...`)
+would then fail with "client is read-only". Paraclet **never** writes to its
+control clients anyway, and only runs read commands (see
+[Security](security.md)).
 
 ## `[state]`
 
-| Clé | Défaut | Rôle |
+| Key | Default | Role |
 |---|---|---|
-| `scrollback_lines` | `5000` | Lignes finalisées gardées par pane. |
-| `max_commands` | `50` | Commandes détectées gardées par pane. |
-| `command_output_lines` | `200` | Lignes de sortie gardées par commande (début et fin). |
-| `prompt_regex` | voir ci-dessous | Regex de prompt du repli sans OSC 133. Vide : pas de repli. |
+| `scrollback_lines` | `5000` | Finished lines kept per pane. |
+| `max_commands` | `50` | Detected commands kept per pane. |
+| `command_output_lines` | `200` | Output lines kept per command (start and end). |
+| `prompt_regex` | see below | Prompt regex used when there are no OSC 133 marks. Empty: no fallback. |
 
-La regex par défaut reconnaît `user@hôte:chemin$ commande`, `❯ commande`,
-`# commande`… Son groupe nommé `cmd` capture la commande tapée :
+The default regex recognizes `user@host:path$ command`, `❯ command`,
+`# command`... Its named group `cmd` captures the typed command:
 
 ```text
 ^(?:\S+@\S+?)?[^\s$#❯➜»]{0,40}[$#❯➜»]\s(?P<cmd>.*)$
@@ -51,24 +50,24 @@ La regex par défaut reconnaît `user@hôte:chemin$ commande`, `❯ commande`,
 
 ## `[focus]`
 
-| Clé | Défaut | Rôle |
+| Key | Default | Role |
 |---|---|---|
-| `poll_secs` | `2.0` | Relecture de `list-clients`, en plus des notifications de tmux. |
-| `timeline_entries` | `500` | Taille de la chronologie de ton focus. |
+| `poll_secs` | `2.0` | How often `list-clients` is read again, on top of tmux notifications. |
+| `timeline_entries` | `500` | Size of the timeline of your focus. |
 
 ## `[trigger]`
 
-| Clé | Défaut | Rôle |
+| Key | Default | Role |
 |---|---|---|
-| `on_command_finished` | `true` | Analyse à la fin d'une commande dans le pane regardé. |
-| `idle_secs` | `4.0` | Silence requis après la fin de la commande. |
-| `on_focus_change` | `true` | Analyse d'un pane nouvellement regardé. |
-| `focus_stable_secs` | `3.0` | Temps passé sur le pane avant de l'analyser. |
-| `notable_patterns` | voir ci-dessous | Regex qui déclenchent une analyse, dans n'importe quel pane. |
-| `heartbeat_secs` | `120.0` | Analyse périodique s'il y a eu de l'activité. `0` : jamais. |
-| `min_interval_secs` | `20.0` | Intervalle minimum entre deux appels au modèle. |
+| `on_command_finished` | `true` | Analyze when a command ends in the watched pane. |
+| `idle_secs` | `4.0` | Quiet time needed after the command ends. |
+| `on_focus_change` | `true` | Analyze a pane you just moved to. |
+| `focus_stable_secs` | `3.0` | Time spent on the pane before analyzing it. |
+| `notable_patterns` | see below | Regexes that trigger an analysis, in any pane. |
+| `heartbeat_secs` | `120.0` | Periodic analysis if something happened. `0`: never. |
+| `min_interval_secs` | `20.0` | Minimum time between two model calls. |
 
-Motifs notables par défaut :
+Default notable patterns:
 
 ```toml
 notable_patterns = ['\[\+\]', '(?i)password', '(?i)login successful', 'Nmap done', 'flag\{']
@@ -76,78 +75,79 @@ notable_patterns = ['\[\+\]', '(?i)password', '(?i)login successful', 'Nmap done
 
 ## `[context]`
 
-| Clé | Défaut | Rôle |
+| Key | Default | Role |
 |---|---|---|
-| `engagement_path` | `""` | Fichier d'engagement, relu à chaque modification. |
-| `token_budget` | `6000` | Budget approximatif du message (1 token ≈ 4 caractères). |
-| `timeline_minutes` | `15` | Profondeur de la chronologie envoyée. |
-| `history_size` | `5` | Analyses précédentes renvoyées au modèle. |
-| `recent_commands` | `5` | Dernières commandes du pane regardé. |
-| `other_pane_lines` | `6` | Lignes montrées pour chaque autre pane. |
-| `max_other_panes` | `12` | Nombre maximal d'autres panes résumés. |
+| `engagement_path` | `""` | Engagement file, read again whenever it changes. |
+| `token_budget` | `6000` | Rough size budget of the message (1 token is about 4 characters). |
+| `timeline_minutes` | `15` | How far back the timeline sent to the model goes. |
+| `history_size` | `5` | Previous analyses sent back to the model. |
+| `recent_commands` | `5` | Last commands of the watched pane. |
+| `other_pane_lines` | `6` | Lines shown for each other pane. |
+| `max_other_panes` | `12` | Maximum number of other panes summarized. |
 
 ## `[redact]`
 
-| Clé | Défaut | Rôle |
+| Key | Default | Role |
 |---|---|---|
-| `enabled` | `true` | Redaction des secrets avant envoi. `--no-redact` la coupe. |
-| `patterns` | `[]` | Motifs supplémentaires (tableau de tables `name`, `regex`). |
+| `enabled` | `true` | Masks secrets before sending. `--no-redact` turns it off. |
+| `patterns` | `[]` | Extra patterns (array of tables with `name` and `regex`). |
 
 ```toml
 [[redact.patterns]]
-name = "nom_du_client"
+name = "client"
 regex = '(?i)\bacme[-_ ]?corp\b'
 ```
 
-Dans un motif, le groupe nommé `s` (sinon le groupe 1, sinon tout le motif)
-est remplacé par `<SECRET_N>`. Voir [Sécurité](securite.md) pour les motifs
-intégrés.
+In a pattern, the named group `s` (or else group 1, or else the whole match)
+is replaced with `<SECRET_N>`. See [Security](security.md) for the built-in
+patterns.
 
 ## `[llm]`
 
-| Clé | Défaut | Rôle |
+| Key | Default | Role |
 |---|---|---|
-| `base_url` | `http://127.0.0.1:11434/v1` | URL de base de l'API ; `/chat/completions` y est ajouté. |
-| `api_key_env` | `""` | **Nom** de la variable d'environnement qui contient la clé. |
-| `model` | `qwen2.5-coder:14b` | Modèle conseiller. |
-| `gate_model` | `""` | Modèle « portier » optionnel, petit et peu cher. |
-| `stream` | `true` | Réponses en flux (SSE), affichées au fil de l'eau. |
-| `temperature` | `0.2` | Entre 0 et 2. |
-| `max_tokens` | `1200` | Longueur maximale d'une réponse. |
-| `connect_timeout_secs` | `10` | Délai de connexion. |
-| `timeout_secs` | `120` | Inactivité maximale pendant la réponse. |
-| `max_retries` | `3` | Nouvelles tentatives sur 429, 5xx et erreurs réseau. |
-| `retry_initial_ms` | `1000` | Premier délai, doublé à chaque tentative ; `Retry-After` respecté. |
-| `system_prompt_path` | `""` | Fichier qui remplace le prompt système intégré. |
-| `curl` | `curl` | Binaire curl à utiliser. |
+| `base_url` | `http://127.0.0.1:11434/v1` | Base URL of the API; `/chat/completions` is added to it. |
+| `api_key_env` | `""` | **Name** of the environment variable that holds the key. |
+| `model` | `qwen2.5-coder:14b` | Advisor model. |
+| `gate_model` | `""` | Optional small, cheap "gate" model. |
+| `stream` | `true` | Streamed answers (SSE), printed as they arrive. |
+| `temperature` | `0.2` | Between 0 and 2. |
+| `max_tokens` | `1200` | Longest answer. |
+| `connect_timeout_secs` | `10` | Connection timeout. |
+| `timeout_secs` | `120` | Longest silence allowed while the answer streams. |
+| `max_retries` | `3` | Retries on 429, 5xx and network errors. |
+| `retry_initial_ms` | `1000` | First delay, doubled on each retry; `Retry-After` is respected. |
+| `system_prompt_path` | `""` | File that replaces the built-in system prompt. |
+| `curl` | `curl` | curl binary to use. |
 
-Exemples de `base_url` : Ollama `http://127.0.0.1:11434/v1`, llama.cpp
+Examples of `base_url`: Ollama `http://127.0.0.1:11434/v1`, llama.cpp
 `http://127.0.0.1:8080/v1`, vLLM `http://127.0.0.1:8000/v1`, OpenRouter
 `https://openrouter.ai/api/v1`.
 
-**Le portier.** Avec `gate_model`, chaque déclenchement (sauf une demande
-manuelle) passe d'abord par ce petit modèle, qui répond
-`{"significant": true|false}`. Le conseiller n'est appelé que si l'état
-contient du nouveau. Si le portier échoue, le conseiller est appelé quand même.
+**The gate.** With `gate_model`, every trigger (except a manual request)
+first goes through this small model, which answers
+`{"significant": true|false}`. The advisor is only called when there is
+something new. If the gate fails, the advisor is called anyway.
 
-**Le prompt système.** Si tu le remplaces, garde le format de sortie (les
-quatre rubriques et le bloc ```` ```paraclet ```` final) : c'est lui qui
-alimente les constats.
+**The system prompt.** If you replace it, keep the answer format (the four
+sections and the final ```` ```paraclet ```` block): that is what feeds the
+findings.
 
 ## `[web]`
 
-| Clé | Défaut | Rôle |
+| Key | Default | Role |
 |---|---|---|
-| `enabled` | `true` | Interface web. `--no-web` la coupe. |
-| `bind` | `127.0.0.1` | Adresse d'écoute. N'expose pas l'interface au réseau. |
-| `port` | `6666` | Port. `--port` le remplace. |
+| `enabled` | `true` | Web UI. `--no-web` turns it off. |
+| `bind` | `127.0.0.1` | Listen address. Don't expose the UI to the network. |
+| `port` | `6666` | Port. `--port` overrides it. |
 
 ## `[journal]`
 
-| Clé | Défaut | Rôle |
+| Key | Default | Role |
 |---|---|---|
-| `path` | `""` | Journal JSON Lines. Vide : aucun journal. |
+| `path` | `""` | JSON Lines journal. Empty: no journal. |
 
-Chaque ligne est un objet `{"type": "analysis", …}` (déclencheur, pane,
-contexte **redacté** envoyé, réponse, constats) ou `{"type": "finding", …}`.
-C'est la trace d'audit de ce que Paraclet a envoyé et reçu.
+Each line is an object `{"type": "analysis", ...}` (trigger, pane, the
+**redacted** context that was sent, the answer, the findings) or
+`{"type": "finding", ...}`. Analyses skipped by the gate and dry runs are
+logged too. This is the audit trail of what Paraclet sent and received.

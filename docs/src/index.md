@@ -1,65 +1,65 @@
 # Paraclet
 
 <figure class="gravure">
-  <img src="assets/paraclet-icone.png" alt="Gravure : une figure encapuchonnée, un œil dans le vide de la capuche, un cœur rouge sur la poitrine, sept lances en couronne">
-  <figcaption>Celui qu'on appelle à ses côtés.</figcaption>
+  <img src="assets/paraclet-icone.png" alt="Engraving: a hooded figure, an eye in the empty hood, a red heart on its chest, seven spears around it like a crown">
+  <figcaption>The one you call to your side.</figcaption>
 </figure>
 
-Paraclet se tient derrière toi pendant un pentest ou un CTF. Il observe ta
-session tmux **en lecture seule**, comprend ce que tu fais (le terminal que tu
-regardes, les commandes qui se terminent, ce qu'elles affichent) et, au bon
-moment, demande à un modèle de langage ce qu'un pentester expérimenté ferait
-ensuite.
+Paraclet stands behind you while you work on a pentest or a CTF. It watches
+your tmux session **read-only**, follows what you are doing (the terminal you
+are looking at, the commands that finish, what they print) and, at the right
+moment, asks a language model what an experienced pentester would do next.
 
-Ses conseils arrivent de deux façons :
+Its advice shows up in two places:
 
-- **sur sa sortie standard**, dans un pane voisin : contexte, hypothèse,
-  prochaines étapes avec les commandes exactes, points d'attention ;
-- **dans une interface web locale** (`http://127.0.0.1:6666`), pour explorer
-  les constats, les analyses successives, les terminaux et ton parcours plus
-  confortablement qu'un terminal.
+- **on its standard output**, in a pane next to yours: context, hypothesis,
+  next steps with the exact commands, and things to watch out for;
+- **in a local web UI** (`http://127.0.0.1:6666`), where findings, past
+  analyses, terminals and your own path are easier to browse than in a
+  terminal.
 
-Il ne tape jamais rien à ta place. Il ne peut pas : seules des commandes tmux
-de lecture sont autorisées, et le contrôle se fait dans le code, avant toute
-exécution.
+It never types anything for you. It can't: only read-only tmux commands are
+allowed, and the code checks that before running anything.
 
-## En une minute
+## In one minute
 
 ```console
 $ nix run github:Yunor743/paraclet -- -e engagement.md
-paraclet 0.1.0 : tmux 3.5 (serveur par défaut), modèle qwen2.5-coder:14b sur 127.0.0.1:11434, interface http://127.0.0.1:6666
-paraclet: observe la session audit ($0)
+paraclet 0.1.0: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at http://127.0.0.1:6666
+paraclet: watching session audit ($0)
 
 [14:02:13] paraclet · command_finished · %3 (audit:recon)
-CONTEXTE: scan nmap terminé sur 10.10.11.42.
-HYPOTHÈSE: vsftpd 3.0.3 accepte peut-être la connexion anonyme.
-PROCHAINES ÉTAPES:
-1. Tester l'accès anonyme — `ftp anonymous@10.10.11.42`
-ATTENTION: 10.10.12.7 n'est pas dans le scope.
-  + [moyenne] vsftpd 3.0.3 exposé — 10.10.11.42:21
+CONTEXT: nmap scan finished on 10.10.11.42.
+HYPOTHESIS: vsftpd 3.0.3 may accept anonymous login.
+NEXT STEPS:
+1. Try anonymous login: `ftp anonymous@10.10.11.42`
+WARNING: 10.10.12.7 is out of scope.
+
+  + [medium] vsftpd 3.0.3 exposed · 10.10.11.42:21
 ```
 
-## Ce qu'il fait
+## What it does
 
-- Il s'attache à chaque session tmux par un **client de contrôle** (`tmux -C`)
-  qui ne modifie ni la taille ni l'état des fenêtres.
-- Il **reconstitue le texte** de chaque pane et **délimite les commandes**
-  grâce aux marques OSC 133 de ton shell, ou à défaut à une regex de prompt.
-- Il suit **ton focus** : le pane que tu regardes, et depuis combien de temps.
-- Il **décide quand parler** : fin de commande suivie d'un silence, focus
-  stable sur un nouveau pane, motif notable (`[+]`, `password`, `flag{`…),
-  ou demande explicite depuis l'interface.
-- Il **masque les secrets** (mots de passe, hashes, jetons, clés) avant tout
-  envoi au modèle, avec des placeholders stables `<SECRET_N>`.
-- Il **tient la liste des constats** rapportés par le modèle, dédupliqués, avec
-  leur gravité, leur cible, leur preuve et l'action proposée.
+- It attaches to every tmux session through a **control client** (`tmux -C`)
+  that never changes the size or the state of your windows.
+- It **rebuilds the text** of each pane and **finds the commands** using the
+  OSC 133 marks from your shell, or a prompt regex when there are none.
+- It follows **your focus**: which pane you are looking at, and for how long.
+- It **decides when to speak**: a command finished and the pane went quiet,
+  you settled on a new pane, a notable pattern showed up (`[+]`, `password`,
+  `flag{`...), or you asked for it from the web UI.
+- It **masks secrets** (passwords, hashes, tokens, keys) before anything is
+  sent to the model, using stable placeholders like `<SECRET_N>`.
+- It **keeps the list of findings** reported by the model, without
+  duplicates, each with its severity, target, evidence and suggested action.
 
-## Pour aller plus loin
+## Where to go next
 
-- [Installation](installation.md) : Nix, binaire statique, sources.
-- [Prise en main](prise-en-main.md) : premier lancement, modèle, commandes.
-- [Sécurité et confidentialité](securite.md) : ce qui part au modèle, et ce
-  qui n'y part jamais.
+- [Installation](installation.md): Nix, static binary, from source.
+- [Getting started](getting-started.md): first run, choosing a model,
+  commands.
+- [Security and privacy](security.md): what is sent to the model, and what
+  never is.
 
-Paraclet est écrit en [Blood](https://blood-lang.org), un langage encore en
-pré-alpha. Voir [Développement](developpement.md).
+Paraclet is written in [Blood](https://blood-lang.org), a language that is
+still pre-alpha. See [Development](development.md).

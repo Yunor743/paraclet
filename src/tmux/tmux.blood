@@ -1,23 +1,23 @@
-/// Accès à tmux en lecture seule.
+/// Read-only access to tmux.
 ///
-/// Paraclet ne doit JAMAIS modifier l'état des panes : pas de `send-keys`, pas
-/// de `pipe-pane`, pas de `kill-*`, pas de `select-*`. Toute commande passe par
-/// une liste blanche de commandes de lecture vérifiée ici, avant l'exécution.
+/// Paraclet must NEVER change the state of a pane: no `send-keys`, no
+/// `pipe-pane`, no `kill-*`, no `select-*`. Every command goes through an
+/// allowlist of read commands, checked here before anything runs.
 namespace paraclet.tmux
 
-/// Commandes tmux autorisées : uniquement de la lecture.
+/// The tmux commands Paraclet may run: reads only.
 pub const READ_ONLY_COMMANDS: [str; 8] = ["list-sessions", "list-windows", "list-panes", "list-clients", "capture-pane", "display-message", "show-options", "show-window-options"]
 
-/// Version minimale : `attach-session -f` (drapeaux de client) date de tmux 3.2.
+/// Minimum version: `attach-session -f` (client flags) arrived in tmux 3.2.
 pub const MIN_MAJOR: u64 = 3
 pub const MIN_MINOR: u64 = 2
 
-/// Commande refusée par la liste blanche.
+/// A command rejected by the allowlist.
 pub struct Forbidden {
     command: str
 }
 
-/// Erreur d'exécution de tmux.
+/// A tmux execution error.
 pub struct TmuxError {
     msg: str
 }
@@ -28,7 +28,7 @@ impl std.Show for TmuxError {
     }
 }
 
-/// Vérifie qu'une commande tmux est une pure lecture.
+/// Checks that a tmux command only reads.
 pub fn check_read_only(args: Vec<str>) fails { Forbidden } {
     if args.is_empty() {
         fail Forbidden { command: "" }
@@ -43,27 +43,27 @@ pub fn check_read_only(args: Vec<str>) fails { Forbidden } {
     if !allowed {
         fail Forbidden { command: name }
     }
-    // capture-pane et display-message n'écrivent rien seulement avec -p.
+    // capture-pane and display-message only stay read-only with -p.
     if (name == "capture-pane" || name == "display-message") && !args.contains("-p") {
-        fail Forbidden { command: "$name sans -p" }
+        fail Forbidden { command: "$name without -p" }
     }
     for a in args {
-        // Un argument qui finit par `;` enchaîne une seconde commande tmux.
+        // An argument ending with `;` chains a second tmux command.
         if a.ends_with(";") {
-            fail Forbidden { command: "enchaînement de commandes" }
+            fail Forbidden { command: "command chaining" }
         }
-        // `#(…)` dans un format lance une commande shell.
+        // `#(...)` in a format runs a shell command.
         if a.contains("#(") {
-            fail Forbidden { command: "commande shell dans un format" }
+            fail Forbidden { command: "shell command in a format" }
         }
-        // `display-message -I` écrit dans un pane.
+        // `display-message -I` writes into a pane.
         if a == "-I" {
             fail Forbidden { command: "$name -I" }
         }
     }
 }
 
-/// Le serveur tmux à observer.
+/// The tmux server to watch.
 pub struct Tmux {
     socket_name: str = ""
     socket_path: str = ""
@@ -74,7 +74,7 @@ pub fn Tmux.new(socket_name: str, socket_path: str) -> Tmux {
     Tmux { socket_name: socket_name.clone(), socket_path: socket_path.clone() }
 }
 
-/// Arguments de sélection du serveur (`-S` prioritaire sur `-L`).
+/// Arguments that select the server (`-S` wins over `-L`).
 pub fn Tmux.server_args(t: Tmux) -> Vec<str> {
     if !t.socket_path.is_empty() {
         return ["-S", t.socket_path.clone()]
@@ -85,7 +85,7 @@ pub fn Tmux.server_args(t: Tmux) -> Vec<str> {
     []
 }
 
-/// Description lisible du serveur.
+/// A readable description of the server.
 pub fn Tmux.describe(t: Tmux) -> str {
     if !t.socket_path.is_empty() {
         return "socket ${t.socket_path}"
@@ -93,12 +93,12 @@ pub fn Tmux.describe(t: Tmux) -> str {
     if !t.socket_name.is_empty() {
         return "socket -L ${t.socket_name}"
     }
-    "serveur par défaut"
+    "default server"
 }
 
 priv fn Tmux.command(t: Tmux, args: Vec<str>) -> std.sys.Command {
     let cmd = std.sys.command(t.program)
-    // -u : sortie en UTF-8 quelle que soit la locale (sinon les accents deviennent `_`).
+    // -u: UTF-8 output whatever the locale (otherwise accents turn into `_`).
     std.sys.arg(mut cmd, "-u")
     for a in t.server_args() {
         std.sys.arg(mut cmd, a)
@@ -110,17 +110,17 @@ priv fn Tmux.command(t: Tmux, args: Vec<str>) -> std.sys.Command {
     cmd
 }
 
-/// Exécute une commande de lecture et renvoie sa sortie. Sans serveur tmux,
-/// la sortie est vide.
+/// Runs a read command and returns its output. With no tmux server running,
+/// the output is empty.
 pub fn Tmux.query(t: Tmux, args: Vec<str>) -> str needs { std.sys.Process } fails { TmuxError } {
     check_read_only(args) catch {
-        Forbidden { command } => fail TmuxError { msg: "commande tmux refusée (lecture seule) : $command" },
+        Forbidden { command } => fail TmuxError { msg: "tmux command refused (read-only): $command" },
     }
     let out = std.sys.Process.run_status(t.command(args)) catch {
-        std.sys.IoError { kind, .. } => fail TmuxError { msg: "impossible de lancer ${t.program} : $kind" },
+        std.sys.IoError { kind, .. } => fail TmuxError { msg: "could not start ${t.program}: $kind" },
     }
     if out.timed_out {
-        fail TmuxError { msg: "tmux ${args[0]} : délai dépassé" }
+        fail TmuxError { msg: "tmux ${args[0]}: timed out" }
     }
     if out.status is .Code { code } && code == 0 {
         return out.stdout.clone()
@@ -131,26 +131,26 @@ pub fn Tmux.query(t: Tmux, args: Vec<str>) -> str needs { std.sys.Process } fail
     fail TmuxError { msg: "tmux ${args[0]} : ${out.stderr.trim()}" }
 }
 
-/// Messages de tmux quand aucun serveur n'écoute sur le socket.
+/// What tmux says when no server listens on the socket.
 pub fn no_server(stderr: str) -> bool {
     stderr.contains("no server running") || stderr.contains("error connecting to") || stderr.contains("No such file or directory")
 }
 
-/// `tmux -V` : version majeure et mineure.
+/// `tmux -V`: major and minor version.
 pub fn Tmux.version(t: Tmux) -> (u64, u64) needs { std.sys.Process } fails { TmuxError } {
     let cmd = std.sys.command(t.program)
     std.sys.arg(mut cmd, "-V")
     std.sys.timeout(mut cmd, 5_000_000_000)
     let out = std.sys.Process.run_status(cmd) catch {
-        std.sys.IoError { kind, .. } => fail TmuxError { msg: "impossible de lancer ${t.program} : $kind" },
+        std.sys.IoError { kind, .. } => fail TmuxError { msg: "could not start ${t.program}: $kind" },
     }
     match parse_version(out.stdout) {
         .Some(v) => v,
-        .None => fail TmuxError { msg: "version de tmux illisible : ${out.stdout.trim()}" },
+        .None => fail TmuxError { msg: "could not read the tmux version: ${out.stdout.trim()}" },
     }
 }
 
-/// `tmux 3.8`, `tmux 3.3a`, `tmux next-3.5` → (3, 8), (3, 3), (3, 5).
+/// `tmux 3.8`, `tmux 3.3a`, `tmux next-3.5` give (3, 8), (3, 3), (3, 5).
 pub fn parse_version(s: str) -> Option<(u64, u64)> {
     let words = s.trim().split_whitespace()
     if words.len() < 2 {
@@ -180,9 +180,9 @@ pub fn parse_version(s: str) -> Option<(u64, u64)> {
     .Some((major, minor))
 }
 
-/// Commande d'un client de contrôle attaché à une session. `ignore-size` :
-/// le client ne participe pas au calcul de la taille des fenêtres, l'affichage
-/// de l'humain n'est jamais redimensionné.
+/// The command for a control client attached to a session. With
+/// `ignore-size`, the client takes no part in sizing the windows, so the
+/// human's display is never resized.
 pub fn Tmux.control_command(t: Tmux, session_id: str, read_only: bool) -> std.sys.Command {
     let cmd = std.sys.command(t.program)
     std.sys.arg(mut cmd, "-u")
@@ -198,11 +198,11 @@ pub fn Tmux.control_command(t: Tmux, session_id: str, read_only: bool) -> std.sy
     cmd
 }
 
-/// Séparateur des champs des formats `-F`. Une tabulation serait plus naturelle,
-/// mais tmux la remplace par `_` en locale C : il faut un séparateur imprimable.
+/// Field separator for `-F` formats. A tab would feel more natural, but tmux
+/// turns it into `_` under the C locale, so it has to be printable.
 pub const SEP: str = "|=|"
 
-/// Format de `list-sessions`.
+/// Format of `list-sessions`.
 pub const SESSION_FORMAT: str = "#{session_id}|=|#{session_name}"
 
 pub struct Session {

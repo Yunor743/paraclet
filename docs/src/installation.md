@@ -1,33 +1,32 @@
 # Installation
 
-Paraclet a besoin, à l'exécution, de :
+At runtime, Paraclet needs:
 
-- **tmux 3.2 ou plus récent** (les clients de contrôle utilisent
-  `attach-session -f ignore-size`) ;
-- **curl**, qui transporte les requêtes vers le modèle ;
-- un processeur **x86-64-v3** (Intel Haswell, AMD Zen ou plus récents) :
-  c'est la cible par défaut du compilateur Blood ;
-- un modèle accessible par une API compatible OpenAI (Ollama, llama.cpp, vLLM,
-  OpenRouter…), sauf pour `paraclet state` et `paraclet prompt`.
+- **tmux 3.2 or newer** (control clients use `attach-session -f ignore-size`);
+- **curl**, which carries the requests to the model;
+- an **x86-64-v3** CPU (Intel Haswell, AMD Zen or newer), the default target
+  of the Blood compiler;
+- a model reachable through an OpenAI-compatible API (Ollama, llama.cpp,
+  vLLM, OpenRouter...), except for `paraclet state` and `paraclet prompt`.
 
-## NixOS et Nix
+## NixOS and Nix
 
-Le dépôt est un flake. Pour un essai sans rien installer :
+The repository is a flake. To try it without installing anything:
 
 ```console
 $ nix run github:Yunor743/paraclet -- --help
 $ nix run github:Yunor743/paraclet -- -e engagement.md
 ```
 
-Le paquet est enveloppé avec tmux et curl dans son `PATH`. Pour l'installer
-dans ton profil :
+The package is wrapped with tmux and curl in its `PATH`. To install it in
+your profile:
 
 ```console
 $ nix profile install github:Yunor743/paraclet
 ```
 
-Ou dans la configuration NixOS (ou Home Manager), en ajoutant le flake à tes
-entrées :
+Or in your NixOS (or Home Manager) configuration, by adding the flake to your
+inputs:
 
 ```nix
 {
@@ -46,13 +45,13 @@ entrées :
 }
 ```
 
-Le build se fait entièrement hors ligne dans le bac à sable de Nix, tests
-compris (voir [Développement](developpement.md)).
+The build runs fully offline in the Nix sandbox, tests included (see
+[Development](development.md)).
 
-## Autres distributions Linux : binaire statique
+## Other Linux distributions: static binary
 
-Chaque version publie une archive contenant un **binaire statique** (musl), qui
-ne dépend d'aucune bibliothèque du système :
+Each release ships an archive with a **static binary** (musl) that does not
+depend on any system library:
 
 ```console
 $ VERSION=0.1.0
@@ -63,13 +62,13 @@ $ tar -xzf paraclet-$VERSION-x86_64-linux.tar.gz
 $ install -m 755 paraclet-$VERSION-x86_64-linux/paraclet ~/.local/bin/
 ```
 
-Installe tmux et curl avec le gestionnaire de paquets de ta distribution
-(`apt install tmux curl`, `dnf install tmux curl`, `pacman -S tmux curl`…).
+Install tmux and curl with your distribution's package manager
+(`apt install tmux curl`, `dnf install tmux curl`, `pacman -S tmux curl`...).
 
-L'archive contient aussi `config.example.toml`, `engagement.example.md` et la
-licence des polices embarquées dans l'interface web.
+The archive also contains `config.example.toml`, `engagement.example.md` and
+the license of the fonts embedded in the web UI.
 
-Pour produire cette archive soi-même (depuis n'importe quelle machine avec Nix) :
+To build this archive yourself (from any machine with Nix):
 
 ```console
 $ nix build github:Yunor743/paraclet#release
@@ -77,10 +76,10 @@ $ ls result/
 paraclet-0.1.0-x86_64-linux.tar.gz  paraclet-0.1.0-x86_64-linux.tar.gz.sha256
 ```
 
-## Depuis les sources
+## From source
 
-Avec Nix, le shell de développement fournit tout (toolchain Blood, Clang,
-tmux, curl, socat, mdBook) :
+With Nix, the development shell brings everything (Blood toolchain, Clang,
+tmux, curl, socat, mdBook):
 
 ```console
 $ git clone https://github.com/Yunor743/paraclet
@@ -90,22 +89,22 @@ $ blood build -o paraclet
 $ ./paraclet --version
 ```
 
-Sans Nix, installe la toolchain Blood 0.0.25 (voir
-[blood-lang.org](https://blood-lang.org)) et Clang 16 ou plus récent, puis
+Without Nix, install the Blood 0.0.25 toolchain (see
+[blood-lang.org](https://blood-lang.org)) and Clang 16 or newer, then run
 `blood pkg fetch && blood build -o paraclet`.
 
-## Vérifier l'installation
+## Check your setup
 
 ```console
 $ paraclet check
-ok  paraclet 0.1.0 : aucun fichier de configuration, valeurs par défaut
+ok  paraclet 0.1.0: no config file, using defaults
 ok  tmux 3.5
-ok  serveur tmux (serveur par défaut) : 2 session(s) : audit, notes
-ok  engagement : aucun fichier configuré : le modèle ne connaîtra pas le scope (option -e)
-ok  redaction : active
-ok  curl : curl 8.11.1 (x86_64-pc-linux-gnu) …
-ok  modèle qwen2.5-coder:14b sur 127.0.0.1:11434 : API joignable
-ok  interface web : http://127.0.0.1:6666 disponible
+ok  tmux server (default server): 2 session(s): audit, notes
+ok  engagement: no file configured, the model won't know the scope (option -e)
+ok  redaction: on
+ok  curl: curl 8.11.1 (x86_64-pc-linux-gnu) ...
+ok  model qwen2.5-coder:14b on 127.0.0.1:11434: API reachable
+ok  web UI: http://127.0.0.1:6666 available
 ```
 
-`check` n'envoie rien au modèle : il interroge seulement `GET /models`.
+`check` sends nothing to the model: it only calls `GET /models`.

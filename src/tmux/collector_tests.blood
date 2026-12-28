@@ -1,7 +1,7 @@
 namespace paraclet.tmux
 
-/// Lance tmux sur le serveur de test (socket `-S`). Le test joue l'humain : lui seul envoie
-/// des touches ; Paraclet ne fait que lire.
+/// Runs tmux against the test server (socket `-S`). The test plays the human: it alone
+/// sends keys, Paraclet only reads.
 priv fn harness(socket: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("tmux")
     std.sys.arg(mut cmd, "-S")
@@ -16,7 +16,7 @@ priv fn harness(socket: str, args: Vec<str>) -> str needs { std.sys.Process } fa
     out.stdout.trim()
 }
 
-/// Attend un événement qui satisfait `pred`, au plus `secs` secondes.
+/// Waits at most `secs` seconds for an event that satisfies `pred`.
 priv fn wait_for(events: std.sync.Channel<Event>, secs: u64, pred: Event -> bool) -> bool needs { std.sys.Clock } {
     let deadline = std.sys.Clock.now() + secs * 1_000_000_000
     while std.sys.Clock.now() < deadline {
@@ -34,7 +34,7 @@ priv fn wait_for(events: std.sync.Channel<Event>, secs: u64, pred: Event -> bool
 
 test "collector against a real isolated tmux server" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        // Socket dans un dossier temporaire : supprimé avec lui, même si tmux le laisse.
+        // Socket in a temporary directory: removed with it, even if tmux leaves it behind.
         let dir = std.test.TempDir.with_prefix("paraclet-tmux")?
         defer std.test.TempDir.close_quiet(move dir)
         let socket = std.path.join(dir.path(), "sock")
@@ -55,8 +55,8 @@ test "collector against a real isolated tmux server" {
             let task = fork { run_collector(t, false, orders, events) }
             let _ = orders.send(Order.Attach(alpha.clone()))
             up = wait_for(events, 10) { ev => ev is .Up { session } && session == alpha }
-            // Le client est lancé avant d'être enregistré par tmux : sa première
-            // notification (%session-changed) prouve qu'il est attaché.
+            // The client starts before tmux registers it: its first notification
+            // (%session-changed) proves it is attached.
             attached = wait_for(events, 10) { ev => ev is .Notif { notif, .. } && notif is .SessionChanged { .. } }
             flags = harness(socket, ["list-clients", "-F", "#{client_control_mode} #{client_flags}"]) ?? ""
             let _ = harness(socket, ["send-keys", "-t", "alpha", "echo marker-$$((6*7))", "Enter"]) ?? ""

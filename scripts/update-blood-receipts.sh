@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Régénère nix/blood-receipts/ : les reçus de provenance que Blood exige dans
-# son cache de paquets pour construire hors ligne (`blood build --frozen`).
+# Regenerates nix/blood-receipts/: the provenance receipts Blood needs in its
+# package cache to build offline (`blood build --frozen`).
 #
-# Blood dépose ces petits fichiers (`.git-*`, `.tag-*`, `.ws-*`) à côté des
-# paquets téléchargés ; leur nom et leur contenu dérivent de l'URL du dépôt
-# officiel, du commit et du nom du paquet, jamais d'un chemin local. Le build
-# Nix reconstruit le cache à partir des sources de Blood puis y copie ces
-# reçus. À relancer après chaque `blood pkg add|update` (réseau requis).
+# Blood drops these small files (`.git-*`, `.tag-*`, `.ws-*`) next to the
+# packages it downloads. Their names and content come from the official
+# repository URL, the commit and the package name, never from a local path.
+# The Nix build rebuilds the cache from the Blood sources, then copies these
+# receipts into it. Run this again after every `blood pkg add|update`
+# (needs network access).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,7 +16,7 @@ trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/project" "$work/home"
 cp "$root/package.blood" "$root/package.lock" "$work/project/"
-# Le cache doit être hors du projet.
+# The cache has to live outside the project.
 (
   cd "$work/project"
   HOME="$work/home" BLOOD_PKG_CACHE="$work/cache" blood pkg fetch >/dev/null
@@ -25,7 +26,7 @@ out="$root/nix/blood-receipts"
 rm -rf "$out"
 mkdir -p "$out"
 find "$work/cache" -maxdepth 1 -type f \( -name '.git-*' -o -name '.tag-*' -o -name '.ws-*' \) -exec cp {} "$out/" \;
-# Les fichiers commençant par un point sont parfois ignorés : on les renomme.
+# Files starting with a dot are sometimes ignored, so rename them.
 for f in "$out"/.*; do
   [[ -f "$f" ]] || continue
   mv "$f" "$out/receipt${f##*/}"

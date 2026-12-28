@@ -1,5 +1,5 @@
-# Archive de release pour les distributions sans Nix : binaire statique (musl),
-# exemples de configuration et d'engagement, licences des polices.
+# Release archive for distributions without Nix: static binary (musl),
+# example config and engagement files, font licenses.
 {
   lib,
   runCommand,
@@ -25,12 +25,12 @@ runCommand "${name}.tar.gz"
     mkdir -p ${name}
     cp ${paraclet-static}/bin/paraclet ${name}/paraclet
     chmod 755 ${name}/paraclet
-    # Garde-fou : la release doit être un binaire statique.
+    # Safety net: the release must be a static binary.
     file ${name}/paraclet | grep -q "statically linked"
     cp ${root + "/README.md"} ${name}/README.md
     cp ${root + "/config.example.toml"} ${name}/config.example.toml
     cp ${root + "/engagement.example.md"} ${name}/engagement.example.md
-    cp ${root + "/web/fonts/OFL.txt"} ${name}/LICENCE-POLICES.txt
+    cp ${root + "/web/fonts/OFL.txt"} ${name}/FONTS-LICENSE.txt
     mkdir -p $out
     tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@1 -czf $out/${name}.tar.gz ${name}
     (cd $out && sha256sum ${name}.tar.gz > ${name}.tar.gz.sha256)

@@ -1,6 +1,6 @@
 namespace paraclet.tmux
 
-/// Toutes les notifications de la transcription réelle `tests/fixtures/control_session.txt`.
+/// Every notification from the real transcript `tests/fixtures/control_session.txt`.
 priv fn fixture_notifs() -> Vec<Notif> needs { std.sys.Fs } fails { std.sys.IoError } {
     parse_lines(std.sys.Fs.read("tests/fixtures/control_session.txt")?)
 }
@@ -8,7 +8,7 @@ priv fn fixture_notifs() -> Vec<Notif> needs { std.sys.Fs } fails { std.sys.IoEr
 test "octal decoding" {
     assert decode_octal(b"a\\134b\\015\\012") == b"a\\b\r\n"
     assert decode_octal(b"\\033[1m") == b"\x1b[1m"
-    // Un `\` qui n'introduit pas trois chiffres octaux reste tel quel.
+    // A `\` that is not followed by three octal digits stays as is.
     assert decode_octal(b"x\\9y\\01") == b"x\\9y\\01"
     assert decode_octal(b"caf\xc3\xa9") == b"caf\xc3\xa9"
 }
@@ -31,7 +31,7 @@ test "fixture notifications in order" {
         assert names.contains("%sessions-changed")
         assert names.contains("%window-close")
         assert names[names.len() - 1] == "%exit"
-        // Les lignes des réponses (`%0 @0 bash`, `3.8`, l'erreur) ne sont pas des notifications.
+        // Reply lines (`%0 @0 bash`, `3.8`, the error) are not notifications.
         for n in notifs {
             if n is .Other { name, .. } {
                 assert name.starts_with("%unlinked-window-")
@@ -57,7 +57,7 @@ test "blocks swallow lines starting with percent" {
     let p = Parser.new()
     assert p.line(b"%begin 1 10 1") is .None
     assert p.line(b"%output %1 not a notification") is .None
-    // Fin d'un autre bloc : le bloc 10 reste ouvert.
+    // End of another block: block 10 stays open.
     assert p.line(b"%end 1 9 1") is .None
     assert p.line(b"%sessions-changed") is .None
     assert p.line(b"%end 1 10 1") is .None

@@ -1,17 +1,20 @@
 namespace paraclet.app
 
 test "local clock formatting" {
-    // 2026-12-28 13:02:03 UTC, en heure de Paris (UTC+1).
+    // 2026-12-28 13:02:03 UTC, Paris time (UTC+1).
     let ms: i64 = 1798462923000
     assert hms(ms, 0) == "13:02:03"
     assert hms(ms, 3600) == "14:02:03"
     assert hms(ms, -14 * 3600) == "23:02:03"
 }
 
-test "veille summary lines" {
-    let advice = "CONTEXTE: scan nmap fini sur 10.10.11.42\nHYPOTHÈSE: ftp\nATTENTION: 10.10.12.7 est hors scope"
-    assert summary_line(advice) == "scan nmap fini sur 10.10.11.42"
-    assert warning_line(advice) == "10.10.12.7 est hors scope"
-    assert summary_line("rien de neuf") == "rien de neuf"
-    assert warning_line("CONTEXTE: x") == ""
+test "feed summary lines" {
+    let advice = "CONTEXT: nmap scan done on 10.10.11.42\nHYPOTHESIS: ftp\nWARNING: 10.10.12.7 is out of scope"
+    assert summary_line(advice) == "nmap scan done on 10.10.11.42"
+    assert warning_line(advice) == "10.10.12.7 is out of scope"
+    assert summary_line("nothing new") == "nothing new"
+    assert warning_line("CONTEXT: x") == ""
+    // Older French answers still read correctly.
+    assert summary_line("CONTEXTE: scan fini\nATTENTION: hors scope") == "scan fini"
+    assert warning_line("CONTEXTE: scan fini\nATTENTION: hors scope") == "hors scope"
 }

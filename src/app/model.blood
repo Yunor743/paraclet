@@ -1,7 +1,7 @@
-/// État de l'application : panes observés, sessions, analyses, fil de veille.
+/// Application state: watched panes, sessions, analyses and the feed.
 namespace paraclet.app
 
-/// Une commande détectée, archivée dans l'historique du pane.
+/// A detected command, kept in the pane's history.
 pub struct CmdRecord {
     cmd: str
     started_ms: i64
@@ -15,23 +15,23 @@ pub struct PaneState {
     meta: paraclet.pane.Meta
     tracker: paraclet.pane.Tracker
     commands: Vec<CmdRecord> = []
-    /// Horodatage mur de la dernière sortie (ms).
+    /// Wall clock time of the last output (ms).
     last_output_ms: i64 = 0
 }
 
-/// Une session observée et son client de contrôle.
+/// A watched session and its control client.
 pub struct SessionState {
     id: str
     name: str
-    /// Un client de contrôle est demandé ou actif.
+    /// A control client has been requested or is running.
     attached: bool = false
-    /// Prochaine tentative d'attachement (horloge monotone, ms).
+    /// Next attach attempt (monotonic clock, ms).
     next_attempt: u64 = 0
     delay_ms: u64
     up_since: u64 = 0
 }
 
-/// Une consultation du modèle.
+/// One call to the model.
 pub struct Analysis {
     id: u64
     trigger: str
@@ -39,7 +39,7 @@ pub struct Analysis {
     label: str
     at_ms: i64
     merged: u64
-    /// `streaming`, `done`, `skipped`, `error` ou `dry-run`.
+    /// `streaming`, `done`, `skipped`, `error` or `dry-run`.
     status: str
     text: str = ""
     advice: str = ""
@@ -47,11 +47,11 @@ pub struct Analysis {
     finding_ids: Vec<u64> = []
     tokens: u64 = 0
     hash: str = ""
-    /// Contexte envoyé (redacté), conservé seulement pour le journal.
+    /// Context that was sent (redacted), only kept for the journal.
     context: str = ""
 }
 
-/// Ligne du fil de veille (colonne de droite de l'interface).
+/// A line of the feed (right column of the web UI).
 pub struct LogLine {
     at_ms: i64
     text: str
@@ -65,7 +65,7 @@ pub enum Mode {
     Prompt
 }
 
-/// Options de lancement (ligne de commande).
+/// Launch options (command line).
 pub struct Options {
     mode: Mode = Mode.Attach
     dry_run: bool = false
@@ -76,12 +76,12 @@ pub struct Options {
     settle_ms: u64 = 1500
     targets: Vec<str> = []
     journal: str = ""
-    /// Pane où tourne Paraclet (`$TMUX_PANE`) : jamais observé, sinon ses
-    /// propres conseils reviendraient comme sortie et relanceraient des analyses.
+    /// Pane Paraclet runs in (`$TMUX_PANE`). Never watched: otherwise its own
+    /// advice would come back as output and trigger more analyses.
     self_pane: str = ""
 }
 
-/// `HH:MM:SS` d'un horodatage mur (ms), avec le décalage horaire local (s).
+/// `HH:MM:SS` for a wall clock time (ms), with the local UTC offset (s).
 pub fn hms(wall_ms: i64, offset_secs: i64) -> str {
     let secs = wall_ms / 1000 + offset_secs
     let day = ((secs % 86400) + 86400) % 86400
@@ -89,11 +89,12 @@ pub fn hms(wall_ms: i64, offset_secs: i64) -> str {
     "${paraclet.util.two(d / 3600)}:${paraclet.util.two((d % 3600) / 60)}:${paraclet.util.two(d % 60)}"
 }
 
-/// Résumé d'une ligne pour le fil de veille : la première rubrique utile.
+/// One line for the feed: the first useful section of the advice.
 pub fn summary_line(advice: str) -> str {
     for line in advice.lines() {
         let t = line.trim()
-        for label in ["CONTEXTE:", "CONTEXTE :"] {
+        // The French labels are still accepted for older prompts.
+        for label in ["CONTEXT:", "CONTEXT :", "CONTEXTE:", "CONTEXTE :"] {
             if t.starts_with(label) {
                 return paraclet.util.clip(paraclet.util.from(t, label.len()).trim(), 160)
             }
@@ -106,11 +107,11 @@ pub fn summary_line(advice: str) -> str {
     paraclet.util.clip(first, 160)
 }
 
-/// La ligne ATTENTION, si le conseil en contient une.
+/// The WARNING line, if the advice has one.
 pub fn warning_line(advice: str) -> str {
     for line in advice.lines() {
         let t = line.trim()
-        if t.starts_with("ATTENTION") {
+        if t.starts_with("WARNING") || t.starts_with("ATTENTION") {
             let rest = if paraclet.util.find(t, ":", 0) is .Some(c) { paraclet.util.from(t, c + 1).trim() } else { "" }
             return paraclet.util.clip(rest, 160)
         }

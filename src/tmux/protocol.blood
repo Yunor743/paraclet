@@ -1,16 +1,16 @@
-/// Protocole du control mode de tmux (`tmux -C`).
+/// The tmux control mode protocol (`tmux -C`).
 ///
-/// Une ligne commence par `%` : c'est une notification, ou une garde `%begin`,
-/// `%end`, `%error` qui encadre la réponse à une commande. Paraclet n'envoie
-/// aucune commande sur ses clients de contrôle : le seul bloc attendu est celui
-/// de l'attachement initial, dont le contenu est ignoré. tmux n'insère jamais de
-/// notification dans un bloc, et une ligne de bloc peut elle-même commencer par
-/// `%` : seule une garde de fin portant le même numéro ferme le bloc.
+/// A line starting with `%` is either a notification or a guard (`%begin`,
+/// `%end`, `%error`) around the reply to a command. Paraclet never sends a
+/// command on its control clients, so the only block it expects is the one
+/// from the initial attach, and its content is ignored. tmux never puts a
+/// notification inside a block, and a block line may itself start with `%`:
+/// only an end guard carrying the same number closes the block.
 namespace paraclet.tmux
 
-/// Notification du control mode, champs déjà découpés.
+/// A control mode notification, already split into fields.
 pub enum Notif {
-    /// Sortie d'un pane, octets déjà décodés de l'échappement octal.
+    /// Output of a pane, bytes already decoded from the octal escaping.
     Output { pane: str, data: Vec<u8> }
     SessionsChanged
     SessionChanged { session: str, name: str }
@@ -28,11 +28,11 @@ pub enum Notif {
     Continue { pane: str }
     Message { text: str }
     Exit { reason: str }
-    /// Notification inconnue ou mal formée : gardée pour `--events`.
+    /// Unknown or malformed notification, kept for `--events`.
     Other { name: str, args: str }
 }
 
-/// Nom de la notification tel que tmux l'écrit (`%output`…).
+/// The notification name as tmux writes it (`%output`, ...).
 pub fn Notif.name(n: Notif) -> str {
     match n {
         .Output { .. } => "%output",
@@ -56,7 +56,7 @@ pub fn Notif.name(n: Notif) -> str {
     }
 }
 
-/// État du découpage en blocs.
+/// Block tracking state.
 pub struct Parser {
     in_block: bool = false
     block_number: str = ""
@@ -66,8 +66,8 @@ pub fn Parser.new() -> Parser {
     Parser {}
 }
 
-/// Traite une ligne complète, sans son `\n`. Renvoie la notification qu'elle
-/// porte, ou `.None` pour une garde ou une ligne de bloc.
+/// Handles one complete line, without its `\n`. Returns the notification it
+/// carries, or `.None` for a guard or a block line.
 pub fn Parser.line(mut p: Parser, line: [u8]) -> Option<Notif> {
     let guard = parse_guard(line)
     if p.in_block {
@@ -95,7 +95,7 @@ priv struct Guard {
     number: str
 }
 
-/// `%begin|%end|%error TEMPS NUMÉRO DRAPEAUX`.
+/// `%begin|%end|%error TIME NUMBER FLAGS`.
 priv fn parse_guard(line: [u8]) -> Option<Guard> {
     let text = std.text.from_utf8_lossy(line)
     let parts = text.split(" ")
@@ -125,7 +125,7 @@ priv fn all_digits(s: str) -> bool {
     true
 }
 
-/// Position du premier `byte` dans `hay` à partir de `from`.
+/// Position of the first `byte` in `hay`, starting at `from`.
 pub fn index_of(hay: [u8], byte: u8, from: u64) -> Option<u64> {
     let i = from
     while i < hay.len() {
@@ -137,7 +137,7 @@ pub fn index_of(hay: [u8], byte: u8, from: u64) -> Option<u64> {
     .None
 }
 
-/// Découpe `%nom reste` en (`%nom`, `reste`).
+/// Splits `%name rest` into (`%name`, `rest`).
 priv fn split_head(line: [u8]) -> (str, [u8]) {
     match index_of(line, ' ', 0) {
         .Some(i) => (std.text.from_utf8_lossy(line[..i]), line[i + 1..]),
@@ -145,7 +145,7 @@ priv fn split_head(line: [u8]) -> (str, [u8]) {
     }
 }
 
-/// Analyse une ligne de notification.
+/// Parses a notification line.
 pub fn parse_notification(line: [u8]) -> Notif {
     let (name, rest) = split_head(line)
     if name == "%output" {
@@ -153,7 +153,7 @@ pub fn parse_notification(line: [u8]) -> Notif {
         return Notif.Output { pane, data: decode_octal(value) }
     }
     if name == "%extended-output" {
-        // `%extended-output %pane âge ... : valeur` : la valeur suit « : ».
+        // `%extended-output %pane age ... : value`: the value follows " : ".
         let (pane, tail) = split_head(rest)
         let i: u64 = 0
         while i + 2 < tail.len() {
@@ -223,7 +223,7 @@ pub fn parse_notification(line: [u8]) -> Notif {
     Notif.Other { name, args }
 }
 
-/// Le texte après les `k` premiers mots (séparés par une espace).
+/// The text after the first `k` words (separated by single spaces).
 priv fn tail_after(s: str, k: u64) -> str {
     let seen: u64 = 0
     for i in 0..s.len() {
@@ -239,8 +239,8 @@ priv fn tail_after(s: str, k: u64) -> str {
     ""
 }
 
-/// Décode l'échappement de `%output` : tmux écrit les octets < 0x20 et `\` en
-/// octal `\ooo` ; les autres octets, UTF-8 compris, passent tels quels.
+/// Decodes the escaping of `%output`: tmux writes bytes below 0x20 and `\` as
+/// octal `\ooo`, and every other byte (UTF-8 included) as is.
 pub fn decode_octal(value: [u8]) -> Vec<u8> {
     let out = Vec.with_capacity<u8>(value.len())
     let i: u64 = 0
@@ -262,7 +262,7 @@ priv fn is_octal(c: u8) -> bool {
     c >= '0' && c <= '7'
 }
 
-/// Toutes les notifications d'un flux complet (lignes terminées par `\n`).
+/// Every notification of a complete stream (lines ending with `\n`).
 priv fn parse_lines(raw: [u8]) -> Vec<Notif> {
     let p = Parser.new()
     let out = []

@@ -1,7 +1,7 @@
-/// Redaction des secrets avant tout envoi au modèle. Chaque valeur distincte
-/// reçoit un placeholder stable (`<SECRET_1>`…) pour toute la durée du
-/// processus : le modèle peut raisonner (« le même mot de passe est réutilisé »)
-/// sans jamais voir la valeur.
+/// Secret redaction before anything is sent to the model. Each distinct value
+/// gets a stable placeholder (`<SECRET_1>`, ...) for the whole life of the
+/// process, so the model can still reason ("the same password is reused")
+/// without ever seeing the value.
 namespace paraclet.redact
 
 priv struct Builtin {
@@ -12,7 +12,7 @@ priv struct Builtin {
 priv fn builtins() -> Vec<Builtin> {
     [
         Builtin { name: "pem_private_key", pattern: r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----" },
-        // Blocs tronqués par l'écran : début sans fin, ou fin sans début.
+        // Blocks cut by the screen: a start without an end, or an end without a start.
         Builtin { name: "pem_head", pattern: r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\r?\n[A-Za-z0-9+/=]{16,})+" },
         Builtin { name: "pem_tail", pattern: r"(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]*PRIVATE KEY-----" },
         Builtin { name: "aws_access_key", pattern: r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b" },
@@ -28,7 +28,7 @@ priv fn builtins() -> Vec<Builtin> {
         Builtin { name: "unix_hash", pattern: r"\$(?:1|2[abxy]?|5|6|y)\$[^\s:]{8,}" },
         Builtin { name: "url_credentials", pattern: r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:(?P<s>[^\s@/]+)@" },
         Builtin { name: "impacket_target", pattern: r"\b[\w.-]+/[\w.$-]+:(?P<s>[^\s@]+)@[\w.-]+" },
-        // Sortie nxc / crackmapexec : « [+] CORP\admin:Winter2024! (Pwn3d!) ».
+        // nxc / crackmapexec output: "[+] CORP\admin:Winter2024! (Pwn3d!)".
         Builtin { name: "domain_user_pass", pattern: r"\b[\w.-]+\\[\w.$-]+:(?P<s>[^\s()]+)" },
         Builtin { name: "smb_user_pass", pattern: r#"(?:-U|--user)[ \t=]+['"]?[^\s%'"]+%(?P<s>[^\s'"]+)"# },
         Builtin { name: "password_flag", pattern: r#"(?:^|[ \t])--?(?:password|passwd|pass|pwd)(?:=|[ \t]+)(?P<s>'[^']*'|"[^"]*"|\S+)"# },
@@ -37,8 +37,8 @@ priv fn builtins() -> Vec<Builtin> {
     ]
 }
 
-/// `-p` est ambigu (ports nmap, `mkdir -p`…) : on ne le traite comme un mot de
-/// passe que si la ligne contient aussi un utilisateur, et pas une liste de ports.
+/// `-p` is ambiguous (nmap ports, `mkdir -p`, ...): it only counts as a
+/// password when the line also names a user and the value is not a port list.
 priv const SHORT_P: str = r#"(?:^|[ \t])-p(?:[ \t]+|=)?(?P<s>'[^']*'|"[^"]*"|[^\s-]\S*)"#
 
 priv struct Rule {
@@ -53,7 +53,7 @@ pub struct Redactor {
     enabled: bool
 }
 
-/// Motif de redaction refusé par le moteur de regex.
+/// A redaction pattern the regex engine refused.
 pub struct BadPattern {
     name: str
     why: str
@@ -81,7 +81,7 @@ pub fn Redactor.enabled(r: Redactor) -> bool {
     r.enabled
 }
 
-/// Nombre de secrets distincts vus depuis le démarrage.
+/// Number of distinct secrets seen since startup.
 pub fn Redactor.secrets_seen(r: Redactor) -> u64 {
     r.map.len()
 }
@@ -97,12 +97,12 @@ pub fn Redactor.redact(mut r: Redactor, text: str) -> str {
     r.mask_known(current)
 }
 
-/// Taille minimale d'une valeur connue remplacée partout.
+/// Minimum length of a known value that gets replaced everywhere.
 const MIN_KNOWN: u64 = 4
 
-/// Remplace toute occurrence d'une valeur déjà masquée ailleurs : un secret
-/// coupé par un repli de ligne échappe aux motifs, pas à sa valeur connue.
-/// Les valeurs les plus longues passent d'abord.
+/// Replaces every occurrence of a value already masked somewhere else. A
+/// secret split by a line wrap slips past the patterns, but not past its
+/// known value. Longest values go first.
 pub fn Redactor.mask_known(r: Redactor, text: str) -> str {
     let known: Vec<str> = []
     for k in r.map.keys_view() {
@@ -176,7 +176,7 @@ priv fn Redactor.apply(mut r: Redactor, idx: u64, text: str) -> str {
     out
 }
 
-/// La ligne complète qui contient `text[a..b]`.
+/// The whole line that holds `text[a..b]`.
 priv fn line_around(text: str, a: u64, b: u64) -> str {
     let start = a
     while start > 0 && text.byte(start - 1) != '\n' {
@@ -208,8 +208,8 @@ priv fn short_p_applies(line: str, value: str) -> bool {
     line.trim_start().starts_with("sshpass") || line.contains("mysql")
 }
 
-/// Un bloc PEM masqué : chacune de ses lignes devient aussi une valeur connue,
-/// pour masquer les morceaux du bloc visibles ailleurs (écran qui a défilé).
+/// A masked PEM block: each of its lines also becomes a known value, so that
+/// pieces of the block seen elsewhere (a screen that scrolled) get masked too.
 priv fn Redactor.register_lines(mut r: Redactor, block: str, ph: str) {
     for line in block.lines() {
         let l = line.trim()

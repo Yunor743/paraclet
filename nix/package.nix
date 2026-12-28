@@ -1,13 +1,13 @@
-# Paquet Paraclet, construit hors ligne dans le bac à sable de Nix.
+# Paraclet package, built offline in the Nix sandbox.
 #
-# Les dépendances Blood (regex, toml) sont normalement téléchargées par
-# `blood pkg fetch` depuis le dépôt de Blood. Ici, le cache de paquets est
-# reconstruit à partir des sources de Blood au tag de la toolchain : chaque
-# entrée de package.lock (`hash`, `path`) devient `$BLOOD_PKG_CACHE/<empreinte>`,
-# copie exacte du dossier `pkg/<nom>`. Blood revérifie l'empreinte à la lecture.
+# Blood dependencies (regex, toml) are normally downloaded by `blood pkg fetch`
+# from the Blood repository. Here the package cache is rebuilt from the Blood
+# sources at the toolchain tag: each package.lock entry (`hash`, `path`) becomes
+# `$BLOOD_PKG_CACHE/<hash>`, an exact copy of the `pkg/<name>` folder. Blood
+# checks the hash again when it reads it.
 #
-# `static = true` produit un binaire statique (musl, via zig cc) pour la
-# release destinée aux distributions sans Nix.
+# `static = true` builds a static binary (musl, through zig cc) for the release
+# aimed at distributions without Nix.
 {
   lib,
   stdenv,
@@ -22,7 +22,7 @@
 
 let
   version = "0.1.0";
-  # Adaptateur zig cc pour Blood : zig refuse quelques options que Blood passe à clang.
+  # zig cc adapter for Blood: zig rejects a few options Blood passes to clang.
   zigCc = target: ''
     mkdir -p $TMPDIR/zig-cc
     cat > $TMPDIR/zig-cc/cc <<'EOF'
@@ -68,7 +68,7 @@ stdenv.mkDerivation {
     curl
   ];
 
-  # Le binaire produit par Blood est déjà optimisé et dépouillé.
+  # The binary Blood produces is already optimized and stripped.
   dontStrip = true;
 
   configurePhase = ''
@@ -76,13 +76,13 @@ stdenv.mkDerivation {
     export HOME=$TMPDIR
     export BLOOD_PKG_CACHE=$TMPDIR/blood-pkgs
     mkdir -p $BLOOD_PKG_CACHE
-    # Paquets verrouillés : (empreinte blake3, dossier dans les sources de Blood).
+    # Pinned packages: (blake3 hash, folder in the Blood sources).
     awk -F'"' '/hash: "blake3:/ { split($2, h, ":"); hash = h[2] } /path: "/ { print hash, $2 }' package.lock |
       while read -r hash path; do
         cp -r ${bloodSrc}/$path $BLOOD_PKG_CACHE/$hash
         chmod -R u+w $BLOOD_PKG_CACHE/$hash
       done
-    # Reçus de provenance (voir scripts/update-blood-receipts.sh).
+    # Provenance receipts (see scripts/update-blood-receipts.sh).
     for f in ${./blood-receipts}/receipt.*; do
       cp "$f" "$BLOOD_PKG_CACHE/''${f##*/receipt}"
     done
@@ -96,7 +96,7 @@ stdenv.mkDerivation {
     runHook postBuild
   '';
 
-  # Les tests lancent tmux (serveur isolé), curl et des sockets locales.
+  # Tests run tmux (isolated server), curl and local sockets.
   doCheck = !static;
   checkPhase = ''
     runHook preCheck
@@ -120,7 +120,7 @@ stdenv.mkDerivation {
   '';
 
   meta = {
-    description = "Conseiller de pentest qui observe tmux en lecture seule";
+    description = "Pentest advisor that watches tmux read-only";
     homepage = "https://github.com/Yunor743/paraclet";
     platforms = [ "x86_64-linux" ];
     mainProgram = "paraclet";

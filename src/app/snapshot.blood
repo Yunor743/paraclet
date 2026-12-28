@@ -1,4 +1,4 @@
-/// Instantané JSON de l'état, servi par `/api/state` à l'interface web.
+/// JSON snapshot of the state, served by `/api/state` to the web UI.
 namespace paraclet.app
 
 priv fn jb(b: bool) -> str {
@@ -12,7 +12,7 @@ priv fn jopt(v: Option<i64>) -> str {
     }
 }
 
-/// Hôte et port de l'URL de base, sans chemin (affichage).
+/// Host and port of the base URL, without the path (for display).
 pub fn host_of(url: str) -> str {
     let rest = url.clone()
     if paraclet.util.find(rest, "://", 0) is .Some(i) {

@@ -1,11 +1,11 @@
-/// Tâche qui exécute les appels au modèle, un à la fois, hors de la boucle
-/// principale : le portier d'abord (s'il est configuré), puis le conseiller.
+/// Task that runs model calls one at a time, outside the main loop: the gate
+/// first (when one is set up), then the advisor.
 namespace paraclet.llm
 
 pub struct Job {
     id: u64
     call: Call
-    /// Appel au portier, ou `.None` sans portier.
+    /// Call to the gate, or `.None` when there is no gate.
     gate: Option<Call> = .None
     max_retries: u64
     retry_initial_ms: u64
@@ -18,7 +18,7 @@ pub enum Outcome {
     Failed { id: u64, error: str }
 }
 
-/// Traite les tâches jusqu'à la fermeture du canal. `stop` interrompt l'appel en cours.
+/// Handles jobs until the channel closes. `stop` interrupts the running call.
 pub fn run_worker(jobs: std.sync.Channel<Job>, out: std.sync.Channel<Outcome>, stop: std.sync.Atomic<bool>) needs { std.sys.Process, std.sys.Clock } {
     loop {
         let job = jobs.recv() catch {
@@ -33,7 +33,7 @@ pub fn run_worker(jobs: std.sync.Channel<Job>, out: std.sync.Channel<Outcome>, s
                     continue
                 }
             }
-            // Portier en échec ou illisible : on consulte le conseiller quand même.
+            // The gate failed or made no sense: ask the advisor anyway.
         }
         let r = try chat(job.call, job.max_retries, job.retry_initial_ms, { d =>
             let _ = out.send(Outcome.Delta { id, text: d.clone() })

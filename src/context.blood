@@ -1,14 +1,14 @@
-/// Construit le message envoyé au modèle, borné par un budget de tokens
-/// approximatif (1 token ≈ 4 caractères), avec troncature début et fin.
+/// Builds the message sent to the model, kept within a rough token budget
+/// (1 token is about 4 characters), truncating long parts in the middle.
 ///
-/// Fonctions pures : les heures arrivent déjà formatées, ce qui rend la sortie
-/// déterministe et testable. L'empreinte ne couvre que le contenu observé (sans
-/// heures ni durées) : un contexte inchangé n'est pas renvoyé au modèle.
+/// These are pure functions: times arrive already formatted, so the output is
+/// deterministic and testable. The hash only covers what was observed (no
+/// times, no durations), so an unchanged context is not sent again.
 namespace paraclet.context
 
 pub struct CommandView {
     cmd: str
-    /// Heure de début, `HH:MM:SS`.
+    /// Start time, `HH:MM:SS`.
     at: str = ""
     duration_secs: u64 = 0
     exit_code: Option<i64> = .None
@@ -81,7 +81,7 @@ pub struct Input {
 
 pub struct Built {
     text: str
-    /// Empreinte du contenu observé, en hexadécimal.
+    /// Hash of the observed content, in hex.
     hash: str
 }
 
@@ -89,7 +89,7 @@ pub fn Built.approx_tokens(b: Built) -> u64 {
     b.text.char_count() / 4
 }
 
-/// Garde le début (40 %) et la fin (60 %) d'un texte trop long, ligne par ligne.
+/// Keeps the start (40%) and the end (60%) of a text that is too long, line by line.
 pub fn truncate_chars(text: str, max_chars: u64) -> str {
     let total = text.char_count()
     if total <= max_chars {
@@ -99,7 +99,7 @@ pub fn truncate_chars(text: str, max_chars: u64) -> str {
     if lines.len() <= 2 {
         let keep = if max_chars > 30 { max_chars - 30 } else { 0 }
         let head = take_chars(text, keep)
-        return "$head [… ${total - head.char_count()} caractères tronqués …]"
+        return "$head [... ${total - head.char_count()} characters truncated ...]"
     }
     let head_budget = max_chars * 2 / 5
     let tail_budget = max_chars - head_budget
@@ -123,7 +123,7 @@ pub fn truncate_chars(text: str, max_chars: u64) -> str {
     for i in 0..head {
         out.push(lines[i].clone())
     }
-    out.push("[… $cut lignes tronquées …]")
+    out.push("[... $cut lines truncated ...]")
     for i in (lines.len() - tail)..lines.len() {
         out.push(lines[i].clone())
     }
@@ -143,7 +143,7 @@ priv fn take_chars(s: str, n: u64) -> str {
     out
 }
 
-/// Durée lisible : `42s`, `3m05s`, `2h07m`.
+/// Human-readable duration: `42s`, `3m05s`, `2h07m`.
 pub fn fmt_secs(s: u64) -> str {
     if s < 60 {
         return "${s}s"
@@ -161,7 +161,7 @@ priv fn fence(mut out: str, body: str) {
 
 priv fn render_command(mut out: str, c: CommandView, running: bool) {
     let status = if running {
-        "EN COURS depuis ${fmt_secs(c.duration_secs)}"
+        "running for ${fmt_secs(c.duration_secs)}"
     } else {
         let code = match c.exit_code {
             .Some(e) => "$e",
@@ -175,43 +175,43 @@ priv fn render_command(mut out: str, c: CommandView, running: bool) {
     }
 }
 
-/// Assemble le message, sections tronquées selon leurs parts du budget.
+/// Puts the message together, each section truncated to its share of the budget.
 pub fn build(input: Input, token_budget: u64) -> Built {
     let h = ""
     let budget = std.num.max(token_budget, 500) * 4
     let detail = if input.trigger_detail.is_empty() { "" } else { " (${input.trigger_detail})" }
-    let header = "# Déclencheur\ntrigger=${input.trigger}$detail à ${input.now}\n\n"
+    let header = "# Trigger\ntrigger=${input.trigger}$detail at ${input.now}\n\n"
 
     // 1. Engagement
     let engagement = "# 1. Engagement\n"
     if input.engagement.trim().is_empty() {
-        engagement.push("(aucun fichier d'engagement : scope inconnu, sois prudent)\n\n")
+        engagement.push("(no engagement file: scope unknown, be careful)\n\n")
     } else {
         h.push(input.engagement)
         engagement.push("${input.engagement.trim()}\n\n")
     }
 
     // 2. Focus
-    let focus = "# 2. Terminal regardé par l'humain\n"
+    let focus = "# 2. Terminal the human is watching\n"
     match input.focus {
         .Some(f) => {
             h.push("\u{1}${f.pane}\u{1}${f.screen}\u{1}${f.command}\u{1}${f.path}")
-            focus.push("Pane ${f.pane} — session `${f.session}`, fenêtre ${f.window_index}:`${f.window_name}` — processus : `${f.command}` — dossier : `${f.path}`\n")
+            focus.push("Pane ${f.pane}, session `${f.session}`, window ${f.window_index}:`${f.window_name}`, process `${f.command}`, directory `${f.path}`\n")
             if f.alternate {
-                focus.push("Écran alternatif (vim, less, htop…) : seul l'écran courant est disponible.\n")
+                focus.push("Alternate screen (vim, less, htop...): only the current screen is available.\n")
             }
             if f.in_mode {
-                focus.push("Le pane est en mode copie ou défilement : l'humain relit l'historique.\n")
+                focus.push("The pane is in copy or scroll mode: the human is reading back.\n")
             }
-            focus.push("## Écran visible\n")
-            fence(mut focus, if f.screen.is_empty() { "(vide)" } else { f.screen.clone() })
+            focus.push("## Visible screen\n")
+            fence(mut focus, if f.screen.is_empty() { "(empty)" } else { f.screen.clone() })
             if f.running is .Some(r) {
                 h.push("\u{1}${r.cmd}")
-                focus.push("## Commande en cours\n")
+                focus.push("## Running command\n")
                 render_command(mut focus, r, true)
             }
             if !f.commands.is_empty() {
-                focus.push("## Dernières commandes (la plus récente en dernier)\n")
+                focus.push("## Recent commands (most recent last)\n")
                 for c in f.commands {
                     let code = match c.exit_code {
                         .Some(e) => "$e",
@@ -223,40 +223,40 @@ pub fn build(input: Input, token_budget: u64) -> Built {
             }
             focus.push("\n")
         },
-        .None => focus.push("(aucun client humain attaché)\n\n"),
+        .None => focus.push("(no human client attached)\n\n"),
     }
 
-    // 3. Chronologie
-    let timeline = "# 3. Parcours de l'humain (${input.timeline_minutes} dernières minutes)\n"
+    // 3. Timeline
+    let timeline = "# 3. What the human did (last ${input.timeline_minutes} minutes)\n"
     if input.timeline.is_empty() {
-        timeline.push("(vide)\n")
+        timeline.push("(nothing yet)\n")
     }
     for t in input.timeline {
-        let current = if t.current { " ← actuel" } else { "" }
+        let current = if t.current { " (current)" } else { "" }
         timeline.push("- ${t.at} ${fmt_secs(t.secs)} ${t.session}:${t.window_index}:`${t.window_name}` ${t.pane} `${t.command}` ${t.path}$current\n")
     }
     timeline.push("\n")
 
-    // 4. Autres panes
-    let others = "# 4. Autres terminaux\n"
+    // 4. Other panes
+    let others = "# 4. Other terminals\n"
     if input.others.is_empty() {
-        others.push("(aucun)\n")
+        others.push("(none)\n")
     }
     for p in input.others {
         h.push("\u{1}${p.pane}\u{1}${p.last_command}\u{1}${std.text.join(p.last_lines, "\n")}")
-        let last = if p.last_command.is_empty() { "" } else { " — dernière commande : `${p.last_command.replace("`", "'")}`" }
-        let alt = if p.alternate { " (écran alternatif)" } else { "" }
-        others.push("- ${p.pane} ${p.session}:${p.window_index}:`${p.window_name}` — `${p.command}` dans `${p.path}`$last$alt\n")
+        let last = if p.last_command.is_empty() { "" } else { ", last command `${p.last_command.replace("`", "'")}`" }
+        let alt = if p.alternate { " (alternate screen)" } else { "" }
+        others.push("- ${p.pane} ${p.session}:${p.window_index}:`${p.window_name}`: `${p.command}` in `${p.path}`$last$alt\n")
         for l in p.last_lines {
             others.push("    | $l\n")
         }
     }
     others.push("\n")
 
-    // 5. Analyses précédentes
-    let history = "# 5. Tes analyses précédentes (ne pas répéter)\n"
+    // 5. Previous analyses
+    let history = "# 5. Your previous analyses (do not repeat them)\n"
     if input.history.is_empty() {
-        history.push("(aucune)\n")
+        history.push("(none)\n")
     }
     for a in input.history {
         history.push("## ${a.at} [${a.trigger} ${a.pane}]\n${a.text.trim()}\n\n")
@@ -265,18 +265,18 @@ pub fn build(input: Input, token_budget: u64) -> Built {
         history.push("\n")
     }
 
-    // 6. Constats connus
-    let known = "# 6. Constats déjà connus\n"
+    // 6. Known findings
+    let known = "# 6. Known findings\n"
     if input.findings.is_empty() {
-        known.push("(aucun)\n")
+        known.push("(none)\n")
     }
     for f in input.findings {
-        let target = if f.target.is_empty() { "" } else { " — ${f.target}" }
+        let target = if f.target.is_empty() { "" } else { " · ${f.target}" }
         known.push("- [${f.severity}] ${f.title}$target\n")
     }
 
-    // Répartition du budget : chaque section a sa part ; ce qu'une section
-    // n'utilise pas revient au focus, puis à l'engagement, aux analyses, aux autres panes.
+    // Budget split: each section has its share. What a section leaves unused goes
+    // to the focus first, then the engagement, the analyses and the other panes.
     let sections: Vec<str> = [engagement, focus, timeline, others, history, known]
     let shares: Vec<u64> = [18, 40, 8, 14, 12, 8]
     let header_len = header.char_count()

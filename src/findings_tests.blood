@@ -1,28 +1,37 @@
 namespace paraclet.findings
 
 priv const ANSWER: str = """
-    CONTEXTE: scan nmap terminé sur 10.10.11.42
-    HYPOTHÈSE: le FTP accepte peut-être l'accès anonyme
-    PROCHAINES ÉTAPES:
-    1. Tester l'anonyme — `ftp 10.10.11.42`
-    ATTENTION: 10.10.12.7 est hors scope
+    CONTEXT: nmap scan finished on 10.10.11.42
+    HYPOTHESIS: the FTP server may accept anonymous login
+    NEXT STEPS:
+    1. Try anonymous login: `ftp 10.10.11.42`
+    WARNING: 10.10.12.7 is out of scope
 
     ```paraclet
-    {"phase": "énumération", "constats": [
-      {"titre": "vsftpd 3.0.3 exposé", "gravite": "moyenne", "cible": "10.10.11.42:21", "preuve": "21/tcp open ftp vsftpd 3.0.3", "action": "tester l'accès anonyme"},
-      {"titre": "Jetty 10.0.18", "gravité": "info", "cible": "10.10.11.42:8080"},
-      {"gravite": "haute"}
+    {"phase": "enumeration", "findings": [
+      {"title": "vsftpd 3.0.3 exposed", "severity": "medium", "target": "10.10.11.42:21", "evidence": "21/tcp open ftp vsftpd 3.0.3", "action": "try anonymous login"},
+      {"title": "Jetty 10.0.18", "severity": "info", "target": "10.10.11.42:8080"},
+      {"severity": "high"}
     ]}
+    ```
+    """
+
+/// The format used before the English rewrite: still understood.
+priv const FRENCH_ANSWER: str = """
+    CONTEXTE: scan fini
+
+    ```paraclet
+    {"phase": "énumération", "constats": [{"titre": "vsftpd exposé", "gravité": "haute", "cible": "10.10.11.42:21", "preuve": "21/tcp open ftp"}]}
     ```
     """
 
 test "report splits advice and data" {
     let r = parse_report(ANSWER)
-    assert r.advice.starts_with("CONTEXTE: scan nmap")
-    assert r.advice.ends_with("10.10.12.7 est hors scope")
+    assert r.advice.starts_with("CONTEXT: nmap scan")
+    assert r.advice.ends_with("10.10.12.7 is out of scope")
     assert !r.advice.contains("```")
     assert r.phase == .Some(Phase.Enum)
-    // Le constat sans titre est ignoré.
+    // A finding without a title is dropped.
     assert r.findings.len() == 2
     assert r.findings[0].severity == Severity.Medium
     assert r.findings[0].target == "10.10.11.42:21"
@@ -30,25 +39,39 @@ test "report splits advice and data" {
     assert !r.nothing_new
 }
 
+test "older french answers still parse" {
+    let r = parse_report(FRENCH_ANSWER)
+    assert r.phase == .Some(Phase.Enum)
+    assert r.findings.len() == 1
+    assert r.findings[0].severity == Severity.High
+    assert r.findings[0].evidence == "21/tcp open ftp"
+}
+
 test "report without data block" {
-    let r = parse_report("rien de neuf")
+    let r = parse_report("nothing new")
     assert r.nothing_new
     assert r.findings.is_empty()
-    assert r.advice == "rien de neuf"
-    let broken = parse_report("CONTEXTE: x\n```paraclet\n{pas du json\n```\n")
+    assert r.advice == "nothing new"
+    assert parse_report("Nothing new.").nothing_new
+    assert parse_report("rien de neuf").nothing_new
+    let broken = parse_report("CONTEXT: x\n```paraclet\n{not json\n```\n")
     assert broken.findings.is_empty()
-    assert broken.advice == "CONTEXTE: x"
+    assert broken.advice == "CONTEXT: x"
 }
 
 test "severity and phase parsing" {
-    assert parse_severity("Critique") == Severity.Critical
+    assert parse_severity("Critical") == Severity.Critical
     assert parse_severity("HIGH") == Severity.High
     assert parse_severity("élevée") == Severity.High
+    assert parse_severity("medium") == Severity.Medium
     assert parse_severity("moyen") == Severity.Medium
-    assert parse_severity("faible") == Severity.Low
+    assert parse_severity("low") == Severity.Low
     assert parse_severity("???") == Severity.Info
+    assert Severity.Medium.label() == "medium"
     assert parse_phase("post-exploitation") == .Some(Phase.Post)
     assert parse_phase("reconnaissance") == .Some(Phase.Recon)
+    assert parse_phase("report") == .Some(Phase.Report)
+    assert Phase.Enum.label() == "enum"
     assert parse_phase("") is .None
 }
 
@@ -62,7 +85,7 @@ test "store deduplicates and escalates" {
     assert !new2 && id2 == 1
     let f = s.get(1)
     assert f is .Some(x) && x.severity == Severity.High && x.seen == 2 && x.evidence == "nxc output" && x.last_ms == 5000 && x.pane == "%1"
-    let (id3, new3) = s.upsert(Reported { title: "autre", severity: .Info }, "%1", 3, 6000)
+    let (id3, new3) = s.upsert(Reported { title: "other", severity: .Info }, "%1", 3, 6000)
     assert new3 && id3 == 2
     let c = s.counts()
     assert c[0] == 1 && c[3] == 1

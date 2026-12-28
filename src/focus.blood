@@ -1,16 +1,16 @@
-/// Focus de l'humain : déduit de `list-clients` en excluant les clients de
-/// contrôle (dont ceux de Paraclet, qui ont leur propre focus sans rapport),
-/// et chronologie de ses déplacements entre panes.
+/// The human's focus, worked out from `list-clients` without the control
+/// clients (Paraclet's own included, whose focus means nothing), and the
+/// timeline of their moves between panes.
 namespace paraclet.focus
 
-/// Champs séparés par `paraclet.tmux.SEP`, dans l’ordre de `Client`.
+/// Fields separated by `paraclet.tmux.SEP`, in the order of `Client`.
 pub const LIST_CLIENTS_FORMAT: str = "#{client_name}|=|#{client_tty}|=|#{client_control_mode}|=|#{client_activity}|=|#{session_id}|=|#{session_name}|=|#{window_id}|=|#{window_index}|=|#{window_name}|=|#{pane_id}|=|#{pane_current_command}|=|#{pane_current_path}"
 
 pub struct Client {
     name: str
     tty: str
     control: bool
-    /// Secondes depuis l'époque Unix de la dernière activité.
+    /// Seconds since the Unix epoch at the last activity.
     activity: u64
     session_id: str
     session_name: str
@@ -29,7 +29,7 @@ pub fn parse_clients(output: str) -> Vec<Client> {
         if f.len() < 12 {
             continue
         }
-        // Le chemin, dernier champ, peut lui-même contenir une tabulation.
+        // The path, the last field, may itself contain the separator.
         let path = f[11].clone()
         for i in 12..f.len() {
             path.push(paraclet.tmux.SEP)
@@ -53,7 +53,7 @@ pub fn parse_clients(output: str) -> Vec<Client> {
     out
 }
 
-/// Index du client humain le plus récemment actif.
+/// Index of the most recently active human client.
 pub fn pick_human(clients: Vec<Client>) -> Option<u64> {
     let best: Option<u64> = .None
     for i in 0..clients.len() {
@@ -72,10 +72,10 @@ pub fn pick_human(clients: Vec<Client>) -> Option<u64> {
     best
 }
 
-/// Un séjour de l'humain sur un pane.
+/// One stay of the human on a pane.
 pub struct Entry {
     started_ms: i64
-    /// 0 tant que le séjour est en cours.
+    /// 0 while the stay is still going on.
     ended_ms: i64 = 0
     pane_id: str
     session_name: str
@@ -94,7 +94,7 @@ pub fn Entry.duration_ms(e: Entry, now_ms: i64) -> i64 {
     if end > e.started_ms { end - e.started_ms } else { 0 }
 }
 
-/// Chronologie bornée des séjours.
+/// A bounded timeline of stays.
 pub struct Timeline {
     entries: Vec<Entry> = []
     cap: u64
@@ -104,12 +104,12 @@ pub fn Timeline.new(cap: u64) -> Timeline {
     Timeline { cap: std.num.max(cap, 1) }
 }
 
-/// Enregistre le client humain courant. Renvoie vrai si le pane en focus a changé.
+/// Records the current human client. Returns true when the focused pane changed.
 pub fn Timeline.update(mut t: Timeline, c: Client, now_ms: i64) -> bool {
     let n = t.entries.len()
     if n > 0 && t.entries[n - 1].ended_ms == 0 {
         if t.entries[n - 1].pane_id == c.pane_id {
-            // Même pane : on rafraîchit ce qui a pu changer (commande, fenêtre).
+            // Same pane: refresh whatever may have changed (command, window).
             t.entries[n - 1].command = c.command.clone()
             t.entries[n - 1].window_name = c.window_name.clone()
             t.entries[n - 1].path = c.path.clone()
@@ -136,7 +136,7 @@ pub fn Timeline.update(mut t: Timeline, c: Client, now_ms: i64) -> bool {
     true
 }
 
-/// Plus aucun client humain : le séjour en cours se termine.
+/// No human client left: the current stay ends.
 pub fn Timeline.clear(mut t: Timeline, now_ms: i64) {
     let n = t.entries.len()
     if n > 0 && t.entries[n - 1].ended_ms == 0 {
@@ -144,7 +144,7 @@ pub fn Timeline.clear(mut t: Timeline, now_ms: i64) {
     }
 }
 
-/// Le séjour en cours.
+/// The current stay.
 pub fn Timeline.current(t: Timeline) -> Option<Entry> {
     let n = t.entries.len()
     if n > 0 && t.entries[n - 1].ended_ms == 0 {
@@ -154,7 +154,7 @@ pub fn Timeline.current(t: Timeline) -> Option<Entry> {
     }
 }
 
-/// Séjours commencés ou encore en cours depuis `since_ms`.
+/// Stays that started, or are still going on, since `since_ms`.
 pub fn Timeline.since(t: Timeline, since_ms: i64) -> Vec<Entry> {
     let out = []
     for e in t.entries {

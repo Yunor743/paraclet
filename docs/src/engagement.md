@@ -1,65 +1,65 @@
-# Engagement
+# Engagement file
 
-Le fichier d'engagement est un texte libre (Markdown conseillé) que Paraclet
-place **en tête** de chaque message envoyé au modèle. C'est ta lettre de
-mission : ce que tu as le droit de toucher, ce que tu cherches, ce que tu as
-déjà compris.
+The engagement file is free text (Markdown works well) that Paraclet puts
+**at the top** of every message sent to the model. Think of it as your
+mission letter: what you are allowed to touch, what you are looking for,
+and what you have already figured out.
 
 ```console
 $ paraclet -e engagement.md
 ```
 
-ou, une fois pour toutes, dans la configuration :
+or once and for all in the config:
 
 ```toml
 [context]
 engagement_path = "~/audits/lantern/engagement.md"
 ```
 
-## Ce qu'il doit contenir
+## What to put in it
 
-- **Le scope**, le plus précisément possible : adresses, plages, noms de
-  domaine, et ce qui est explicitement interdit. Le prompt système demande au
-  modèle de ne rien proposer hors scope et de le signaler dans ATTENTION.
-- **Les objectifs** : flags, comptes, données à atteindre.
-- **Les contraintes** : pas de déni de service, limites de bruteforce, fenêtres
-  horaires, adresse VPN.
-- **Tes notes** : ce qui est déjà vu ou écarté, pour ne pas te le faire
-  reproposer.
+- **The scope**, as precisely as you can: addresses, ranges, domain names,
+  and what is explicitly forbidden. The system prompt asks the model to never
+  suggest anything out of scope and to flag it under WARNING.
+- **The goals**: flags, accounts, data to reach.
+- **The constraints**: no denial of service, brute force limits, time
+  windows, VPN address.
+- **Your notes**: what you already saw or ruled out, so it is not suggested
+  to you again.
 
-Un exemple complet est fourni :
+A full example ships with the repository:
 [`engagement.example.md`](https://github.com/Yunor743/paraclet/blob/main/engagement.example.md).
 
 ```markdown
-# Engagement : Lantern (Hack The Box)
+# Engagement: Lantern (Hack The Box)
 
 ## Scope
-- Autorisé : 10.10.11.42 (`lantern.htb`, `portail.lantern.htb`)
-- Interdit : tout le reste, en particulier 10.10.12.0/24 (autres joueurs)
+- Allowed: 10.10.11.42 (`lantern.htb`, `portal.lantern.htb`)
+- Forbidden: everything else, especially 10.10.12.0/24 (other players)
 
-## Objectifs
+## Goals
 1. user.txt
 2. root.txt
 ```
 
-## Rechargement à chaud
+## Live reload
 
-Paraclet relit le fichier toutes les deux secondes. Une modification est prise
-en compte au déclenchement suivant, et signalée dans le fil de veille de
-l'interface. Si le fichier devient illisible, le contenu précédent est conservé
-et l'erreur est signalée une fois.
+Paraclet reads the file again every two seconds. A change is picked up by the
+next trigger and shows up in the feed of the web UI. If the file becomes
+unreadable, the previous content is kept and the error is reported once.
 
-## Taille et redaction
+## Size and redaction
 
-Le fichier compte dans le budget du message (environ 18 % par défaut, plus si
-les autres sections en laissent). Un fichier trop long est tronqué au milieu.
+The file counts toward the message budget (about 18% by default, more when
+the other sections leave room). A file that is too long gets cut in the
+middle.
 
-Il passe par la **redaction** comme tout le reste : un mot de passe noté dans
-tes notes (`password: Winter2024!`) part masqué. Il reste lisible en clair
-dans l'onglet Engagement de l'interface locale.
+It goes through **redaction** like everything else: a password written in
+your notes (`password: Winter2024!`) is sent masked. It stays readable in
+plain text in the Engagement tab of the local web UI.
 
-## Sans fichier d'engagement
+## Without an engagement file
 
-Paraclet fonctionne, mais le modèle ignore le scope : la section est remplacée
-par « aucun fichier d'engagement : scope inconnu, sois prudent ». `paraclet
-check` le rappelle.
+Paraclet still works, but the model doesn't know the scope: the section is
+replaced with "no engagement file: scope unknown, be careful".
+`paraclet check` reminds you about it.

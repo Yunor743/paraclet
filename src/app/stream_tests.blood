@@ -19,7 +19,7 @@ test "replaying a real SSE stream fragment by fragment" {
         shown.push(p.finish())
         let report = paraclet.findings.parse_report(text)
         assert report.findings.len() == 1
-        assert shown.contains("ÉTAPES")
+        assert shown.contains("NEXT STEPS")
         assert !shown.contains("paraclet")
     }
 }

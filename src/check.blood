@@ -1,14 +1,14 @@
-/// `paraclet check` : diagnostic de l'installation, sans rien envoyer au modèle.
+/// `paraclet check`: checks the setup, without sending anything to the model.
 namespace paraclet.check
 
 priv fn line(ok: bool, what: str, detail: str) needs { std.sys.Stdio } {
     let mark = if ok { "ok " } else { "!! " }
-    paraclet.app.emit_line("$mark $what${if detail.is_empty() { "" } else { " : $detail" }}")
+    paraclet.app.emit_line("$mark $what${if detail.is_empty() { "" } else { ": $detail" }}")
 }
 
 pub fn run(cfg: paraclet.config.Config, path: str) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Fs, std.sys.Net } {
     let failures: u64 = 0
-    line(true, "paraclet ${paraclet.VERSION}", if path.is_empty() { "aucun fichier de configuration, valeurs par défaut" } else { "configuration $path" })
+    line(true, "paraclet ${paraclet.VERSION}", if path.is_empty() { "no config file, using defaults" } else { "config $path" })
 
     // tmux
     let t = paraclet.tmux.Tmux.new(cfg.tmux.socket_name, cfg.tmux.socket_path)
@@ -16,7 +16,7 @@ pub fn run(cfg: paraclet.config.Config, path: str) -> u8 needs { std.sys.Env, st
         .Ok(v) => {
             let ok = v.0 > paraclet.tmux.MIN_MAJOR || (v.0 == paraclet.tmux.MIN_MAJOR && v.1 >= paraclet.tmux.MIN_MINOR)
             if !ok { failures += 1 }
-            line(ok, "tmux ${v.0}.${v.1}", if ok { "" } else { "3.2 ou plus récent requis" })
+            line(ok, "tmux ${v.0}.${v.1}", if ok { "" } else { "3.2 or newer is required" })
         },
         .Err(e) => {
             failures += 1
@@ -29,35 +29,35 @@ pub fn run(cfg: paraclet.config.Config, path: str) -> u8 needs { std.sys.Env, st
             for x in s {
                 names.push(x.name.clone())
             }
-            line(true, "serveur tmux (${t.describe()})", if s.is_empty() { "aucune session pour l'instant" } else { "${s.len()} session(s) : ${std.text.join(names, ", ")}" })
+            line(true, "tmux server (${t.describe()})", if s.is_empty() { "no sessions yet" } else { "${s.len()} session(s): ${std.text.join(names, ", ")}" })
         },
         .Err(e) => {
             failures += 1
-            line(false, "serveur tmux (${t.describe()})", e.msg)
+            line(false, "tmux server (${t.describe()})", e.msg)
         },
     }
 
     // Engagement
     let e = cfg.context.engagement_path.clone()
     if e.is_empty() {
-        line(true, "engagement", "aucun fichier configuré : le modèle ne connaîtra pas le scope (option -e)")
+        line(true, "engagement", "no file configured, the model won't know the scope (option -e)")
     } else {
         let read: Option<str> = try std.sys.Fs.read_text(e)
         match read {
-            .Some(text) => line(!text.trim().is_empty(), "engagement $e", if text.trim().is_empty() { "fichier vide" } else { "${text.lines().len()} ligne(s)" }),
+            .Some(text) => line(!text.trim().is_empty(), "engagement $e", if text.trim().is_empty() { "empty file" } else { "${text.lines().len()} line(s)" }),
             .None => {
                 failures += 1
-                line(false, "engagement $e", "illisible")
+                line(false, "engagement $e", "cannot read it")
             },
         }
     }
 
-    // Redaction et motifs
+    // Redaction and patterns
     let red_ok = (try paraclet.redact.Redactor.new(cfg.redact, cfg.redact.enabled)) is .Ok(_)
     if !red_ok { failures += 1 }
-    line(red_ok, "redaction", if !red_ok { "motif refusé" } else if cfg.redact.enabled { "active" } else { "désactivée dans la configuration" })
+    line(red_ok, "redaction", if !red_ok { "pattern rejected" } else if cfg.redact.enabled { "on" } else { "turned off in the config" })
 
-    // curl et modèle
+    // curl and the model
     let curl = std.sys.command(cfg.llm.curl)
     std.sys.arg(mut curl, "--version")
     std.sys.timeout(mut curl, 5_000_000_000)
@@ -68,20 +68,20 @@ pub fn run(cfg: paraclet.config.Config, path: str) -> u8 needs { std.sys.Env, st
         },
         .Err(_) => {
             failures += 1
-            line(false, "curl", "introuvable (« ${cfg.llm.curl} ») : nécessaire pour parler au modèle")
+            line(false, "curl", "not found (\"${cfg.llm.curl}\"), it is needed to talk to the model")
         },
     }
     let key = paraclet.api_key(cfg)
     if !cfg.llm.api_key_env.is_empty() {
-        line(!key.is_empty() || !cfg.llm.base_url.starts_with("https://"), "clé API", if key.is_empty() { "variable ${cfg.llm.api_key_env} vide ou absente" } else { "lue depuis ${cfg.llm.api_key_env}" })
+        line(!key.is_empty() || !cfg.llm.base_url.starts_with("https://"), "API key", if key.is_empty() { "variable ${cfg.llm.api_key_env} is empty or missing" } else { "read from ${cfg.llm.api_key_env}" })
     }
     match try paraclet.llm.probe_models(cfg.llm.base_url, key, cfg.llm.curl, cfg.llm.connect_timeout_secs) {
         .Ok(r) => {
             let (status, body) = r
             let ok = status == 200
             if !ok { failures += 1 }
-            let found = if ok && !body.contains(cfg.llm.model) { " (modèle ${cfg.llm.model} absent du début de la liste : vérifiez son nom)" } else { "" }
-            line(ok, "modèle ${cfg.llm.model} sur ${paraclet.app.host_of(cfg.llm.base_url)}", if ok { "API joignable$found" } else { "HTTP $status : $body" })
+            let found = if ok && !body.contains(cfg.llm.model) { " (model ${cfg.llm.model} is not near the top of the list, check its name)" } else { "" }
+            line(ok, "model ${cfg.llm.model} on ${paraclet.app.host_of(cfg.llm.base_url)}", if ok { "API reachable$found" } else { "HTTP $status: $body" })
         },
         .Err(err) => {
             failures += 1
@@ -89,22 +89,22 @@ pub fn run(cfg: paraclet.config.Config, path: str) -> u8 needs { std.sys.Env, st
         },
     }
 
-    // Port de l'interface web
+    // Web UI port
     if cfg.web.enabled {
         match try std.sys.SocketAddr.parse_ip(cfg.web.bind, cfg.web.port.to_u16()) {
             .Ok(addr) => match try std.sys.Net.listen(addr, std.sys.ListenOptions {}) {
                 .Ok(fd) => {
                     std.sys.Net.close_quiet(move fd)
-                    line(true, "interface web", "http://${cfg.web.bind}:${cfg.web.port} disponible")
+                    line(true, "web UI", "http://${cfg.web.bind}:${cfg.web.port} available")
                 },
                 .Err(err) => {
                     failures += 1
-                    line(false, "interface web", "${cfg.web.bind}:${cfg.web.port} indisponible (${err.kind})")
+                    line(false, "web UI", "${cfg.web.bind}:${cfg.web.port} not available (${err.kind})")
                 },
             },
             .Err(_) => {
                 failures += 1
-                line(false, "interface web", "adresse invalide « ${cfg.web.bind} »")
+                line(false, "web UI", "invalid address \"${cfg.web.bind}\"")
             },
         }
     }

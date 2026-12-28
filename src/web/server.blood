@@ -1,22 +1,22 @@
-/// Serveur web local de consultation des constats (127.0.0.1:6666 par défaut).
+/// Local web server to browse the findings (127.0.0.1:6666 by default).
 ///
-/// Lecture seule, à une exception près : `POST /api/analyze` demande une
-/// analyse du pane en focus, exactement comme un déclencheur ; rien n'est
-/// jamais exécuté dans tmux. Protections d'un service local :
-/// - l'en-tête `Host` doit désigner la machine locale (contre le DNS rebinding) ;
-/// - le POST exige l'en-tête `X-Paraclet`, qu'une page tierce ne peut pas
-///   envoyer sans pré-vol CORS, jamais accordé (contre le CSRF) ;
-/// - une politique CSP stricte, sans ressource externe ;
-/// - des délais de lecture et d'écriture pour qu'un client lent ne bloque rien.
+/// Read-only, with one exception: `POST /api/analyze` asks for an analysis of
+/// the focused pane, exactly like a trigger. Nothing is ever run in tmux.
+/// Protections for a local service:
+/// - the `Host` header must name this machine (against DNS rebinding);
+/// - the POST needs the `X-Paraclet` header, which a third party page cannot
+///   send without a CORS preflight that is never granted (against CSRF);
+/// - a strict CSP, with no external resource;
+/// - read and write timeouts, so a slow client cannot hold anything up.
 namespace paraclet.web
 
-/// État partagé entre la boucle principale et le serveur.
+/// State shared between the main loop and the server.
 pub struct WebState {
-    /// Révision du instantané ; change à chaque modification.
+    /// Snapshot revision, bumped on every change.
     rev: u64 = 0
-    /// Instantané JSON complet, préparé par la boucle principale.
+    /// Full JSON snapshot, prepared by the main loop.
     json: str = "{}"
-    /// Demandes d'analyse reçues depuis le démarrage.
+    /// Analysis requests received since startup.
     analyze_requests: u64 = 0
 }
 
@@ -37,7 +37,7 @@ pub fn Request.header(r: Request, name: str) -> Option<str> {
     .None
 }
 
-/// Valeur d'un paramètre de la chaîne de requête.
+/// Value of a query string parameter.
 pub fn Request.param(r: Request, name: str) -> Option<str> {
     for pair in r.query.split("&") {
         let kv = pair.split("=")
@@ -64,7 +64,7 @@ pub fn Response.json(status: u64, reason: str, body: str) -> Response {
     Response { status, reason: reason.clone(), content_type: "application/json; charset=utf-8", body: std.bytes.of_str(body) }
 }
 
-/// Analyse l'en-tête d'une requête HTTP/1.x (jusqu'à la ligne vide).
+/// Parses the head of an HTTP/1.x request (up to the empty line).
 pub fn parse_request(raw: str) -> Option<Request> {
     let end = paraclet.util.find(raw, "\r\n\r\n", 0) ?? raw.len()
     let lines = paraclet.util.sub(raw, 0, end).split("\r\n")
@@ -91,7 +91,7 @@ pub fn parse_request(raw: str) -> Option<Request> {
     .Some(Request { method: first[0].clone(), path, query, headers })
 }
 
-/// L'en-tête `Host` désigne-t-il ce serveur local ?
+/// Does the `Host` header name this local server?
 pub fn host_allowed(host: str, bind: str, port: u64) -> bool {
     let h = host.lower()
     for name in ["127.0.0.1", "localhost", "[::1]", bind.lower()] {
@@ -102,23 +102,23 @@ pub fn host_allowed(host: str, bind: str, port: u64) -> bool {
     false
 }
 
-/// Réponse à une requête. Le second élément vaut vrai pour une demande d'analyse acceptée.
+/// Response to a request. The second value is true for an accepted analysis request.
 pub fn route(r: Request, bind: str, port: u64, rev: u64, json: str) -> (Response, bool) {
     let host = r.header("host") ?? ""
     if !host_allowed(host, bind, port) {
-        return (Response.text(421, "Misdirected Request", "hôte refusé\n"), false)
+        return (Response.text(421, "Misdirected Request", "host not allowed\n"), false)
     }
     if r.path == "/api/analyze" {
         if r.method != "POST" {
-            return (Response.text(405, "Method Not Allowed", "POST attendu\n"), false)
+            return (Response.text(405, "Method Not Allowed", "POST expected\n"), false)
         }
         if r.header("x-paraclet") != .Some("analyze") {
-            return (Response.text(403, "Forbidden", "en-tête X-Paraclet manquant\n"), false)
+            return (Response.text(403, "Forbidden", "missing X-Paraclet header\n"), false)
         }
         return (Response.json(202, "Accepted", "{\"ok\":true}"), true)
     }
     if r.method != "GET" && r.method != "HEAD" {
-        return (Response.text(405, "Method Not Allowed", "lecture seule\n"), false)
+        return (Response.text(405, "Method Not Allowed", "read-only\n"), false)
     }
     if r.path == "/api/state" {
         if r.param("since") is .Some(s) {
@@ -133,14 +133,14 @@ pub fn route(r: Request, bind: str, port: u64, rev: u64, json: str) -> (Response
             let cache = if a.immutable { "public, max-age=86400" } else { "no-cache" }
             (Response { status: 200, reason: "OK", content_type: a.content_type.clone(), body: a.body.clone(), cache }, false)
         },
-        .None => (Response.text(404, "Not Found", "introuvable\n"), false),
+        .None => (Response.text(404, "Not Found", "not found\n"), false),
     }
 }
 
-/// Politique de sécurité du contenu : tout vient de ce serveur, rien d'autre.
+/// Content security policy: everything comes from this server, nothing else.
 pub const CSP: str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
-/// Réponse complète, prête à envoyer. `head_only` : sans le corps (requête HEAD).
+/// Full response, ready to send. `head_only`: without the body (HEAD request).
 pub fn serialize(resp: Response, head_only: bool) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     out.push_str("HTTP/1.1 ${resp.status} ${resp.reason}\r\n")
@@ -155,10 +155,10 @@ pub fn serialize(resp: Response, head_only: bool) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
-/// Taille maximale d'une requête acceptée.
+/// Largest request we accept.
 const MAX_REQUEST: u64 = 65536
 
-/// Lit l'en-tête d'une requête sur une socket non bloquante, avec un délai.
+/// Reads a request head from a non-blocking socket, with a timeout.
 priv fn read_head(fd: std.os.Fd, timeout_ms: u64) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
     let deadline = std.sys.Clock.now() + timeout_ms * 1_000_000
@@ -166,7 +166,7 @@ priv fn read_head(fd: std.os.Fd, timeout_ms: u64) -> str needs { std.sys.Net, st
         let n = std.sys.Net.recv_upto(fd, mut buf, 8192) catch {
             std.sys.IoError { kind, .. } if kind is .WouldBlock => {
                 if std.sys.Clock.now() > deadline {
-                    fail std.sys.io(.TimedOut, "requête http")
+                    fail std.sys.io(.TimedOut, "http request")
                 }
                 std.sys.Clock.sleep(std.time.millis(5))
                 continue
@@ -188,7 +188,7 @@ priv fn write_all(fd: std.os.Fd, move bytes: Vec<u8>, timeout_ms: u64) needs { s
         let n = std.sys.Net.send_from(fd, tx, from) catch {
             std.sys.IoError { kind, .. } if kind is .WouldBlock => {
                 if std.sys.Clock.now() > deadline {
-                    fail std.sys.io(.TimedOut, "réponse http")
+                    fail std.sys.io(.TimedOut, "http response")
                 }
                 std.sys.Clock.sleep(std.time.millis(5))
                 0
@@ -199,7 +199,7 @@ priv fn write_all(fd: std.os.Fd, move bytes: Vec<u8>, timeout_ms: u64) needs { s
     }
 }
 
-/// Répond à une connexion, puis la ferme.
+/// Answers one connection, then closes it.
 priv fn answer(move client: std.os.Fd, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<WebState>>) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     defer std.sys.Net.close_quiet(move client)
     std.sys.Net.set_nonblocking(client, true)?
@@ -213,18 +213,18 @@ priv fn answer(move client: std.os.Fd, bind: str, port: u64, state: view std.syn
             }
             serialize(r, req.method == "HEAD")
         },
-        .None => serialize(Response.text(400, "Bad Request", "requête invalide\n"), false),
+        .None => serialize(Response.text(400, "Bad Request", "bad request\n"), false),
     }
     write_all(client, move resp, 5000)?
 }
 
-/// Boucle d'acceptation, jusqu'à l'annulation de la tâche.
+/// Accept loop, until the task is cancelled.
 pub fn serve(listener: std.os.Fd, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<WebState>>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Clock } {
     loop {
         let client = std.sys.Net.accept(listener) catch {
             std.sys.IoError { kind, .. } => {
-                // Annulation de la tâche (arrêt de Paraclet), ou erreur passagère
-                // (trop de fichiers ouverts, connexion avortée) : on réessaie.
+                // The task was cancelled (Paraclet is stopping), or a passing error
+                // (too many open files, aborted connection): try again.
                 if stop.load(std.sync.Ordering.Relaxed) || (kind is .Other { code } && code == std.os.ECANCELED) {
                     return
                 }
@@ -232,19 +232,19 @@ pub fn serve(listener: std.os.Fd, bind: str, port: u64, state: view std.sync.Sha
                 continue
             },
         }
-        // Une connexion en erreur ne concerne qu'elle.
+        // A failing connection only affects itself.
         let _ = try answer(move client, bind, port, state)
     }
 }
 
-/// Fichier embarqué servi tel quel.
+/// Embedded file, served as is.
 pub struct Asset {
     content_type: str
     body: Vec<u8>
     immutable: bool
 }
 
-/// Fichier embarqué publié à `path`, décodé à la demande.
+/// Embedded file published at `path`, decoded on demand.
 pub fn asset(path: str) -> Option<Asset> {
     let want = if path == "/index.html" { "/" } else { path.clone() }
     for e in embedded() {

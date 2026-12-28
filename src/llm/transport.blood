@@ -1,8 +1,8 @@
-/// Exécution d'un appel via curl : écriture de la configuration sur l'entrée
-/// standard, lecture du flux de sortie, découpage SSE et reprises.
+/// Runs a call through curl: writes the config to its standard input, reads
+/// the output stream, splits SSE lines and handles retries.
 namespace paraclet.llm
 
-/// Plafond de la sortie conservée d'un appel (corps et trailer).
+/// Cap on how much output we keep from one call (body and trailer).
 const MAX_RAW: u64 = 4_194_304
 
 priv struct Pumped {
@@ -12,19 +12,19 @@ priv struct Pumped {
     stream_error: str
 }
 
-/// Un appel unique, sans reprise. `on_delta` reçoit chaque fragment streamé.
+/// A single call, no retry. `on_delta` gets every streamed fragment.
 pub fn call_once(c: Call, on_delta: str -> (), should_stop: () -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
     let cmd = std.sys.command(c.curl)
-    // -q en premier : ignorer ~/.curlrc (une option « verbose » y écrirait la clé).
+    // -q must come first: ignore ~/.curlrc (a "verbose" option there would print the key).
     std.sys.arg(mut cmd, "-q")
     std.sys.arg(mut cmd, "--config")
     std.sys.arg(mut cmd, "-")
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }) catch {
-        std.sys.IoError { kind, .. } => fail LlmError { msg: "impossible de lancer « ${c.curl} » : $kind" },
+        std.sys.IoError { kind, .. } => fail LlmError { msg: "cannot start \"${c.curl}\": $kind" },
     }
     let outcome = try pump(mut child, c, on_delta, should_stop)
     let errors = std.bytes.Bytes.new()
-    // Message d'erreur de curl : au mieux, il n'éclaire qu'un échec déjà constaté.
+    // curl's error message: at best it explains a failure we already know about.
     let _ = try child.read_stderr_within(mut errors, 100_000_000)
     let code: u8 = 0
     if outcome is .Err(_) {
@@ -45,11 +45,11 @@ pub fn call_once(c: Call, on_delta: str -> (), should_stop: () -> bool) -> str n
     }
     let trailer = split_trailer(p.raw)
     if !p.stream_error.is_empty() {
-        fail LlmError { msg: "erreur dans le flux : ${p.stream_error}" }
+        fail LlmError { msg: "error in the stream: ${p.stream_error}" }
     }
     if code != 0 && trailer.status == 0 {
         let why = std.text.from_utf8_lossy(errors.view_of()).trim()
-        fail LlmError { msg: "curl a échoué (code $code) : ${paraclet.util.clip(why, 300)}", retryable: curl_exit_retryable(code) }
+        fail LlmError { msg: "curl failed (exit $code): ${paraclet.util.clip(why, 300)}", retryable: curl_exit_retryable(code) }
     }
     if trailer.status != 200 {
         fail status_error(trailer.status, trailer.body, trailer.retry_after_secs)
@@ -57,7 +57,7 @@ pub fn call_once(c: Call, on_delta: str -> (), should_stop: () -> bool) -> str n
     if p.streamed {
         return p.content
     }
-    // Serveur qui ignore `stream` ou appel non streamé : réponse JSON classique.
+    // A server that ignores `stream`, or a non-streamed call: plain JSON answer.
     let text = parse_completion(trailer.body)?
     if c.stream {
         on_delta(text)
@@ -67,7 +67,7 @@ pub fn call_once(c: Call, on_delta: str -> (), should_stop: () -> bool) -> str n
 
 priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> (), should_stop: () -> bool) -> Pumped needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
     child.write_all(std.bytes.of_str(curl_config(c))) catch {
-        std.sys.IoError { kind, .. } => fail LlmError { msg: "écriture vers curl impossible : $kind" },
+        std.sys.IoError { kind, .. } => fail LlmError { msg: "cannot write to curl: $kind" },
     }
     child.close_stdin()
     let out = Pumped { raw: "", content: "", streamed: false, stream_error: "" }
@@ -82,14 +82,14 @@ priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> (), should_st
         let n = child.read_stdout_within(mut chunk, 250_000_000) catch {
             std.sys.IoError { kind, .. } if kind is .TimedOut => {
                 if should_stop() {
-                    fail LlmError { msg: "appel interrompu" }
+                    fail LlmError { msg: "call interrupted" }
                 }
                 if std.sys.Clock.now() - last_data > idle_limit_ns {
-                    fail LlmError { msg: "délai dépassé sans réponse du modèle", retryable: true }
+                    fail LlmError { msg: "timed out waiting for the model", retryable: true }
                 }
                 continue
             },
-            std.sys.IoError { kind, .. } => fail LlmError { msg: "lecture de la sortie de curl : $kind" },
+            std.sys.IoError { kind, .. } => fail LlmError { msg: "cannot read curl's output: $kind" },
         }
         if n == 0 {
             done = true
@@ -103,7 +103,7 @@ priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> (), should_st
             continue
         }
         pending.push_bytes(chunk.view_of())
-        // Lignes complètes du flux SSE.
+        // Complete lines of the SSE stream.
         let view = pending.view_of()
         let start: u64 = 0
         while paraclet.tmux.index_of(view, '\n', start) is .Some(end) {
@@ -128,8 +128,8 @@ priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> (), should_st
     out
 }
 
-/// Appel avec reprises : 429, 5xx et erreurs réseau, backoff exponentiel,
-/// `Retry-After` respecté. Pas de reprise une fois du texte streamé.
+/// A call with retries: 429, 5xx and network errors, exponential backoff,
+/// `Retry-After` honoured. No retry once some text has been streamed.
 pub fn chat(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> (), should_stop: () -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
     let attempt: u64 = 0
     let delay = std.num.max(retry_initial_ms, 100)
@@ -154,8 +154,8 @@ pub fn chat(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> (
     }
 }
 
-/// `GET {base}/models` : vérifie l'accès au serveur sans consommer de tokens.
-/// Renvoie le statut HTTP et le début du corps.
+/// `GET {base}/models`: checks the server is reachable without spending tokens.
+/// Returns the HTTP status and the start of the body.
 pub fn probe_models(base_url: str, api_key: str, curl: str, connect_timeout_secs: u64) -> (u64, str) needs { std.sys.Process } fails { LlmError } {
     let b = base_url.trim()
     while b.ends_with("/") {
@@ -167,24 +167,24 @@ pub fn probe_models(base_url: str, api_key: str, curl: str, connect_timeout_secs
     }
     lines.push("write-out = ${curl_quote("${STATUS_MARKER}%{http_code} \n")}")
     let cmd = std.sys.command(curl)
-    // -q en premier : ignorer ~/.curlrc (une option « verbose » y écrirait la clé).
+    // -q must come first: ignore ~/.curlrc (a "verbose" option there would print the key).
     std.sys.arg(mut cmd, "-q")
     std.sys.arg(mut cmd, "--config")
     std.sys.arg(mut cmd, "-")
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }) catch {
-        std.sys.IoError { kind, .. } => fail LlmError { msg: "impossible de lancer « $curl » : $kind" },
+        std.sys.IoError { kind, .. } => fail LlmError { msg: "cannot start \"$curl\": $kind" },
     }
     let wrote = try child.write_all(std.bytes.of_str("${std.text.join(lines, "\n")}\n"))
     child.close_stdin()
     let out = std.sys.IoChild.close(move child) catch {
-        std.sys.IoError { kind, .. } => fail LlmError { msg: "curl : $kind" },
+        std.sys.IoError { kind, .. } => fail LlmError { msg: "curl: $kind" },
     }
     if wrote is .Err(e) {
-        fail LlmError { msg: "écriture vers curl impossible : ${e.kind}" }
+        fail LlmError { msg: "cannot write to curl: ${e.kind}" }
     }
     let t = split_trailer(out.stdout)
     if t.status == 0 {
-        fail LlmError { msg: "pas de réponse : ${paraclet.util.clip(out.stderr.trim(), 200)}" }
+        fail LlmError { msg: "no answer: ${paraclet.util.clip(out.stderr.trim(), 200)}" }
     }
     (t.status, paraclet.util.clip(t.body.trim(), 200))
 }

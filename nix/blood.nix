@@ -1,9 +1,9 @@
-# Toolchain Blood (https://blood-lang.org) empaquetée depuis l'archive officielle.
+# Blood toolchain (https://blood-lang.org) packaged from the official archive.
 #
-# L'archive contient le compilateur `blood` et sa bibliothèque standard
-# précompilée (`std-store`), qui doivent rester côte à côte. Le binaire ne
-# dépend que de la glibc : autoPatchelfHook suffit. Blood compile via Clang 16+,
-# fourni ici par `BLOOD_CC` et le PATH.
+# The archive holds the `blood` compiler and its precompiled standard library
+# (`std-store`), which must stay side by side. The binary only depends on
+# glibc, so autoPatchelfHook is enough. Blood compiles through Clang 16+,
+# provided here through `BLOOD_CC` and the PATH.
 {
   lib,
   stdenvNoCC,
@@ -17,7 +17,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "blood";
   version = "0.0.25";
 
-  # Empreinte publiée dans SHA256SUMS.txt de la release v0.0.25.
+  # Hash published in SHA256SUMS.txt of the v0.0.25 release.
   src = fetchurl {
     url = "https://github.com/anomalyco/blood/releases/download/v${finalAttrs.version}/blood-${finalAttrs.version}-linux-x86_64.tar.gz";
     sha256 = "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84";
@@ -26,7 +26,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   sourceRoot = ".";
   dontConfigure = true;
   dontBuild = true;
-  # Le std-store contient des objets précompilés : on ne les retouche pas.
+  # The std-store holds precompiled objects: leave them untouched.
   dontStrip = true;
 
   nativeBuildInputs = [
@@ -51,7 +51,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   '';
 
   meta = {
-    description = "Compilateur du langage Blood (pré-alpha)";
+    description = "Compiler for the Blood language (pre-alpha)";
     homepage = "https://blood-lang.org";
     license = lib.licenses.mit;
     platforms = [ "x86_64-linux" ];

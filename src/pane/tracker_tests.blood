@@ -2,7 +2,7 @@ namespace paraclet.pane
 
 priv const PROMPT_RE: str = r"^(?:\S+@\S+?)?[^\s$#❯➜»]{0,40}[$#❯➜»]\s(?P<cmd>.*)$"
 
-/// Sorties d'un pane dans la transcription réelle du control mode.
+/// The output of one pane in the real control mode transcript.
 priv fn fixture_outputs(pane: str) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
     let raw = std.sys.Fs.read("tests/fixtures/control_session.txt")?
     let p = paraclet.tmux.Parser.new()
@@ -136,7 +136,7 @@ test "prompt regex fallback" {
     assert res.finished[0].output == "kali"
     assert res.finished[0].exit_code is .None
     assert res.finished[0].source == Detection.PromptRegex
-    // Une sortie « 50% done » n'est pas un prompt.
+    // An output line like "50% done" is not a prompt.
     let res2 = t.feed(b"id\r\nuid=0(root)\r\n50% done\r\n\xe2\x9d\xaf ", 0)
     assert res2.finished.len() == 1
     assert res2.finished[0].cmd == "id"
@@ -159,7 +159,7 @@ test "excerpt keeps head and tail" {
         lines.push("l$i")
     }
     let e = excerpt(lines, 9)
-    assert e.starts_with("l0\nl1\nl2\n[… 91 lignes tronquées …]")
+    assert e.starts_with("l0\nl1\nl2\n[... 91 lines truncated ...]")
     assert e.ends_with("l99")
 }
 
@@ -176,27 +176,27 @@ priv fn wide(width: u64) -> Tracker {
 
 test "wrapped line: carriage return goes to the current row" {
     let t = wide(10)
-    // « ab » passe sur la deuxième rangée, le retour chariot y revient.
+    // "ab" lands on the second row, and the carriage return goes back there.
     let r = t.feed(b"0123456789ab\rXY\n", 0)
     assert r.new_lines[0] == "0123456789XY"
-    // Repli en attente : le curseur est encore sur la première rangée.
+    // Pending wrap: the cursor is still on the first row.
     let r2 = t.feed(b"0123456789\rX\n", 0)
     assert r2.new_lines[0] == "X123456789"
-    // Sans largeur connue, comportement d'une seule rangée.
+    // Without a known width, everything behaves like a single row.
     let flat = plain(100)
     assert flat.feed(b"0123456789ab\rXY\n", 0).new_lines[0] == "XY23456789ab"
 }
 
 test "wrapped line redrawn with cursor up" {
     let t = wide(10)
-    // Le shell remonte d'une rangée, revient en colonne 0 et réécrit le début.
+    // The shell goes up one row, back to column 0, and rewrites the start.
     let r = t.feed(b"0123456789ab\x1b[A\rZ\x1b[3GY\n", 0)
     assert r.new_lines[0] == "Z1Y3456789ab"
-    // Retour chariot sur la deuxième rangée : seule celle-ci est réécrite,
-    // exactement comme à l'écran.
+    // Carriage return on the second row: only that row is rewritten, exactly
+    // like on screen.
     let r2 = t.feed(b"$ export DB_PASSWO\rRD=hunter2\n", 0)
     assert r2.new_lines[0] == "$ export DRD=hunter2"
-    // Un secret tapé à cheval sur deux rangées reste contigu dans la ligne logique.
+    // A secret typed across two rows stays in one piece in the logical line.
     let t2 = wide(18)
     let r3 = t2.feed(b"$ export DB_PASSWORD=hunter2\r\n", 0)
     assert r3.new_lines[0] == "$ export DB_PASSWORD=hunter2"

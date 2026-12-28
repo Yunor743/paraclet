@@ -2,21 +2,23 @@ namespace paraclet.output
 
 test "stream is line buffered and hides the data block" {
     let p = Printer.new(false)
-    assert p.feed("CONTEXTE: scan ") == ""
-    assert p.feed("fini\nHYPO") == "CONTEXTE: scan fini\n"
-    assert p.feed("THÈSE: ftp\n```paraclet\n{\"constats\": []}\n```\nATTENTION: x") == "HYPOTHÈSE: ftp\n"
-    assert p.finish() == "ATTENTION: x\n"
+    assert p.feed("CONTEXT: scan ") == ""
+    assert p.feed("done\nHYPO") == "CONTEXT: scan done\n"
+    assert p.feed("THESIS: ftp\n```paraclet\n{\"findings\": []}\n```\nWARNING: x") == "HYPOTHESIS: ftp\n"
+    assert p.finish() == "WARNING: x\n"
 }
 
 test "colors only on demand" {
     let plain = Printer.new(false)
     assert plain.header(Header { time: "14:02:13", trigger: "command_finished", pane: "%12", label: "recon:nmap", merged: 1 }) == "\n[14:02:13] paraclet · command_finished · %12 (recon:nmap)\n"
-    assert plain.finding(true, "haute", "SMB signing off", "10.0.0.5", 1) == "  + [haute] SMB signing off — 10.0.0.5\n"
-    assert plain.finding(false, "info", "x", "", 3) == "  ~ [info] x (vu 3 fois)\n"
+    assert plain.header(Header { time: "14:02:13", trigger: "notable", pane: "%12", label: "", merged: 3 }) == "\n[14:02:13] paraclet · notable · %12 · +2 merged\n"
+    assert plain.finding(true, "high", "SMB signing off", "10.0.0.5", 1) == "  + [high] SMB signing off · 10.0.0.5\n"
+    assert plain.finding(false, "info", "x", "", 3) == "  ~ [info] x (seen 3 times)\n"
     let c = Printer.new(true)
-    assert c.style_line("ATTENTION: hors scope").contains("\x1b[38;2;200;20;32m")
-    assert c.style_line("1. Tester — `ftp 10.0.0.1`").contains("\x1b[1m`ftp 10.0.0.1`")
-    assert c.style_line("sans code") == "sans code"
+    assert c.style_line("WARNING: out of scope").contains("\x1b[38;2;200;20;32m")
+    assert c.style_line("NEXT STEPS:").starts_with("\x1b[1mNEXT STEPS")
+    assert c.style_line("1. Try it: `ftp 10.0.0.1`").contains("\x1b[1m`ftp 10.0.0.1`")
+    assert c.style_line("no code here") == "no code here"
 }
 
 test "orphan backtick is kept" {
@@ -25,10 +27,10 @@ test "orphan backtick is kept" {
 }
 
 test "model output cannot drive the terminal" {
-    assert sanitize("ok\x1b]52;c;ZXZpbA==\x07 fin\tx\n") == "ok]52;c;ZXZpbA== fin\tx\n"
+    assert sanitize("ok\x1b]52;c;ZXZpbA==\x07 end\tx\n") == "ok]52;c;ZXZpbA== end\tx\n"
     assert sanitize("été \u{9b}31m") == "été 31m"
-    assert sanitize("propre") == "propre"
+    assert sanitize("clean") == "clean"
     let p = Printer.new(false)
-    assert p.feed("CONTEXTE: \x1b[2Jx\n") == "CONTEXTE: [2Jx\n"
-    assert p.finding(true, "haute", "t\x1b]0;pwn\x07", "", 1) == "  + [haute] t]0;pwn\n"
+    assert p.feed("CONTEXT: \x1b[2Jx\n") == "CONTEXT: [2Jx\n"
+    assert p.finding(true, "high", "t\x1b]0;pwn\x07", "", 1) == "  + [high] t]0;pwn\n"
 }

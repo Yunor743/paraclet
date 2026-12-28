@@ -1,7 +1,7 @@
-/* Paraclet : gravure liturgique.
-   Suie #090808, Os #E2D8C4, Sang #C81420, Caillot #600C12.
-   Le rouge signale une seule chose : l'IA intervient.
-   L'ombre se fait en traits, jamais en dégradé. */
+/* Paraclet: liturgical engraving.
+   Soot #090808, Bone #E2D8C4, Blood #C81420, Clot #600C12.
+   Red means one thing only: the AI is stepping in.
+   Shading is done with lines, never with gradients. */
 
 @font-face {
   font-family: "Jacquard 24";
@@ -23,17 +23,17 @@
 }
 
 :root {
-  --suie: #090808;
-  --os: #e2d8c4;
-  --sang: #c81420;
-  --caillot: #600c12;
-  --cendre: #9c9282;
-  --trait: #2c2523;
-  --trait-fort: #4a403b;
-  --alerte: #ff5a5f;
-  --sur-sang: #fff4ea;
+  --soot: #090808;
+  --bone: #e2d8c4;
+  --blood: #c81420;
+  --clot: #600c12;
+  --ash: #9c9282;
+  --line: #2c2523;
+  --line-strong: #4a403b;
+  --alert: #ff5a5f;
+  --on-blood: #fff4ea;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
-  --gothique: "Jacquard 24", serif;
+  --gothic: "Jacquard 24", serif;
   color-scheme: dark;
 }
 
@@ -41,8 +41,8 @@
 
 html, body {
   margin: 0;
-  background: var(--suie);
-  color: var(--os);
+  background: var(--soot);
+  color: var(--bone);
   font: 15px/1.5 var(--mono);
 }
 
@@ -52,8 +52,8 @@ body {
   flex-direction: column;
 }
 
-/* Grand écran : la page tient dans la fenêtre, chaque colonne défile seule
-   et la barre d'état reste visible en bas. */
+/* Large screens: the page fits the window, each column scrolls on its own
+   and the status bar stays visible at the bottom. */
 @media (min-width: 1101px) {
   body { height: 100vh; overflow: hidden; }
   .shell { min-height: 0; }
@@ -65,7 +65,7 @@ a { color: #e8323c; }
 a:hover { color: #ff6a6a; }
 
 :focus-visible {
-  outline: 2px solid var(--os);
+  outline: 2px solid var(--bone);
   outline-offset: 2px;
 }
 
@@ -78,7 +78,7 @@ a:hover { color: #ff6a6a; }
   white-space: nowrap;
 }
 
-.muted { color: var(--cendre); }
+.muted { color: var(--ash); }
 
 .shell {
   flex: 1;
@@ -87,12 +87,12 @@ a:hover { color: #ff6a6a; }
   grid-template-columns: minmax(0, 1fr) 440px;
 }
 
-/* --- colonne principale ------------------------------------------------ */
+/* --- main column -------------------------------------------------------- */
 
 .main {
   min-width: 0;
   padding: 20px 28px 28px;
-  border-right: 2px solid var(--sang);
+  border-right: 2px solid var(--blood);
 }
 
 .tabs {
@@ -100,12 +100,12 @@ a:hover { color: #ff6a6a; }
   flex-wrap: wrap;
   gap: 4px 18px;
   margin-bottom: 20px;
-  border-bottom: 1px solid var(--trait-fort);
+  border-bottom: 1px solid var(--line-strong);
 }
 
 .tab {
   font: inherit;
-  color: var(--cendre);
+  color: var(--ash);
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -113,13 +113,13 @@ a:hover { color: #ff6a6a; }
   min-height: 44px;
   cursor: pointer;
 }
-.tab:hover { color: var(--os); }
+.tab:hover { color: var(--bone); }
 .tab[aria-current="page"] {
-  color: var(--os);
-  border-bottom-color: var(--os);
+  color: var(--bone);
+  border-bottom-color: var(--bone);
   font-weight: 600;
 }
-.count { color: var(--cendre); font-weight: 400; }
+.count { color: var(--ash); font-weight: 400; }
 
 .filters {
   display: flex;
@@ -130,14 +130,14 @@ a:hover { color: #ff6a6a; }
 .filter {
   font: inherit;
   font-size: 13px;
-  color: var(--os);
+  color: var(--bone);
   background: none;
-  border: 1px solid var(--trait-fort);
+  border: 1px solid var(--line-strong);
   padding: 4px 10px;
   min-height: 32px;
   cursor: pointer;
 }
-.filter[aria-pressed="true"] { border-color: var(--os); background: var(--trait); }
+.filter[aria-pressed="true"] { border-color: var(--bone); background: var(--line); }
 
 .split {
   display: grid;
@@ -150,7 +150,7 @@ a:hover { color: #ff6a6a; }
   list-style: none;
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--trait);
+  border-top: 1px solid var(--line);
 }
 .row {
   display: grid;
@@ -163,24 +163,24 @@ a:hover { color: #ff6a6a; }
   color: inherit;
   background: none;
   border: 0;
-  border-bottom: 1px solid var(--trait);
+  border-bottom: 1px solid var(--line);
   padding: 10px 4px;
   cursor: pointer;
 }
-.row:hover, .row[aria-selected="true"] { background: var(--trait); }
+.row:hover, .row[aria-selected="true"] { background: var(--line); }
 .row-title { overflow-wrap: anywhere; }
-.row-target { display: block; color: var(--cendre); font-size: 13px; overflow-wrap: anywhere; }
-.row-when { color: var(--cendre); font-size: 13px; white-space: nowrap; }
+.row-target { display: block; color: var(--ash); font-size: 13px; overflow-wrap: anywhere; }
+.row-when { color: var(--ash); font-size: 13px; white-space: nowrap; }
 
-/* Gravité : des traits pleins, pas de couleurs arc-en-ciel. Les constats
-   viennent du modèle : leur marque est rouge. */
+/* Severity: solid marks, no rainbow colors. Findings come from the model,
+   so their mark is red. */
 .pips { display: inline-flex; gap: 3px; }
-.pip { width: 9px; height: 9px; border: 1px solid var(--trait-fort); }
-.pip.on { background: var(--sang); border-color: var(--sang); }
-.sev-label { display: block; font-size: 12px; color: var(--cendre); margin-top: 2px; }
+.pip { width: 9px; height: 9px; border: 1px solid var(--line-strong); }
+.pip.on { background: var(--blood); border-color: var(--blood); }
+.sev-label { display: block; font-size: 12px; color: var(--ash); margin-top: 2px; }
 
 .detail {
-  border: 1px solid var(--trait-fort);
+  border: 1px solid var(--line-strong);
   padding: 18px 20px;
   position: sticky;
   top: 16px;
@@ -188,58 +188,58 @@ a:hover { color: #ff6a6a; }
 }
 .detail h3 { margin: 0 0 10px; font-size: 17px; overflow-wrap: anywhere; }
 .detail dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px 12px; margin: 0 0 12px; }
-.detail dt { color: var(--cendre); }
+.detail dt { color: var(--ash); }
 .detail dd { margin: 0; overflow-wrap: anywhere; }
 .detail pre, .pre {
   margin: 0 0 12px;
   padding: 12px;
   background: #110f0e;
-  border-left: 2px solid var(--trait-fort);
+  border-left: 2px solid var(--line-strong);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: 13px/1.45 var(--mono);
 }
 
-.empty { color: var(--cendre); padding: 24px 0; }
+.empty { color: var(--ash); padding: 24px 0; }
 
 /* --- analyses ------------------------------------------------------------ */
 
 .analyses { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; }
-.analysis { border-left: 2px solid var(--sang); padding: 4px 0 4px 16px; }
-.analysis.quiet { border-left-color: var(--trait-fort); }
-.analysis-head { color: var(--cendre); font-size: 13px; margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.analysis-head strong { color: var(--os); font-weight: 600; }
+.analysis { border-left: 2px solid var(--blood); padding: 4px 0 4px 16px; }
+.analysis.quiet { border-left-color: var(--line-strong); }
+.analysis-head { color: var(--ash); font-size: 13px; margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.analysis-head strong { color: var(--bone); font-weight: 600; }
 .advice { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .advice .label { font-weight: 600; }
-.advice .warn { color: var(--alerte); }
-.advice code { color: var(--os); background: var(--trait); padding: 0 4px; font: inherit; font-weight: 600; }
-.cursor { display: inline-block; width: 0.6em; background: var(--sang); animation: blink 1s steps(1) infinite; }
+.advice .warn { color: var(--alert); }
+.advice code { color: var(--bone); background: var(--line); padding: 0 4px; font: inherit; font-weight: 600; }
+.cursor { display: inline-block; width: 0.6em; background: var(--blood); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
-.error { color: var(--alerte); }
+.error { color: var(--alert); }
 
-/* --- terminaux ----------------------------------------------------------- */
+/* --- terminals ----------------------------------------------------------- */
 
 .panes { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 18px; }
-.pane { border: 1px solid var(--trait-fort); padding: 14px 16px; min-width: 0; }
-.pane.focused { border-color: var(--os); }
+.pane { border: 1px solid var(--line-strong); padding: 14px 16px; min-width: 0; }
+.pane.focused { border-color: var(--bone); }
 .pane-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 .pane-id { font-weight: 600; }
-.pane-sub { color: var(--cendre); font-size: 13px; overflow-wrap: anywhere; margin-bottom: 10px; }
+.pane-sub { color: var(--ash); font-size: 13px; overflow-wrap: anywhere; margin-bottom: 10px; }
 .cmds { list-style: none; margin: 0; padding: 0; font-size: 13px; }
-.cmd { border-top: 1px solid var(--trait); padding: 6px 0; }
+.cmd { border-top: 1px solid var(--line); padding: 6px 0; }
 .cmd-line { display: flex; gap: 10px; justify-content: space-between; }
 .cmd-text { font-weight: 600; overflow-wrap: anywhere; }
-.cmd-exit { color: var(--cendre); white-space: nowrap; }
-.cmd-exit.bad { color: var(--os); font-weight: 600; text-decoration: underline; }
-.cmd details summary { cursor: pointer; color: var(--cendre); }
-.tag { font-size: 12px; border: 1px solid var(--trait-fort); padding: 0 6px; color: var(--cendre); }
+.cmd-exit { color: var(--ash); white-space: nowrap; }
+.cmd-exit.bad { color: var(--bone); font-weight: 600; text-decoration: underline; }
+.cmd details summary { cursor: pointer; color: var(--ash); }
+.tag { font-size: 12px; border: 1px solid var(--line-strong); padding: 0 6px; color: var(--ash); }
 
-/* --- parcours ------------------------------------------------------------ */
+/* --- timeline ------------------------------------------------------------ */
 
 .timeline { list-style: none; margin: 0; padding: 0; }
-.stay { display: grid; grid-template-columns: 80px 72px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--trait); align-items: center; }
-.stay-bar { height: 6px; background: var(--trait-fort); margin-top: 6px; }
-.stay.current .stay-bar { background: var(--os); }
+.stay { display: grid; grid-template-columns: 80px 72px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: center; }
+.stay-bar { height: 6px; background: var(--line-strong); margin-top: 6px; }
+.stay.current .stay-bar { background: var(--bone); }
 
 .engagement {
   white-space: pre-wrap;
@@ -249,17 +249,17 @@ a:hover { color: #ff6a6a; }
   max-width: 100ch;
 }
 
-/* --- colonne Paraclet ---------------------------------------------------- */
+/* --- Paraclet column ---------------------------------------------------- */
 
 .side { display: flex; flex-direction: column; min-width: 0; }
 
-/* Le halo de la gravure, en traits concentriques. */
+/* The halo from the engraving, drawn as concentric lines. */
 .halo {
   position: relative;
   height: 200px;
   flex: none;
   padding: 22px 28px;
-  border-bottom: 2px solid var(--sang);
+  border-bottom: 2px solid var(--blood);
   overflow: hidden;
   background:
     url("/assets/paraclet.webp") right -40px top -30px / 190px auto no-repeat,
@@ -267,28 +267,28 @@ a:hover { color: #ff6a6a; }
 }
 .name {
   margin: 0;
-  font-family: var(--gothique);
+  font-family: var(--gothic);
   font-weight: 400;
   font-size: 76px;
   line-height: 0.9;
   position: relative;
 }
 .watch { margin: 10px 0 0; position: relative; }
-.watch.busy::after { content: " ▌"; color: var(--sang); animation: blink 1s steps(1) infinite; }
+.watch.busy::after { content: " ▌"; color: var(--blood); animation: blink 1s steps(1) infinite; }
 
 .side-body { padding: 22px 28px; display: flex; flex-direction: column; gap: 22px; min-height: 0; overflow: auto; }
 
 .log { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 76px minmax(0, 1fr); row-gap: 10px; }
 .log li { display: contents; }
-.log time { color: var(--cendre); }
+.log time { color: var(--ash); }
 .log .say { overflow-wrap: anywhere; }
-.log .say.warn { color: var(--alerte); }
+.log .say.warn { color: var(--alert); }
 
-.propose { border: 2px solid var(--sang); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.propose { border: 2px solid var(--blood); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 .propose-title { margin: 0; font-size: 15px; font-weight: 600; }
 .propose-text ol { margin: 0; padding-left: 20px; }
 .propose-text li { margin-bottom: 6px; overflow-wrap: anywhere; }
-.propose-text code { font: inherit; font-weight: 600; background: var(--trait); padding: 0 4px; }
+.propose-text code { font: inherit; font-weight: 600; background: var(--line); padding: 0 4px; }
 .actions { display: flex; gap: 12px; flex-wrap: wrap; }
 .act {
   font: inherit;
@@ -296,30 +296,30 @@ a:hover { color: #ff6a6a; }
   min-height: 44px;
   padding: 0 18px;
   border: 0;
-  background: var(--sang);
-  color: var(--sur-sang);
+  background: var(--blood);
+  color: var(--on-blood);
   cursor: pointer;
 }
 .act:hover { background: #a3101a; }
-.act:disabled { background: var(--caillot); color: var(--cendre); cursor: wait; }
+.act:disabled { background: var(--clot); color: var(--ash); cursor: wait; }
 
 .phases { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; font-size: 14px; }
-.phases li { color: var(--cendre); }
-.phases li::before { content: ""; display: block; height: 8px; background: var(--trait); margin-bottom: 8px; }
-.phases li.done, .phases li.now { color: var(--os); }
-.phases li.done::before, .phases li.now::before { background: var(--sang); }
+.phases li { color: var(--ash); }
+.phases li::before { content: ""; display: block; height: 8px; background: var(--line); margin-bottom: 8px; }
+.phases li.done, .phases li.now { color: var(--bone); }
+.phases li.done::before, .phases li.now::before { background: var(--blood); }
 
 .meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 13px; }
-.meta dt { color: var(--cendre); }
+.meta dt { color: var(--ash); }
 .meta dd { margin: 0; overflow-wrap: anywhere; }
 
-/* --- barre d'état -------------------------------------------------------- */
+/* --- status bar ---------------------------------------------------------- */
 
 .status {
   flex: none;
   min-height: 40px;
-  background: var(--sang);
-  color: var(--sur-sang);
+  background: var(--blood);
+  color: var(--on-blood);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -332,7 +332,7 @@ a:hover { color: #ff6a6a; }
 
 @media (max-width: 1100px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  .main { border-right: 0; border-bottom: 2px solid var(--sang); }
+  .main { border-right: 0; border-bottom: 2px solid var(--blood); }
   .side { order: -1; }
   .split { grid-template-columns: minmax(0, 1fr); }
   .detail { position: static; }

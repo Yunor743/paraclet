@@ -1,9 +1,9 @@
-/// Sortie terminal. La charte vaut aussi ici : le rouge signale une seule
-/// chose, l'intervention de Paraclet. Couleurs en vraies couleurs (24 bits),
-/// désactivées hors terminal ou avec `NO_COLOR`.
+/// Terminal output. The art direction applies here too: red means one thing
+/// only, Paraclet stepping in. True colors (24 bits), turned off when the
+/// output is not a terminal or when `NO_COLOR` is set.
 namespace paraclet.output
 
-/// Sang `#C81420`, Os `#E2D8C4`, cendre `#9C9282`.
+/// Blood `#C81420`, Bone `#E2D8C4`, Ash `#9C9282`.
 const RED: str = "\x1b[38;2;200;20;32m"
 const BONE: str = "\x1b[38;2;226;216;196m"
 const ASH: str = "\x1b[38;2;156;146;130m"
@@ -12,9 +12,9 @@ const RESET: str = "\x1b[0m"
 
 pub struct Printer {
     color: bool
-    /// Ligne en cours de réception (le flux arrive par fragments).
+    /// The line being received (the stream arrives in fragments).
     line: str = ""
-    /// Dans le bloc ```paraclet, masqué à l'affichage.
+    /// Inside the ```paraclet block, which is hidden.
     in_block: bool = false
 }
 
@@ -26,7 +26,7 @@ priv fn Printer.paint(p: Printer, style: str, text: str) -> str {
     if p.color { "$style$text$RESET" } else { text.clone() }
 }
 
-/// Ce que l'en-tête d'une analyse annonce.
+/// What an analysis header announces.
 pub struct Header {
     time: str
     trigger: str
@@ -35,14 +35,14 @@ pub struct Header {
     merged: u64
 }
 
-/// En-tête d'une analyse : `[14:02:13] paraclet · command_finished · %12 (recon:nmap)`.
+/// Header of an analysis: `[14:02:13] paraclet · command_finished · %12 (recon:nmap)`.
 pub fn Printer.header(p: Printer, h: Header) -> str {
     let where_ = if h.pane.is_empty() { "" } else if h.label.is_empty() { " · ${h.pane}" } else { " · ${h.pane} (${h.label})" }
-    let more = if h.merged > 1 { " · +${h.merged - 1} fusionnés" } else { "" }
+    let more = if h.merged > 1 { " · +${h.merged - 1} merged" } else { "" }
     "\n${p.paint("$RED$BOLD", "[${h.time}] paraclet · ${h.trigger}$where_$more")}\n"
 }
 
-/// Reçoit un fragment ; renvoie les lignes complètes à afficher.
+/// Takes a fragment and returns the complete lines to print.
 pub fn Printer.feed(mut p: Printer, delta: str) -> str {
     p.line.push(sanitize(delta))
     let out = ""
@@ -54,7 +54,7 @@ pub fn Printer.feed(mut p: Printer, delta: str) -> str {
     out
 }
 
-/// Fin de la réponse : dernière ligne incomplète.
+/// End of the answer: the last, unfinished line.
 pub fn Printer.finish(mut p: Printer) -> str {
     let rest = std.mem.replace(mut p.line, "")
     let out = if rest.is_empty() { "" } else { p.render_line(rest) }
@@ -77,25 +77,25 @@ priv fn Printer.render_line(mut p: Printer, line: str) -> str {
     "${p.style_line(line)}\n"
 }
 
-/// Rubriques en gras, ATTENTION en rouge, commandes entre accents graves en os.
+/// Section labels in bold, WARNING in red, commands between backticks in bone.
 pub fn Printer.style_line(p: Printer, line: str) -> str {
     if !p.color {
         return line.clone()
     }
     let t = line.trim_start()
-    for label in ["CONTEXTE", "HYPOTHÈSE", "PROCHAINES ÉTAPES"] {
+    for label in ["CONTEXT", "HYPOTHESIS", "NEXT STEPS"] {
         if t.starts_with(label) {
             let n = line.len() - t.len() + label.len()
             return "$BOLD${paraclet.util.sub(line, 0, n)}$RESET${highlight_code(paraclet.util.from(line, n))}"
         }
     }
-    if t.starts_with("ATTENTION") {
+    if t.starts_with("WARNING") {
         return "$RED$BOLD$line$RESET"
     }
     highlight_code(line)
 }
 
-/// Met en valeur le texte entre accents graves.
+/// Highlights the text between backticks.
 priv fn highlight_code(s: str) -> str {
     let parts = s.split("`")
     if parts.len() < 3 {
@@ -106,7 +106,7 @@ priv fn highlight_code(s: str) -> str {
         if i % 2 == 1 && i + 1 < parts.len() {
             out.push("$BONE$BOLD`${parts[i]}`$RESET")
         } else {
-            // Texte ordinaire, ou dernier segment après un accent grave orphelin.
+            // Plain text, or the last piece after a lone backtick.
             if i % 2 == 1 {
                 out.push("`")
             }
@@ -116,22 +116,22 @@ priv fn highlight_code(s: str) -> str {
     out
 }
 
-/// Ligne d'un constat : `  + [haute] titre — cible` (nouveau) ou `~` (revu).
+/// One finding line: `  + [high] title · target` when new, `~` when seen again.
 pub fn Printer.finding(p: Printer, is_new: bool, severity: str, title: str, target: str, seen: u64) -> str {
     let mark = if is_new { "+" } else { "~" }
-    let tail = if target.is_empty() { "" } else { " — $target" }
-    let again = if !is_new && seen > 1 { " (vu $seen fois)" } else { "" }
+    let tail = if target.is_empty() { "" } else { " · $target" }
+    let again = if !is_new && seen > 1 { " (seen $seen times)" } else { "" }
     "  ${p.paint(RED, "$mark [${sanitize(severity)}]")} ${sanitize(title)}${sanitize(tail)}${p.paint(ASH, again)}\n"
 }
 
-/// Ligne discrète (information de fonctionnement sur la sortie standard).
+/// A quiet line (status information on standard output).
 pub fn Printer.note(p: Printer, text: str) -> str {
     "${p.paint(ASH, sanitize(text))}\n"
 }
 
-/// Retire les caractères de contrôle (C0 sauf saut de ligne et tabulation, DEL,
-/// C1) : la réponse du modèle, influençable par la sortie des cibles, ne doit
-/// jamais piloter le terminal (titre, presse-papiers OSC 52, fausses marques).
+/// Strips control characters (C0 except newline and tab, DEL, C1). The model's
+/// answer can be steered by the targets' output, so it must never be able to
+/// drive the terminal (window title, OSC 52 clipboard, fake marks).
 pub fn sanitize(s: str) -> str {
     let clean = true
     for i in 0..s.len() {
