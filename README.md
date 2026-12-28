@@ -4,8 +4,6 @@
   <img src="docs/src/assets/paraclet-gargoyle.png" alt="Stippled engraving in bone on black: a weeping gargoyle, one red tear running down its stone face, in front of a red halo and rays" width="440">
 </p>
 
-<p align="center"><em>The one you call to your side.</em></p>
-
 Paraclet stands behind you during a pentest or a CTF. It watches your tmux
 session **read-only**, follows what you are doing and, at the right moment,
 asks a language model what an experienced pentester would do next. Its advice
