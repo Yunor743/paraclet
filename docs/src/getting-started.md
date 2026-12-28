@@ -68,7 +68,8 @@ $ paraclet -e engagement.md
 session on the default tmux server; `-t audit` limits it to one session (you
 can repeat it), and `-L name` or `-S path` point it to another server.
 
-Then open `http://127.0.0.1:6660` in your browser.
+Then open `http://127.0.0.1:6660` in your browser, or the address on the
+startup line if that port was taken.
 
 Stop Paraclet with `Ctrl-C` (or `SIGTERM`): its control clients detach
 cleanly and nothing changes in your sessions.

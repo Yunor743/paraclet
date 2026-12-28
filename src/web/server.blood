@@ -91,6 +91,60 @@ pub fn parse_request(raw: str) -> Option<Request> {
     .Some(Request { method: first[0].clone(), path, query, headers })
 }
 
+/// How many ports are tried, from the configured one, when it is taken (by
+/// another Paraclet watching another session, or another user's).
+pub const PORT_TRIES: u64 = 20
+
+/// Ports Firefox and Chromium refuse to open, above 1024: skipping them
+/// keeps every port Paraclet picks usable in a browser.
+pub fn browser_refuses(port: u64) -> bool {
+    for p in [1719u64, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080] {
+        if port == p {
+            return true
+        }
+    }
+    false
+}
+
+/// The ports to try, in order: the configured one first (even if a browser
+/// would refuse it: it was asked for), then the next ones browsers accept.
+pub fn candidate_ports(port: u64, tries: u64) -> Vec<u64> {
+    let out: Vec<u64> = [port]
+    let p = port + 1
+    while out.len() < tries && p <= 65535 {
+        if !browser_refuses(p) {
+            out.push(p)
+        }
+        p += 1
+    }
+    out
+}
+
+/// Why no port could be opened.
+pub struct ListenError {
+    msg: str
+}
+
+/// Opens the web UI's listening socket on the first free port among
+/// `candidate_ports`. Only "address already in use" moves on to the next
+/// port; any other failure is reported as is.
+pub fn listen_first_free(bind: str, port: u64) -> (std.os.Fd, u64) needs { std.sys.Net } fails { ListenError } {
+    for p in candidate_ports(port, PORT_TRIES) {
+        let addr = std.sys.SocketAddr.parse_ip(bind, p.to_u16()) catch {
+            std.Malformed { .. } => fail ListenError { msg: "invalid web address \"$bind\"" },
+        }
+        match try std.sys.Net.listen(addr, std.sys.ListenOptions {}) {
+            .Ok(fd) => return (fd, p),
+            .Err(e) => {
+                if !(e.kind is .Other { code: 98 }) {
+                    fail ListenError { msg: "cannot listen on $bind:$p (${e.kind})" }
+                }
+            },
+        }
+    }
+    fail ListenError { msg: "ports $port to ${port + PORT_TRIES} on $bind are all taken" }
+}
+
 /// Does the `Host` header name this local server?
 pub fn host_allowed(host: str, bind: str, port: u64) -> bool {
     let h = host.lower()

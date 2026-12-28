@@ -5,6 +5,10 @@ As soon as it starts, `paraclet attach` serves a local UI at
 output, laid out for browsing: findings sorted by severity, the history of
 analyses, the state of each terminal, and your own path through them.
 
+If 6660 is taken, for example by a second Paraclet watching another
+session, it moves to the next free port and says so: the line it prints
+at startup always gives the address to open.
+
 ## Layout
 
 - **On the right, Paraclet**: its name under the halo, its status

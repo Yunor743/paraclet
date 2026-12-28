@@ -104,3 +104,32 @@ test "live server answers curl" {
         assert requests == 1
     }
 }
+
+test "candidate ports skip the ones browsers refuse" {
+    assert candidate_ports(6660, 8) == [6660, 6661, 6662, 6663, 6664, 6670, 6671, 6672]
+    // The configured port comes first, even a refused one: it was asked for.
+    assert candidate_ports(6666, 3) == [6666, 6670, 6671]
+    assert candidate_ports(65534, 5) == [65534, 65535]
+    assert browser_refuses(6669) && browser_refuses(10080) && !browser_refuses(6660)
+}
+
+test "a taken port moves the web UI to the next free one" {
+    provide { std.sys.Host } {
+        let taken = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move taken)
+        let port = std.sys.Net.local_port(taken)?.to_u64()
+        let (fd, got) = listen_first_free("127.0.0.1", port)?
+        std.sys.Net.close_quiet(move fd)
+        assert got > port
+        assert !browser_refuses(got)
+        let refused = match try listen_first_free("not an address", 6660) {
+            .Ok(found) => {
+                let (other, _) = move found
+                std.sys.Net.close_quiet(move other)
+                false
+            },
+            .Err(_) => true,
+        }
+        assert refused
+    }
+}

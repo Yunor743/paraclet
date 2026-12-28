@@ -142,7 +142,7 @@ findings.
 |---|---|---|
 | `enabled` | `true` | Web UI. `--no-web` turns it off. |
 | `bind` | `127.0.0.1` | Listen address. Don't expose the UI to the network. |
-| `port` | `6660` | Port. `--port` overrides it. Avoid 6665 to 6669: browsers refuse them (IRC ports). |
+| `port` | `6660` | First port tried. `--port` overrides it. When it is taken (another Paraclet watching another session, or another user), the next free one is used: 6661, 6662... up to 20 tries, skipping the ports browsers refuse (6665 to 6669 are IRC ports). The startup line gives the address in use. |
 
 ## `[journal]`
 

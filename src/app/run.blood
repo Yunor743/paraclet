@@ -10,22 +10,24 @@ priv fn web_task(listener: Option<std.os.Fd>, bind: str, port: u64, state: view 
     }
 }
 
-/// Opens the web UI's listening socket, or `.None` (with a message).
-priv fn open_listener(cfg: paraclet.config.WebConfig, enabled: bool) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Stdio } {
+/// Opens the web UI's listening socket, on the configured port or the next
+/// free one. Returns the socket (`.None` when the UI is off, with a message)
+/// and the port it listens on.
+priv fn open_listener(cfg: paraclet.config.WebConfig, enabled: bool) -> (Option<std.os.Fd>, u64) needs { std.sys.Net, std.sys.Stdio } {
     if !enabled {
-        return .None
+        return (.None, cfg.port)
     }
-    let addr = std.sys.SocketAddr.parse_ip(cfg.bind, cfg.port.to_u16()) catch {
-        std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("paraclet: warning: invalid web address \"${cfg.bind}\", the web UI is off")
-            return .None
+    match try paraclet.web.listen_first_free(cfg.bind, cfg.port) {
+        .Ok(found) => {
+            let (fd, port) = move found
+            if port != cfg.port {
+                std.sys.Stdio.eprintln("paraclet: port ${cfg.port} is taken, the web UI uses $port")
+            }
+            (.Some(fd), port)
         },
-    }
-    match try std.sys.Net.listen(addr, std.sys.ListenOptions {}) {
-        .Ok(fd) => .Some(fd),
         .Err(e) => {
-            std.sys.Stdio.eprintln("paraclet: warning: cannot listen on ${cfg.bind}:${cfg.port} (${e.kind}), the web UI is off")
-            .None
+            std.sys.Stdio.eprintln("paraclet: warning: ${e.msg}, the web UI is off")
+            (.None, cfg.port)
         },
     }
 }
@@ -94,10 +96,11 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     if !a.redactor.enabled() {
         std.sys.Stdio.eprintln("paraclet: warning: redaction is off, secrets visible in tmux will be sent in clear to ${host_of(cfg.llm.base_url)}")
     }
-    let listener = open_listener(cfg.web, opts.web && opts.mode == Mode.Attach)
+    // `port` is the one actually opened, which may be after the configured one.
+    let (listener, port) = open_listener(cfg.web, opts.web && opts.mode == Mode.Attach)
     let web_on = listener is .Some(_)
     if opts.mode == Mode.Attach {
-        let web_line = if web_on { "web UI at http://${cfg.web.bind}:${cfg.web.port}" } else { "no web UI" }
+        let web_line = if web_on { "web UI at http://${cfg.web.bind}:$port" } else { "no web UI" }
         let llm_line = if opts.dry_run { "dry run (no model calls)" } else { "model ${cfg.llm.model} on ${host_of(cfg.llm.base_url)}" }
         std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION}: tmux ${version.0}.${version.1} (${tmux.describe()}), $llm_line, $web_line")
     }
@@ -109,7 +112,6 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState {})
     let stop = std.sync.Atomic.new(false)
     let bind = cfg.web.bind.clone()
-    let port = cfg.web.port
     let read_only = cfg.tmux.read_only_client
     scope {
         let collector = fork { paraclet.tmux.run_collector(tmux, read_only, orders, tevents) }

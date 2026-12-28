@@ -93,20 +93,16 @@ pub fn run(cfg: paraclet.config.Config, path: str) -> u8 needs { std.sys.Env, st
 
     // Web UI port
     if cfg.web.enabled {
-        match try std.sys.SocketAddr.parse_ip(cfg.web.bind, cfg.web.port.to_u16()) {
-            .Ok(addr) => match try std.sys.Net.listen(addr, std.sys.ListenOptions {}) {
-                .Ok(fd) => {
-                    std.sys.Net.close_quiet(move fd)
-                    line(true, "web UI", "http://${cfg.web.bind}:${cfg.web.port} available")
-                },
-                .Err(err) => {
-                    failures += 1
-                    line(false, "web UI", "${cfg.web.bind}:${cfg.web.port} not available (${err.kind})")
-                },
+        match try paraclet.web.listen_first_free(cfg.web.bind, cfg.web.port) {
+            .Ok(found) => {
+                let (fd, port) = move found
+                std.sys.Net.close_quiet(move fd)
+                let note = if port == cfg.web.port { "available" } else { "(${cfg.web.port} is taken)" }
+                line(true, "web UI", "http://${cfg.web.bind}:$port $note")
             },
-            .Err(_) => {
+            .Err(err) => {
                 failures += 1
-                line(false, "web UI", "invalid address \"${cfg.web.bind}\"")
+                line(false, "web UI", err.msg)
             },
         }
     }
