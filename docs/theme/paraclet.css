@@ -2,8 +2,8 @@
    Ground #0a0909, Bone #f1eeea, Red #dc2440, rules #3b3533.
    Titles: Playfair (opsz 12, wdth 87.5, wght 430), upper case, stretched to almost
    twice their height (paraclet.js sizes the box around the stretch).
-   Everything else: IBM Plex Mono. Sections are cut by an engraved rule with
-   a small red halo in its middle. */
+   Everything else: IBM Plex Mono. Sections are cut by a crown of thorns: a
+   braided engraved line with thorns. */
 
 @font-face {
   font-family: "Playfair Titles";
@@ -34,8 +34,7 @@ html.coal, html.light, html.rust, html.navy, html.ayu {
   --red-fill: #e82f4a;
   --clot: #5a0f1a;
   --stretch: 1.9;
-  --halo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 30' width='80' height='30'%3E%3Crect width='80' height='30' fill='%230a0909'/%3E%3Ccircle cx='40' cy='15' r='5' fill='none' stroke='%23dc2440' stroke-width='1.2'/%3E%3Ccircle cx='40' cy='15' r='1.6' fill='%23dc2440'/%3E%3Cpath d='M48 15L53 15M46.9 19L51.3 21.5M44 21.9L46.5 26.3M40 23L40 28M36 21.9L33.5 26.3M33.1 19L28.7 21.5M32 15L27 15M33.1 11L28.7 8.5M36 8.1L33.5 3.7M40 7L40 2M44 8.1L46.5 3.7M46.9 11L51.3 8.5' stroke='%23dc2440' stroke-width='1'/%3E%3C/svg%3E");
-  --rule-line: linear-gradient(var(--rule), var(--rule));
+  --thorns: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 40' width='100' height='40'%3E%3Cpath d='M0 20Q25 14 50 20T100 20' fill='none' stroke='%23c9c4bf' stroke-width='1.3'/%3E%3Cpath d='M0 22Q25 28 50 22T100 22' fill='none' stroke='%2399938e'/%3E%3Cpath d='M25 17L31 8M37 18L33 10M75 25L81 33M87 24L83 31' stroke='%23c9c4bf' stroke-width='1.2'/%3E%3C/svg%3E");
   --bg: var(--ground);
   --fg: var(--quiet-bone);
   --sidebar-bg: var(--ground);
@@ -154,7 +153,7 @@ body { background: var(--ground); }
 .content h3 a.header:link, .content h3 a.header:visited { color: inherit; }
 .content h4 { color: var(--bone); font-weight: 400; }
 
-/* --- sections: each h2 opens a band, under an engraved rule and its halo ---- */
+/* --- sections: each h2 opens a band, under a crown of thorns ----------------- */
 .band { position: relative; padding-top: 72px; margin-top: 48px; }
 .band::before {
   content: "";
@@ -163,7 +162,7 @@ body { background: var(--ground); }
   left: 0;
   right: 0;
   height: 30px;
-  background: var(--halo) center / 80px 30px no-repeat, var(--rule-line) center / 100% 1px no-repeat;
+  background: var(--thorns) left center / 75px 30px repeat-x;
 }
 .band > :first-child { margin-top: 0; }
 /* On the first page the giant already closes the lede: no rule there. */
@@ -281,7 +280,7 @@ table tbody tr { border-bottom: 1px solid var(--rule); }
 table tbody tr:nth-child(2n) { background: transparent; }
 
 /* --- rules and quotes ---------------------------------------------------------- */
-hr { border: 0; height: 30px; background: var(--halo) center / 80px 30px no-repeat, var(--rule-line) center / 100% 1px no-repeat; margin: 48px 0; }
+hr { border: 0; height: 30px; background: var(--thorns) left center / 75px 30px repeat-x; margin: 48px 0; }
 blockquote {
   border: 0;
   border-left: 2px solid var(--red);
