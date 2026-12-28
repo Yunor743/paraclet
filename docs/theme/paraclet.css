@@ -164,6 +164,9 @@ body { background: var(--ground); }
   background: var(--pulse) left center / auto 30px repeat-x;
 }
 .band > :first-child { margin-top: 0; }
+/* On the first page the giant already closes the lede: no pulse there. */
+.has-giant > .band:first-of-type { padding-top: 24px; }
+.has-giant > .band:first-of-type::before { content: none; }
 
 /* The paragraphs right under the title: the lede, a bit larger. */
 .content .lede > p:first-of-type { font-size: 17px; color: var(--bone); }
