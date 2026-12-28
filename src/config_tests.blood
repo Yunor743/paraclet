@@ -15,7 +15,7 @@ test "example config is valid" {
     provide { std.sys.Host } {
         let text = std.sys.Fs.read_text("config.example.toml")?
         let cfg = parse(text, "/srv/audit", "/home/op")?
-        assert cfg.web.port == 6666
+        assert cfg.web.port == 6660
         assert cfg.web.bind == "127.0.0.1"
         // The example only holds default values.
         assert cfg.context.engagement_path == ""

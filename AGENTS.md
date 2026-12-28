@@ -7,7 +7,7 @@ Guidelines for agents (and humans) who change Paraclet.
 Paraclet watches a tmux session **read-only**, finds the commands, follows
 the human's focus, asks an OpenAI-compatible model at the right moment, and
 publishes advice and findings on its standard output and in a local web UI
-(127.0.0.1:6666). Written in **Blood 0.0.25** (pre-alpha). The user
+(127.0.0.1:6660). Written in **Blood 0.0.25** (pre-alpha). The user
 documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
 `docs/src/how-it-works.md` describes the architecture.
 

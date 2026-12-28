@@ -1,7 +1,7 @@
 # Web UI
 
 As soon as it starts, `paraclet attach` serves a local UI at
-**`http://127.0.0.1:6666`**. It shows the same things as the standard
+**`http://127.0.0.1:6660`**. It shows the same things as the standard
 output, laid out for browsing: findings sorted by severity, the history of
 analyses, the state of each terminal, and your own path through them.
 
@@ -47,8 +47,8 @@ progress. It **never** runs anything in tmux.
 | `POST /api/analyze` | Asks for an analysis. Requires the header `X-Paraclet: analyze`. Answers `202`. |
 
 ```console
-$ curl -s http://127.0.0.1:6666/api/state | jq '.findings[] | {severity, title, target}'
-$ curl -s -X POST -H 'X-Paraclet: analyze' http://127.0.0.1:6666/api/analyze
+$ curl -s http://127.0.0.1:6660/api/state | jq '.findings[] | {severity, title, target}'
+$ curl -s -X POST -H 'X-Paraclet: analyze' http://127.0.0.1:6660/api/analyze
 ```
 
 ## Security

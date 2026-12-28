@@ -54,7 +54,7 @@ Each release ships an archive with a **static binary** (musl) that does not
 depend on any system library:
 
 ```console
-$ VERSION=0.1.0
+$ VERSION=0.1.1
 $ curl -LO https://github.com/Yunor743/paraclet/releases/download/v$VERSION/paraclet-$VERSION-x86_64-linux.tar.gz
 $ curl -LO https://github.com/Yunor743/paraclet/releases/download/v$VERSION/paraclet-$VERSION-x86_64-linux.tar.gz.sha256
 $ sha256sum -c paraclet-$VERSION-x86_64-linux.tar.gz.sha256
@@ -73,7 +73,7 @@ To build this archive yourself (from any machine with Nix):
 ```console
 $ nix build github:Yunor743/paraclet#release
 $ ls result/
-paraclet-0.1.0-x86_64-linux.tar.gz  paraclet-0.1.0-x86_64-linux.tar.gz.sha256
+paraclet-0.1.1-x86_64-linux.tar.gz  paraclet-0.1.1-x86_64-linux.tar.gz.sha256
 ```
 
 ## From source
@@ -97,14 +97,14 @@ Without Nix, install the Blood 0.0.25 toolchain (see
 
 ```console
 $ paraclet check
-ok  paraclet 0.1.0: no config file, using defaults
+ok  paraclet 0.1.1: no config file, using defaults
 ok  tmux 3.5
 ok  tmux server (default server): 2 session(s): audit, notes
 ok  engagement: no file configured, the model won't know the scope (option -e)
 ok  redaction: on
 ok  curl: curl 8.11.1 (x86_64-pc-linux-gnu) ...
 ok  model qwen2.5-coder:14b on 127.0.0.1:11434: API reachable
-ok  web UI: http://127.0.0.1:6666 available
+ok  web UI: http://127.0.0.1:6660 available
 ```
 
 `check` sends nothing to the model: it only calls `GET /models`.

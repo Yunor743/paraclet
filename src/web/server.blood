@@ -1,4 +1,4 @@
-/// Local web server to browse the findings (127.0.0.1:6666 by default).
+/// Local web server to browse the findings (127.0.0.1:6660 by default).
 ///
 /// Read-only, with one exception: `POST /api/analyze` asks for an analysis of
 /// the focused pane, exactly like a trigger. Nothing is ever run in tmux.

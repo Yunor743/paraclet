@@ -8,7 +8,7 @@ Paraclet stands behind you during a pentest or a CTF. It watches your tmux
 session **read-only**, follows what you are doing and, at the right moment,
 asks a language model what an experienced pentester would do next. Its advice
 and findings show up on its standard output and in a local web UI at
-`http://127.0.0.1:6666`. It never types anything for you, and it masks
+`http://127.0.0.1:6660`. It never types anything for you, and it masks
 secrets before anything is sent to the model.
 
 ## Run it

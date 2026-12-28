@@ -1,7 +1,7 @@
 /// Paraclet: entry point and command line.
 namespace paraclet
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 /// Options shared by every command.
 @derive(cli.Command)
@@ -46,7 +46,7 @@ pub struct SettleOpts {
 
 /// Paraclet: it stands behind you. A pentest advisor that watches tmux, read-only.
 @derive(cli.Command)
-@cli.Command(name: "paraclet", version: "0.1.0")
+@cli.Command(name: "paraclet", version: "0.1.1")
 pub enum Cmd {
     /// Attach to tmux, give advice on standard output and serve the web UI (default command).
     Attach { common: Common, run: AttachOpts }

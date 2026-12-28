@@ -108,7 +108,7 @@ It listens on `127.0.0.1` and shows your terminals **in clear text**. Its
 protections (a `Host` header check against DNS rebinding, a required header
 against CSRF, a strict CSP, data inserted as text) are detailed in
 [Web UI](web-ui.md#security). On a shared machine, any local user can reach
-`127.0.0.1:6666`: turn it off (`--no-web`) if that is a problem.
+`127.0.0.1:6660`: turn it off (`--no-web`) if that is a problem.
 
 ## The journal
 

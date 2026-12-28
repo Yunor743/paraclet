@@ -6,40 +6,40 @@ priv fn req(method: str, path: str, host: str, extra: str) -> Request {
 }
 
 test "request parsing" {
-    let r = req("GET", "/api/state?since=4&x=1", "127.0.0.1:6666", "")
+    let r = req("GET", "/api/state?since=4&x=1", "127.0.0.1:6660", "")
     assert r.method == "GET" && r.path == "/api/state" && r.param("since") == .Some("4")
-    assert r.header("HOST") == .Some("127.0.0.1:6666")
+    assert r.header("HOST") == .Some("127.0.0.1:6660")
     assert parse_request("not a request") is .None
     assert parse_request("GET / SPDY/3\r\n\r\n") is .None
 }
 
 test "host check blocks dns rebinding" {
-    assert host_allowed("127.0.0.1:6666", "127.0.0.1", 6666)
-    assert host_allowed("LOCALHOST:6666", "127.0.0.1", 6666)
-    assert host_allowed("[::1]:6666", "127.0.0.1", 6666)
-    assert !host_allowed("evil.example:6666", "127.0.0.1", 6666)
-    assert !host_allowed("127.0.0.1:80", "127.0.0.1", 6666)
-    let (resp, _) = route(req("GET", "/api/state", "evil.example:6666", ""), "127.0.0.1", 6666, 1, "{}")
+    assert host_allowed("127.0.0.1:6660", "127.0.0.1", 6660)
+    assert host_allowed("LOCALHOST:6660", "127.0.0.1", 6660)
+    assert host_allowed("[::1]:6660", "127.0.0.1", 6660)
+    assert !host_allowed("evil.example:6660", "127.0.0.1", 6660)
+    assert !host_allowed("127.0.0.1:80", "127.0.0.1", 6660)
+    let (resp, _) = route(req("GET", "/api/state", "evil.example:6660", ""), "127.0.0.1", 6660, 1, "{}")
     assert resp.status == 421
 }
 
 test "analyze needs post and the custom header" {
-    let (r1, a1) = route(req("POST", "/api/analyze", "localhost:6666", ""), "127.0.0.1", 6666, 1, "{}")
+    let (r1, a1) = route(req("POST", "/api/analyze", "localhost:6660", ""), "127.0.0.1", 6660, 1, "{}")
     assert r1.status == 403 && !a1
-    let (r2, a2) = route(req("GET", "/api/analyze", "localhost:6666", "X-Paraclet: analyze\r\n"), "127.0.0.1", 6666, 1, "{}")
+    let (r2, a2) = route(req("GET", "/api/analyze", "localhost:6660", "X-Paraclet: analyze\r\n"), "127.0.0.1", 6660, 1, "{}")
     assert r2.status == 405 && !a2
-    let (r3, a3) = route(req("POST", "/api/analyze", "localhost:6666", "X-Paraclet: analyze\r\n"), "127.0.0.1", 6666, 1, "{}")
+    let (r3, a3) = route(req("POST", "/api/analyze", "localhost:6660", "X-Paraclet: analyze\r\n"), "127.0.0.1", 6660, 1, "{}")
     assert r3.status == 202 && a3
-    let (r4, _) = route(req("DELETE", "/api/state", "localhost:6666", ""), "127.0.0.1", 6666, 1, "{}")
+    let (r4, _) = route(req("DELETE", "/api/state", "localhost:6660", ""), "127.0.0.1", 6660, 1, "{}")
     assert r4.status == 405
 }
 
 test "state and unchanged revisions" {
-    let (full, _) = route(req("GET", "/api/state?since=3", "127.0.0.1:6666", ""), "127.0.0.1", 6666, 4, "{\"rev\":4}")
+    let (full, _) = route(req("GET", "/api/state?since=3", "127.0.0.1:6660", ""), "127.0.0.1", 6660, 4, "{\"rev\":4}")
     assert std.text.from_utf8_lossy(full.body) == "{\"rev\":4}"
-    let (same, _) = route(req("GET", "/api/state?since=4", "127.0.0.1:6666", ""), "127.0.0.1", 6666, 4, "{\"rev\":4}")
+    let (same, _) = route(req("GET", "/api/state?since=4", "127.0.0.1:6660", ""), "127.0.0.1", 6660, 4, "{\"rev\":4}")
     assert std.text.from_utf8_lossy(same.body) == "{\"rev\":4,\"unchanged\":true}"
-    let (none, _) = route(req("GET", "/nope", "127.0.0.1:6666", ""), "127.0.0.1", 6666, 4, "{}")
+    let (none, _) = route(req("GET", "/nope", "127.0.0.1:6660", ""), "127.0.0.1", 6660, 4, "{}")
     assert none.status == 404
 }
 

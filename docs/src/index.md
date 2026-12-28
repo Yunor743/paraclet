@@ -13,7 +13,7 @@ Its advice shows up in two places:
 
 - **on its standard output**, in a pane next to yours: context, hypothesis,
   next steps with the exact commands, and things to watch out for;
-- **in a local web UI** (`http://127.0.0.1:6666`), where findings, past
+- **in a local web UI** (`http://127.0.0.1:6660`), where findings, past
   analyses, terminals and your own path are easier to browse than in a
   terminal.
 
@@ -24,7 +24,7 @@ allowed, and the code checks that before running anything.
 
 ```console
 $ nix run github:Yunor743/paraclet -- -e engagement.md
-paraclet 0.1.0: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at http://127.0.0.1:6666
+paraclet 0.1.1: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at http://127.0.0.1:6660
 paraclet: watching session audit ($0)
 
 [14:02:13] paraclet · command_finished · %3 (audit:recon)

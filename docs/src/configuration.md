@@ -139,7 +139,7 @@ findings.
 |---|---|---|
 | `enabled` | `true` | Web UI. `--no-web` turns it off. |
 | `bind` | `127.0.0.1` | Listen address. Don't expose the UI to the network. |
-| `port` | `6666` | Port. `--port` overrides it. |
+| `port` | `6660` | Port. `--port` overrides it. Avoid 6665 to 6669: browsers refuse them (IRC ports). |
 
 ## `[journal]`
 

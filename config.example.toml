@@ -85,7 +85,7 @@ curl = "curl"                 # curl binary used to talk to the model
 [web]
 enabled = true                # web UI to browse findings
 bind = "127.0.0.1"            # do not expose the UI to the network
-port = 6666
+port = 6660                   # not 6665 to 6669: browsers refuse them
 
 [journal]
 # JSON Lines journal of analyses and findings (redacted context). Empty means none.
