@@ -1,0 +1,69 @@
+namespace paraclet.brain
+
+test "a note reads back from its file, front matter and links included" {
+    let text = "---\ntitle: \"10.10.11.42\"\nkind: host\ntags: [ftp, linux]\nupdated: 2026-12-29 10:02\n---\n\nvsftpd 3.0.3, see [[services/vsftpd|vsftpd]] and [[F3]].\nAgain [[F3]].\n"
+    let n = parse_note("hosts/10.10.11.42", text)
+    assert n.title == "10.10.11.42" && n.kind == "host" && n.tags == ["ftp", "linux"] && n.updated == "2026-12-29 10:02"
+    assert n.body.starts_with("vsftpd 3.0.3")
+    assert n.links == ["services/vsftpd", "F3"]
+    let again = parse_note(n.id, render_note(n))
+    assert again.title == n.title && again.kind == n.kind && again.tags == n.tags && again.body == n.body
+}
+
+test "a note without front matter takes its title from its path" {
+    let n = parse_note("lessons/ftp-first", "Just a body with [[x]].")
+    assert n.title == "ftp-first" && n.kind == "note" && n.body == "Just a body with [[x]]." && n.links == ["x"]
+}
+
+test "paths from the model stay inside the vault" {
+    assert safe_path("hosts/10.10.11.42.md") == .Some("hosts/10.10.11.42")
+    assert safe_path("Lessons/FTP first") == .Some("Lessons/FTP-first")
+    assert safe_path("../../etc/passwd") == .Some("etc/passwd")
+    assert safe_path("/root/.ssh/id_rsa") == .Some("root/ssh/id_rsa")
+    assert safe_path("a/b/c/d") is .None
+    assert safe_path("..") is .None
+    assert safe_path("   ") is .None
+    assert safe_path("notes/r\u{e9}sum\u{e9}") == .Some("notes/rsum")
+}
+
+test "slugs are short and plain" {
+    assert slug("Anonymous FTP leads to backups!") == "anonymous-ftp-leads-to-backups"
+    assert slug("???") == "note"
+}
+
+test "links lead to notes, findings and runs" {
+    let notes: Vec<Note> = [Note { id: "hosts/10.10.11.42", title: "Lantern box" }, Note { id: "services/vsftpd", title: "vsftpd" }]
+    assert resolve(notes, "F3") is .Finding { id: 3 }
+    assert resolve(notes, "finding-12") is .Finding { id: 12 }
+    assert resolve(notes, "run-2") is .Run { id: 2 }
+    assert resolve(notes, "hosts/10.10.11.42") is .Note { .. }
+    assert resolve(notes, "10.10.11.42") is .Note { .. }
+    assert resolve(notes, "lantern box") is .Note { .. }
+    assert resolve(notes, "nowhere") is .Missing
+    // A note whose title only starts with F is not a finding.
+    assert resolve(notes, "ftp") is .Missing
+}
+
+test "the notes worth showing are the ones about what is on screen" {
+    let notes: Vec<Note> = [
+        Note { id: "hosts/10.10.11.42", title: "10.10.11.42" },
+        Note { id: "services/smb", title: "SMB", tags: ["samba"] },
+        Note { id: "journal/x", title: "10.10.11.42 again", kind: "journal" },
+    ]
+    let r = relevant(notes, "nmap -sv 10.10.11.42 shows ftp", 3)
+    assert r.len() == 1 && r[0].id == "hosts/10.10.11.42"
+    assert index_text(notes, 10).contains("[[services/smb]] SMB (note)")
+    assert !index_text(notes, 10).contains("journal/x")
+}
+
+test "a learning or introspection answer is read, even with prose around it" {
+    let text = "Here is my work.\n```brain\n{\"summary\": \"Mapped the FTP service.\", \"notes\": [{\"path\": \"hosts/10.10.11.42\", \"title\": \"10.10.11.42\", \"kind\": \"Host\", \"tags\": [\"ftp\"], \"body\": \"vsftpd, see [[F1]]\"}, {\"path\": \"\", \"body\": \"no path\"}], \"hypotheses\": [{\"title\": \"Backups hold creds\", \"target\": \"10.10.11.42:21\", \"rationale\": \"anonymous FTP lists backup.zip\", \"steps\": [\"get backup.zip\", \"zip2john\"], \"links\": [\"F1\"]}]}\n```\n"
+    let t = parse_thinking(text)
+    assert t.ok && t.summary == "Mapped the FTP service."
+    assert t.notes.len() == 1 && t.notes[0].kind == "host" && t.notes[0].tags == ["ftp"]
+    assert t.hypotheses.len() == 1 && t.hypotheses[0].steps.len() == 2 && t.hypotheses[0].links == ["F1"]
+    let bare = parse_thinking("{\"summary\": \"ok\"}")
+    assert bare.ok && bare.summary == "ok"
+    let prose = parse_thinking("I could not decide.")
+    assert !prose.ok && prose.summary == "I could not decide."
+}

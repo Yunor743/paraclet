@@ -238,6 +238,49 @@ grep -q '+ \[' "$work/out3.txt" && fail "a false positive came back as a new fin
 grep -q '"type":"finding"' "$work/run3.jsonl" && fail "a false positive was recorded again"
 pass "verdicts and notes: saved, given to the model, false positives silenced"
 
+# The brain: with no interval to wait for, Paraclet learns (notes in the
+# vault), then thinks it over (a hypothesis becomes a finding).
+cp "$work/config.toml" "$work/brain.toml"
+printf '[brain]\nmode = "scheduled"\nlearn_every_minutes = 0\nintrospect_every_minutes = 0\n' >>"$work/brain.toml"
+"$bin" -c "$work/brain.toml" -S "$sock" --save "$save" >"$work/out7.txt" 2>"$work/err7.txt" &
+thinker=$!
+pids+=("$thinker")
+brain="$save/brain"
+for _ in $(seq 150); do
+  grep -q 'Backups on FTP hold credentials' "$save/engagement.json" 2>/dev/null && break
+  sleep 0.1
+done
+for f in "$brain/hosts/10.10.11.42.md" "$brain/lessons/ftp-first.md"; do
+  [[ -s "$f" ]] || { cat "$work/err7.txt" >&2; fail "missing from the vault: $f"; }
+  [[ "$(stat -c %a "$f")" == 600 ]] || fail "readable by others: $f"
+done
+grep -q '^kind: host' "$brain/hosts/10.10.11.42.md" || fail "a note lost its front matter"
+grep -q '\[\[F1\]\]' "$brain/hosts/10.10.11.42.md" || fail "a note lost its links"
+[[ -s "$brain/escape.md" ]] || fail "a path leaving the vault was not brought back inside"
+[[ -e "$work/escape.md" || -e "$save/escape.md" ]] && fail "a note was written outside the vault"
+compgen -G "$brain/journal/*-learn-*.md" >/dev/null || fail "no journal note for the learning"
+compgen -G "$brain/journal/*-introspect-*.md" >/dev/null || fail "no journal note for the introspection"
+grep -q '"type":"thought"' "$save/runs/001/events.jsonl" || fail "the thoughts are not in the run's journal"
+grep -q '"severity":"hypothesis"' "$save/engagement.json" || fail "the hypothesis did not become a finding"
+grep -q '"links":\["F1","hosts/10.10.11.42"\]' "$save/engagement.json" || fail "the hypothesis lost what it rests on"
+# Published again at most every 250 ms, like the state.
+for _ in $(seq 30); do
+  curl -s "http://127.0.0.1:$web_port/api/brain" >"$work/brain.json"
+  grep -q '"id":"hosts/10.10.11.42"' "$work/brain.json" && break
+  sleep 0.1
+done
+grep -q '"id":"hosts/10.10.11.42"' "$work/brain.json" || fail "the vault is missing from /api/brain"
+grep -q '"text":"F1","kind":"finding","id":"1"' "$work/brain.json" || fail "links are not resolved in /api/brain"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Paraclet: think' "http://127.0.0.1:$web_port/api/think")" == 202 ]] || fail "think now refused"
+for _ in $(seq 100); do
+  [[ "$(grep -c '"kind":"introspect"' "$save/runs/001/events.jsonl")" -ge 2 ]] && break
+  sleep 0.1
+done
+[[ "$(grep -c '"kind":"introspect"' "$save/runs/001/events.jsonl")" -ge 2 ]] || fail "think now did not lead to an introspection"
+kill -TERM "$thinker" 2>/dev/null || true
+wait "$thinker" || true
+pass "brain: notes learned in the vault, hypotheses from introspection, think now"
+
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &
 state_pid=$!
@@ -278,6 +321,8 @@ grep -q "run 2 starts (tmux was restarted)" "$work/err4.txt" || { cat "$work/err
 grep -q '"digest":"Run 1, ' "$save/runs/001/run.json" || fail "run 1 has no digest"
 grep -q "# 7. Earlier runs of this engagement" "$work/out4.txt" || fail "the model is not told about the earlier run"
 grep -q "## Run 1, " "$work/out4.txt" || fail "run 1 missing from the earlier runs"
+grep -q "# 8. Your notes" "$work/out4.txt" || fail "the analyses do not read the brain"
+grep -q '\[\[hosts/10.10.11.42\]\]' "$work/out4.txt" || fail "the brain index is missing from the context"
 # With a model at hand, the earlier run gets its recap.
 "$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$save" >/dev/null 2>"$work/err5.txt" &
 recap=$!

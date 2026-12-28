@@ -91,6 +91,29 @@ pub struct WebConfig {
     port: u64 = 6660
 }
 
+/// The brain (see src/app/brain.blood): Paraclet's own notes, and the
+/// heavier work it does in the background (learning, introspection).
+pub struct BrainConfig {
+    /// Read and keep the brain (it lives in the engagement folder).
+    enabled: bool = true
+    /// When the background work runs: "idle" (the human has been inactive
+    /// for idle_minutes), "scheduled" (at its intervals, whatever the
+    /// human does) or "off".
+    mode: str = "idle"
+    /// Model for the background work ("" = the one in [llm]).
+    model: str = ""
+    /// Run it next to the analyses (true), or only when no analysis is
+    /// running (false, kinder to a small local model).
+    parallel: bool = true
+    idle_minutes: f64 = 5.0
+    learn_every_minutes: f64 = 30.0
+    introspect_every_minutes: f64 = 60.0
+    /// Skip the background work when the 1-minute load per CPU is above
+    /// this (0 = never skip; useful with a local model).
+    max_load: f64 = 0.0
+    max_tokens: u64 = 2500
+}
+
 pub struct JournalConfig {
     path: str = ""
 }
@@ -105,6 +128,7 @@ pub struct Config {
     llm: LlmConfig = LlmConfig {}
     web: WebConfig = WebConfig {}
     journal: JournalConfig = JournalConfig {}
+    brain: BrainConfig = BrainConfig {}
 }
 
 /// Configuration error, with a message ready to print.
@@ -150,6 +174,8 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
             for kv in entries { read_web(mut cfg.web, kv)? }
         } else if section == "journal" {
             for kv in entries { read_journal(mut cfg.journal, kv)? }
+        } else if section == "brain" {
+            for kv in entries { read_brain(mut cfg.brain, kv)? }
         } else {
             fail bad("unknown section [$section]")
         }
@@ -183,6 +209,9 @@ pub fn validate(cfg: Config) fails { ConfigError } {
     // without repeating it.
     if !cfg.llm.api_key_env.is_empty() && !is_env_name(cfg.llm.api_key_env) {
         fail bad("[llm] api_key_env must be the NAME of an environment variable, like OPENROUTER_API_KEY, not the key itself")
+    }
+    if cfg.brain.mode != "idle" && cfg.brain.mode != "scheduled" && cfg.brain.mode != "off" {
+        fail bad("[brain] mode must be \"idle\", \"scheduled\" or \"off\"")
     }
 }
 
@@ -373,4 +402,18 @@ priv fn read_web(mut c: WebConfig, kv: toml.Entry) fails { ConfigError } {
 priv fn read_journal(mut c: JournalConfig, kv: toml.Entry) fails { ConfigError } {
     if kv.key == "path" { c.path = want_str("journal", kv)? }
     else { fail unknown("journal", kv) }
+}
+
+priv fn read_brain(mut c: BrainConfig, kv: toml.Entry) fails { ConfigError } {
+    let k = kv.key.clone()
+    if k == "enabled" { c.enabled = want_bool("brain", kv)? }
+    else if k == "mode" { c.mode = want_str("brain", kv)? }
+    else if k == "model" { c.model = want_str("brain", kv)? }
+    else if k == "parallel" { c.parallel = want_bool("brain", kv)? }
+    else if k == "idle_minutes" { c.idle_minutes = want_f64("brain", kv)? }
+    else if k == "learn_every_minutes" { c.learn_every_minutes = want_f64("brain", kv)? }
+    else if k == "introspect_every_minutes" { c.introspect_every_minutes = want_f64("brain", kv)? }
+    else if k == "max_load" { c.max_load = want_f64("brain", kv)? }
+    else if k == "max_tokens" { c.max_tokens = want_u64("brain", kv)? }
+    else { fail unknown("brain", kv) }
 }

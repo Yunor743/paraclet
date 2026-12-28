@@ -91,3 +91,18 @@ port = 6660                   # taken? the next free one is used (not 6665 to 66
 [journal]
 # JSON Lines journal of analyses and findings (redacted context). Empty means none.
 path = ""
+
+[brain]
+# Paraclet's own notes (paraclet.save/brain/, an Obsidian vault), read by every
+# analysis, and the background work that feeds them: learning (notes, lessons,
+# links) and introspection (attack paths, as "hypothesis" findings).
+enabled = true
+mode = "idle"                 # "idle": when you have been inactive idle_minutes;
+                              # "scheduled": at its intervals anyway; "off"
+model = ""                    # model for the background work ("" = [llm] model)
+parallel = true               # next to the analyses; false: only when none runs
+idle_minutes = 5.0
+learn_every_minutes = 30.0
+introspect_every_minutes = 60.0
+max_load = 0.0                # skip when the 1-minute load per CPU is above (0 = never)
+max_tokens = 2500

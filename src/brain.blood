@@ -1,0 +1,403 @@
+/// The brain: Paraclet's own notes on the engagement, kept as an
+/// Obsidian-style vault of markdown files (paraclet.save/brain/), with a
+/// small front matter and [[wikilinks]] between notes. Open the folder in
+/// Obsidian and it reads as a vault.
+///
+/// Only the model writes it, through a JSON block that Paraclet checks:
+/// paths stay inside the vault, files are markdown, nothing is deleted.
+/// This file holds the pure part: notes, links, paths, that block.
+namespace paraclet.brain
+
+/// One note of the vault.
+pub struct Note {
+    /// Path inside the vault, without `.md`: `hosts/10.10.11.42`.
+    id: str
+    title: str = ""
+    /// host, service, account, technique, lesson, hypothesis, journal...
+    kind: str = "note"
+    tags: Vec<str> = []
+    updated: str = ""
+    body: str = ""
+    /// Targets of the [[links]] in the body, as written.
+    links: Vec<str> = []
+}
+
+/// A note the model writes or rewrites.
+pub struct NoteEdit {
+    path: str
+    title: str = ""
+    kind: str = ""
+    tags: Vec<str> = []
+    body: str = ""
+}
+
+/// An attack path the model imagined during an introspection.
+pub struct Hypothesis {
+    title: str
+    target: str = ""
+    rationale: str = ""
+    steps: Vec<str> = []
+    /// Notes and findings it rests on: `hosts/10.10.11.42`, `F3`.
+    links: Vec<str> = []
+}
+
+/// What a learning or introspection answer holds.
+pub struct Thinking {
+    summary: str = ""
+    notes: Vec<NoteEdit> = []
+    hypotheses: Vec<Hypothesis> = []
+    /// The answer had a readable block.
+    ok: bool = false
+}
+
+/// Where a [[link]] leads.
+pub enum Target {
+    Note { id: str }
+    Finding { id: u64 }
+    Run { id: u64 }
+    Missing
+}
+
+/// Longest note body kept, in characters.
+pub const MAX_BODY: u64 = 20000
+/// Most notes one answer may write.
+pub const MAX_EDITS: u64 = 24
+
+// --- notes on disk ---------------------------------------------------------------
+
+/// Reads a note file: an optional front matter between `---` lines
+/// (`title`, `kind`, `tags`, `updated`), then the markdown body.
+pub fn parse_note(id: str, text: str) -> Note {
+    let n = Note { id: id.clone(), title: base_name(id) }
+    let lines = text.lines()
+    let start: u64 = 0
+    if lines.len() > 0 && lines[0].trim() == "---" {
+        let i: u64 = 1
+        while i < lines.len() && lines[i].trim() != "---" {
+            let line = lines[i].clone()
+            if paraclet.util.find(line, ":", 0) is .Some(c) {
+                let key = paraclet.util.sub(line, 0, c).trim()
+                let value = paraclet.util.from(line, c + 1).trim()
+                if key == "title" && !value.is_empty() {
+                    n.title = unquote(value)
+                } else if key == "kind" && !value.is_empty() {
+                    n.kind = unquote(value)
+                } else if key == "updated" {
+                    n.updated = unquote(value)
+                } else if key == "tags" {
+                    n.tags = parse_tags(value)
+                }
+            }
+            i += 1
+        }
+        start = if i < lines.len() { i + 1 } else { lines.len() }
+    }
+    let body: Vec<str> = []
+    for i in start..lines.len() {
+        body.push(lines[i].clone())
+    }
+    n.body = std.text.join(body, "\n").trim()
+    n.links = links_in(n.body)
+    n
+}
+
+/// The note as a file: front matter, then the body.
+pub fn render_note(n: Note) -> str {
+    let tags = []
+    for t in n.tags {
+        tags.push(t.clone())
+    }
+    "---\ntitle: ${n.title}\nkind: ${n.kind}\ntags: [${std.text.join(tags, ", ")}]\nupdated: ${n.updated}\n---\n\n${n.body.trim()}\n"
+}
+
+priv fn unquote(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && ((t.starts_with("\"") && t.ends_with("\"")) || (t.starts_with("'") && t.ends_with("'"))) {
+        return paraclet.util.sub(t, 1, t.len() - 1)
+    }
+    t
+}
+
+priv fn parse_tags(raw: str) -> Vec<str> {
+    let inner = raw.trim()
+    if inner.starts_with("[") && inner.ends_with("]") {
+        inner = paraclet.util.sub(inner, 1, inner.len() - 1)
+    }
+    let out: Vec<str> = []
+    for part in inner.split(",") {
+        let t = unquote(part.trim())
+        if !t.is_empty() {
+            out.push(t)
+        }
+    }
+    out
+}
+
+/// The last part of a note id: `hosts/10.10.11.42` gives `10.10.11.42`.
+pub fn base_name(id: str) -> str {
+    let parts = id.split("/")
+    if parts.is_empty() { id.clone() } else { parts[parts.len() - 1].clone() }
+}
+
+/// Targets of the [[links]] in a text: `[[a]]` and `[[a|label]]` give `a`.
+pub fn links_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    loop {
+        let .Some(open) = paraclet.util.find(text, "[[", from) else { break }
+        let .Some(close) = paraclet.util.find(text, "]]", open + 2) else { break }
+        let inside = paraclet.util.sub(text, open + 2, close)
+        let target = if paraclet.util.find(inside, "|", 0) is .Some(bar) { paraclet.util.sub(inside, 0, bar) } else { inside }
+        let t = target.trim()
+        if !t.is_empty() && !t.contains("\n") && !out.contains(t) {
+            out.push(t)
+        }
+        from = close + 2
+    }
+    out
+}
+
+/// A path the model proposed, made safe: inside the vault, at most three
+/// levels, letters, digits, `.`, `_` and `-` only, never starting with a
+/// dot. `.None` when nothing sensible is left.
+pub fn safe_path(raw: str) -> Option<str> {
+    let p = raw.trim()
+    if p.lower().ends_with(".md") {
+        p = paraclet.util.sub(p, 0, p.len() - 3)
+    }
+    let parts: Vec<str> = []
+    for seg in p.split("/") {
+        let clean = ""
+        for c in seg.trim().chars() {
+            let ok = (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39) || c == 0x2e || c == 0x5f || c == 0x2d
+            if ok {
+                std.text.push_scalar(mut clean, c)
+            } else if c == 0x20 {
+                clean.push("-")
+            }
+        }
+        while clean.starts_with(".") || clean.starts_with("-") {
+            clean = paraclet.util.from(clean, 1)
+        }
+        if clean.is_empty() || clean == ".." {
+            continue
+        }
+        parts.push(clean)
+    }
+    if parts.is_empty() || parts.len() > 3 {
+        return .None
+    }
+    let out = std.text.join(parts, "/")
+    if out.len() > 120 { .None } else { .Some(out) }
+}
+
+/// A file name for a title: `Anonymous FTP leads to backups` gives
+/// `anonymous-ftp-leads-to-backups`.
+pub fn slug(title: str) -> str {
+    let out = ""
+    let dash = false
+    for c in title.lower().chars() {
+        let ok = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39)
+        if ok {
+            std.text.push_scalar(mut out, c)
+            dash = false
+        } else if !dash && !out.is_empty() {
+            out.push("-")
+            dash = true
+        }
+    }
+    while out.ends_with("-") {
+        out = paraclet.util.sub(out, 0, out.len() - 1)
+    }
+    if out.len() > 60 {
+        out = paraclet.util.sub(out, 0, 60)
+    }
+    if out.is_empty() { "note" } else { out }
+}
+
+// --- links ------------------------------------------------------------------------
+
+priv fn number_after(t: str, prefix: str) -> u64 {
+    if !t.starts_with(prefix) {
+        return 0
+    }
+    std.num.parse_u64(paraclet.util.from(t, prefix.len()).trim()) ?? 0
+}
+
+/// Where a link leads: `F3` or `finding-3` to a finding, `run-2` to a run,
+/// otherwise a note by id, by the last part of its id, or by title.
+pub fn resolve(notes: Vec<Note>, target: str) -> Target {
+    let t = target.trim().lower()
+    for p in ["f", "finding-", "finding "] {
+        let n = number_after(t, p)
+        if n > 0 {
+            return .Finding { id: n }
+        }
+    }
+    for p in ["run-", "run "] {
+        let n = number_after(t, p)
+        if n > 0 {
+            return .Run { id: n }
+        }
+    }
+    for n in notes {
+        if n.id.lower() == t {
+            return .Note { id: n.id.clone() }
+        }
+    }
+    for n in notes {
+        if base_name(n.id).lower() == t || n.title.lower() == t {
+            return .Note { id: n.id.clone() }
+        }
+    }
+    .Missing
+}
+
+// --- what the model gets ------------------------------------------------------------
+
+/// The vault in a few lines: each note's title, kind and id.
+pub fn index_text(notes: Vec<Note>, max: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for note in notes {
+        if note.kind == "journal" {
+            continue
+        }
+        if n >= max {
+            out.push("- (${notes.len() - n} more)\n")
+            break
+        }
+        out.push("- [[${note.id}]] ${note.title} (${note.kind})\n")
+        n += 1
+    }
+    out
+}
+
+/// Notes about what is on screen: those whose title, id or tags appear in
+/// `haystack` (already lower case), the most specific first.
+pub fn relevant(notes: Vec<Note>, haystack: str, max: u64) -> Vec<Note> {
+    let scored: Vec<(u64, Note)> = []
+    for n in notes {
+        if n.kind == "journal" || n.kind == "index" {
+            continue
+        }
+        let score: u64 = 0
+        for key in [n.title.lower(), base_name(n.id).lower()] {
+            if key.len() >= 3 && haystack.contains(key) {
+                score += key.len()
+            }
+        }
+        for t in n.tags {
+            if t.len() >= 3 && haystack.contains(t.lower()) {
+                score += 1
+            }
+        }
+        if score > 0 {
+            scored.push((score, n.clone()))
+        }
+    }
+    scored.sort_by { a, b => b.0.cmp(a.0) }
+    let out: Vec<Note> = []
+    for s in scored {
+        if out.len() < max {
+            out.push(s.1.clone())
+        }
+    }
+    out
+}
+
+// --- what the model answers ---------------------------------------------------------
+
+priv fn text_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) {
+        if x.as_str() is .Some(s) {
+            return s.clone()
+        }
+    }
+    ""
+}
+
+priv fn texts_of(v: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(key) is .Some(items) {
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(x) {
+                if x.as_str() is .Some(s) {
+                    if !s.trim().is_empty() {
+                        out.push(s.trim())
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The JSON in a ```brain block, or else the first JSON object in the text.
+priv fn json_part(text: str) -> str {
+    if paraclet.util.find(text, "```brain", 0) is .Some(a) {
+        let from = a + 8
+        let end = paraclet.util.find(text, "```", from) ?? text.len()
+        return paraclet.util.sub(text, from, end).trim()
+    }
+    // Byte offsets: `{` and `}` are ASCII, so they sit on character boundaries.
+    let .Some(open) = paraclet.util.find(text, "{", 0) else { return "" }
+    let last: u64 = 0
+    let k: u64 = 0
+    for b in std.bytes.of_str(text) {
+        if b == 0x7d {
+            last = k
+        }
+        k += 1
+    }
+    if last <= open {
+        return ""
+    }
+    paraclet.util.sub(text, open, last + 1)
+}
+
+/// Reads a learning or introspection answer. Whatever can't be read is
+/// left out; `ok` says whether there was a block at all.
+pub fn parse_thinking(text: str) -> Thinking {
+    let t = Thinking {}
+    let part = json_part(text)
+    if part.is_empty() {
+        t.summary = paraclet.util.clip(text.trim(), 2000)
+        return t
+    }
+    let parsed = try std.json.Value.parse(part)
+    let .Ok(v) = parsed else {
+        t.summary = paraclet.util.clip(text.trim(), 2000)
+        return t
+    }
+    t.ok = true
+    t.summary = paraclet.util.clip(text_of(v, "summary").trim(), 4000)
+    if v.get_view("notes") is .Some(items) {
+        for i in 0..items.len() {
+            if t.notes.len() >= MAX_EDITS {
+                break
+            }
+            if items.at_view(i) is .Some(item) {
+                let path = text_of(item, "path")
+                let body = text_of(item, "body")
+                if !path.trim().is_empty() && !body.trim().is_empty() {
+                    t.notes.push(NoteEdit { path, title: text_of(item, "title").trim(), kind: text_of(item, "kind").trim().lower(), tags: texts_of(item, "tags"), body: paraclet.util.clip(body, MAX_BODY) })
+                }
+            }
+        }
+    }
+    if v.get_view("hypotheses") is .Some(items) {
+        for i in 0..items.len() {
+            if t.hypotheses.len() >= 10 {
+                break
+            }
+            if items.at_view(i) is .Some(item) {
+                let title = text_of(item, "title").trim()
+                if !title.is_empty() {
+                    t.hypotheses.push(Hypothesis { title: paraclet.util.clip(title, 200), target: paraclet.util.clip(text_of(item, "target").trim(), 200), rationale: paraclet.util.clip(text_of(item, "rationale").trim(), 2000), steps: texts_of(item, "steps"), links: texts_of(item, "links") })
+                }
+            }
+        }
+    }
+    t
+}

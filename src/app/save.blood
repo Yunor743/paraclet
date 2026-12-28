@@ -75,6 +75,7 @@ pub struct Replay {
     timeline: Vec<paraclet.focus.Entry> = []
     log: Vec<LogLine> = []
     analyses: Vec<Analysis> = []
+    thoughts: Vec<Thought> = []
     /// Time of the latest event.
     last_ms: i64 = 0
 }
@@ -152,7 +153,11 @@ pub fn encode_engagement(e: EngagementState) -> str {
         for n in f.notes {
             notes.push("{\"at_ms\":${n.at_ms},\"text\":${js(n.text)}}")
         }
-        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis},\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"verdict_ms\":${f.verdict_ms},\"severity_locked\":${if f.severity_locked { "true" } else { "false" }},\"notes\":[${std.text.join(notes, ",")}]}")
+        let links = []
+        for l in f.links {
+            links.push(js(l))
+        }
+        o.push_str("{\"links\":[${std.text.join(links, ",")}],\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis},\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"verdict_ms\":${f.verdict_ms},\"severity_locked\":${if f.severity_locked { "true" } else { "false" }},\"notes\":[${std.text.join(notes, ",")}]}")
     }
     o.push_str("]}}\n")
     o.to_str() ?? ""
@@ -188,6 +193,16 @@ pub fn parse_engagement(text: str) -> EngagementState fails { SaveError } {
                         verdict_ms: i64_of(f, "verdict_ms"),
                         severity_locked: bool_of(f, "severity_locked"),
                     })
+                    if f.get_view("links") is .Some(ls) {
+                        let last = e.findings.findings.len() - 1
+                        for k in 0..ls.len() {
+                            if ls.at_view(k) is .Some(l) {
+                                if l.as_str() is .Some(s) {
+                                    e.findings.findings[last].links.push(s.clone())
+                                }
+                            }
+                        }
+                    }
                     if f.get_view("notes") is .Some(ns) {
                         let last = e.findings.findings.len() - 1
                         for k in 0..ns.len() {
@@ -343,6 +358,24 @@ pub fn replay_events(text: str, run: u64) -> Replay {
             let at = i64_of(v, "at_ms")
             close_stay(mut r, at)
             r.last_ms = std.num.max(r.last_ms, at)
+        } else if kind == "thought" {
+            let t = Thought { id: u64_of(v, "id"), kind: text_of(v, "kind"), run, at_ms: i64_of(v, "at_ms"), reason: text_of(v, "reason"), status: text_of(v, "status"), summary: text_of(v, "summary"), error: text_of(v, "error") }
+            if v.get_view("notes") is .Some(ns) {
+                for k in 0..ns.len() {
+                    if ns.at_view(k) is .Some(n) {
+                        t.notes.push(n.as_str() ?? "")
+                    }
+                }
+            }
+            if v.get_view("hypotheses") is .Some(hs) {
+                for k in 0..hs.len() {
+                    if hs.at_view(k) is .Some(h) {
+                        t.hypotheses.push(h.as_u64() ?? 0)
+                    }
+                }
+            }
+            r.last_ms = std.num.max(r.last_ms, t.at_ms)
+            r.thoughts.push(t)
         }
     }
     r
@@ -498,7 +531,7 @@ pub fn App.record(mut a: App, move line: str) {
     }
 }
 
-priv fn App.store_warn(mut a: App, what: str) needs { std.sys.Stdio } {
+pub fn App.store_warn(mut a: App, what: str) needs { std.sys.Stdio } {
     if !a.store_failed {
         std.sys.Stdio.eprintln("paraclet: warning: cannot write $what, progress is not being saved")
     }
@@ -627,6 +660,24 @@ pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, 
     for i in first..all.len() {
         a.analyses.push(all[i].clone())
     }
+    // The brain: the vault, and the thoughts of every run. The last thought
+    // of each kind sets when the next one is due.
+    let thoughts: Vec<Thought> = []
+    for r in replays {
+        for t in r.thoughts {
+            thoughts.push(t.clone())
+            if t.id >= a.next_id {
+                a.next_id = t.id + 1
+            }
+        }
+    }
+    let tfirst = if thoughts.len() > 50 { thoughts.len() - 50 } else { 0 }
+    for i in tfirst..thoughts.len() {
+        a.thoughts.push(thoughts[i].clone())
+    }
+    if a.cfg.brain.enabled {
+        a.load_brain()
+    }
     let n = runs.len()
     let continuing = n > 0 && server.same(runs[n - 1].server)
     if continuing {
@@ -679,6 +730,22 @@ pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, 
         }
     }
     a.write_engagement()
+    for t in a.thoughts {
+        if t.kind == "learn" {
+            a.last_learn_ms = t.at_ms
+        } else if t.kind == "introspect" {
+            a.last_introspect_ms = t.at_ms
+        }
+    }
+    // What was already learned and thought about is not done again on
+    // resume: only what changes from now on counts.
+    if a.last_learn_ms > 0 {
+        a.learned_mark = a.learn_mark()
+    }
+    if a.last_introspect_ms > 0 {
+        a.introspected_mark = a.introspect_mark()
+    }
+    a.last_activity_ms = now
     a.dirty = true
     let what = if continuing { "resuming run ${a.run.id}" } else if n > 0 { "run ${a.run.id} starts (tmux was restarted)" } else { "new engagement" }
     a.info("$dir: $what, ${a.findings.findings.len()} finding(s), ${a.analyses.len()} analysis(es) so far")

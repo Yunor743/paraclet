@@ -89,6 +89,9 @@ pub struct Input {
     history: Vec<AnalysisView> = []
     findings: Vec<FindingView> = []
     earlier: Vec<EarlierRun> = []
+    /// The brain: the vault's index, and the notes about what is on screen.
+    brain_index: str = ""
+    brain_notes: Vec<EarlierRun> = []
 }
 
 pub struct Built {
@@ -307,23 +310,37 @@ pub fn build(input: Input, token_budget: u64) -> Built {
         }
     }
 
-    // Budget split: each section has its share. What a section leaves unused goes
-    // to the focus first, then the engagement, the analyses and the other panes.
-    let sections: Vec<str> = [engagement, focus, timeline, others, history, known, earlier]
-    let shares: Vec<u64> = if input.earlier.is_empty() { [18, 40, 8, 14, 12, 8, 0] } else { [16, 36, 7, 12, 11, 8, 10] }
+    // 8. The brain: only when it holds notes.
+    let brain = ""
+    if !input.brain_index.is_empty() {
+        brain.push("\n# 8. Your notes (your brain: the vault you keep on this engagement)\n## Index\n${input.brain_index}")
+        for n in input.brain_notes {
+            brain.push("## ${n.title}\n${n.text.trim()}\n\n")
+        }
+    }
+
+    // Budget split: each section has its share, out of the shares of the
+    // sections present. What a section leaves unused goes to the focus
+    // first, then the engagement, the analyses and the other panes.
+    let sections: Vec<str> = [engagement, focus, timeline, others, history, known, earlier, brain]
+    let shares: Vec<u64> = [18, 40, 8, 14, 12, 8, if input.earlier.is_empty() { 0 } else { 10 }, if input.brain_index.is_empty() { 0 } else { 10 }]
+    let total: u64 = 0
+    for s in shares {
+        total += s
+    }
     let header_len = header.char_count()
     let avail = if budget > header_len { budget - header_len } else { 0 }
     let spare: u64 = 0
     let quotas: Vec<u64> = []
     for i in 0..sections.len() {
-        let quota = avail * shares[i] / 100
+        let quota = avail * shares[i] / total
         let len = sections[i].char_count()
         if len < quota {
             spare += quota - len
         }
         quotas.push(quota)
     }
-    for idx in [1u64, 0, 4, 6, 3, 5] {
+    for idx in [1u64, 0, 4, 6, 7, 3, 5] {
         let len = sections[idx].char_count()
         let need = if len > quotas[idx] { len - quotas[idx] } else { 0 }
         let give = std.num.min(need, spare)

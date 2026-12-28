@@ -46,6 +46,23 @@ pub struct App {
     recap_queue: Vec<u64> = []
     recap_job: u64 = 0
     recap_run: u64 = 0
+    /// The brain (see brain.blood): the vault, and the thoughts that feed it.
+    brain: Vec<paraclet.brain.Note> = []
+    brain_rev: u64 = 0
+    thoughts: Vec<Thought> = []
+    thought_job: u64 = 0
+    last_learn_ms: i64 = 0
+    last_introspect_ms: i64 = 0
+    learned_mark: str = ""
+    introspected_mark: str = ""
+    /// Last sign of the human (a command, a focus change, the web UI).
+    last_activity_ms: i64 = 0
+    /// "Think now" from the web UI.
+    think_asked: bool = false
+    /// Last failed model call: the background work waits a while.
+    last_error_ms: i64 = 0
+    /// Brain revision last handed to the web server.
+    published_brain: u64 = 0
 }
 
 /// Monotonic clock in milliseconds.
@@ -294,6 +311,7 @@ pub fn App.on_output(mut a: App, session: str, pane: str, data: Vec<u8>) needs {
     a.panes[idx].last_output_ms = now_wall
     a.engine.on_output(pane, now)
     for f in res.finished {
+        a.last_activity_ms = now_wall
         a.panes[idx].commands.push(CmdRecord {
             cmd: f.cmd.clone(),
             started_ms: f.started_ms,
@@ -347,6 +365,7 @@ pub fn App.poll_focus(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sy
                 return
             }
             if a.timeline.update(clients[i], wall_ms()) {
+                a.last_activity_ms = wall_ms()
                 a.dirty = true
                 if a.timeline.current() is .Some(e) {
                     let stay = e.clone()
@@ -540,6 +559,23 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
         let r = a.earlier[i].clone()
         let text = if !r.recap.is_empty() { r.recap.clone() } else if !r.digest.is_empty() { r.digest.clone() } else { "(nothing recorded)" }
         input.earlier.push(paraclet.context.EarlierRun { title: "Run ${r.id}, ${date_time(r.started_ms, a.tz_offset)}", text: a.redactor.mask_known(text) })
+    }
+    // The brain: its index, and the notes about what is on screen now.
+    if !a.brain.is_empty() {
+        input.brain_index = paraclet.brain.index_text(a.brain, 60)
+        let haystack = ""
+        if input.focus is .Some(f) {
+            haystack.push("${f.screen} ${f.path} ${f.command}")
+            for c in f.commands {
+                haystack.push(" ${c.cmd} ${c.output}")
+            }
+        }
+        for f in input.findings {
+            haystack.push(" ${f.title} ${f.target}")
+        }
+        for n in paraclet.brain.relevant(a.brain, haystack.lower(), 4) {
+            input.brain_notes.push(paraclet.context.EarlierRun { title: "[[${n.id}]] ${n.title}", text: paraclet.util.clip(n.body, 1500) })
+        }
     }
     input
 }
@@ -764,6 +800,7 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
             a.finish_printer()
             a.busy = false
             a.errors += 1
+            a.last_error_ms = wall_ms()
             if a.analysis_index(id) is .Some(i) {
                 a.analyses[i].status = "error"
                 a.analyses[i].error = error.clone()
@@ -846,6 +883,7 @@ pub fn App.retry_due(a: App, now: u64) -> bool {
 /// What the pentester did in the web UI: a verdict or a note on a finding.
 pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys.Clock } {
     let now = wall_ms()
+    a.last_activity_ms = now
     match action {
         .Verdict { id, verdict, comment } => {
             let title = ""
@@ -878,6 +916,10 @@ pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys
                     }
                 }
             }
+        },
+        .Think => {
+            a.think_asked = true
+            a.push_log("Introspection asked: Paraclet thinks it over as soon as the model is free.", false)
         },
         _ => {},
     }

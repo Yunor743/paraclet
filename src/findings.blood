@@ -228,6 +228,9 @@ pub struct Finding {
     verdict_ms: i64 = 0
     /// The pentester set the severity: the model no longer changes it.
     severity_locked: bool = false
+    /// What a hypothesis rests on: brain notes (`hosts/10.10.11.42`) and
+    /// findings (`F3`).
+    links: Vec<str> = []
     /// The pentester's notes on this finding (markdown), oldest first.
     notes: Vec<Note> = []
 }

@@ -1,5 +1,9 @@
 namespace paraclet.web
 
+priv fn route(r: Request, bind: str, port: u64, rev: u64, json: str) -> (Response, WebAction) {
+    route_full(r, bind, port, rev, json, 7, "{\"rev\":7,\"notes\":[]}")
+}
+
 priv fn req(method: str, path: str, host: str, extra: str) -> Request {
     let raw = "$method $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: test\r\n$extra\r\n"
     parse_request(raw) ?? Request { method: "", path: "", query: "", headers: [] }
@@ -182,4 +186,15 @@ test "a taken port moves the web UI to the next free one" {
         }
         assert refused
     }
+}
+
+test "the brain is served apart, and thinking is asked with a POST" {
+    let (brain, _) = route(req("GET", "/api/brain", "127.0.0.1:6660", ""), "127.0.0.1", 6660, 1, "{}")
+    assert brain.status == 200 && std.text.from_utf8_lossy(brain.body) == "{\"rev\":7,\"notes\":[]}"
+    let (same, _) = route(req("GET", "/api/brain?since=7", "127.0.0.1:6660", ""), "127.0.0.1", 6660, 1, "{}")
+    assert std.text.from_utf8_lossy(same.body) == "{\"rev\":7,\"unchanged\":true}"
+    let (think, t) = route(req("POST", "/api/think", "127.0.0.1:6660", "X-Paraclet: think\r\n"), "127.0.0.1", 6660, 1, "{}")
+    assert think.status == 202 && t is .Think
+    let (bare, b) = route(req("POST", "/api/think", "127.0.0.1:6660", ""), "127.0.0.1", 6660, 1, "{}")
+    assert bare.status == 403 && b is .Nothing
 }

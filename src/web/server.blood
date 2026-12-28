@@ -22,6 +22,9 @@ pub struct WebState {
     analyze_requests: u64 = 0
     /// What the pentester did in the UI, waiting for the main loop.
     actions: Vec<WebAction> = []
+    /// The brain's notes, apart: bigger, and changing far less often.
+    brain_rev: u64 = 0
+    brain_json: str = "{\"rev\":0,\"notes\":[]}"
 }
 
 /// What a request asks the main loop to do.
@@ -34,6 +37,8 @@ pub enum WebAction {
     Note { id: u64, text: str }
     /// Sets a finding's severity; the model no longer changes it.
     Severity { id: u64, severity: str }
+    /// "Think now": an introspection as soon as the model is free.
+    Think
 }
 
 pub struct Request {
@@ -223,8 +228,9 @@ priv fn finding_route(r: Request) -> (Response, WebAction) {
     (Response.json(202, "Accepted", "{\"ok\":true}"), .Note { id, text })
 }
 
-/// Response to a request, and what it asks the main loop to do.
-pub fn route(r: Request, bind: str, port: u64, rev: u64, json: str) -> (Response, WebAction) {
+/// Response to a request (the brain's notes are served apart), and what it
+/// asks the main loop to do.
+pub fn route_full(r: Request, bind: str, port: u64, rev: u64, json: str, brain_rev: u64, brain_json: str) -> (Response, WebAction) {
     let host = r.header("host") ?? ""
     if !host_allowed(host, bind, port) {
         return (Response.text(421, "Misdirected Request", "host not allowed\n"), .Nothing)
@@ -241,8 +247,25 @@ pub fn route(r: Request, bind: str, port: u64, rev: u64, json: str) -> (Response
     if r.path.starts_with("/api/findings/") {
         return finding_route(r)
     }
+    if r.path == "/api/think" {
+        if r.method != "POST" {
+            return (Response.text(405, "Method Not Allowed", "POST expected\n"), .Nothing)
+        }
+        if (r.header("x-paraclet") ?? "").is_empty() {
+            return (Response.text(403, "Forbidden", "missing X-Paraclet header\n"), .Nothing)
+        }
+        return (Response.json(202, "Accepted", "{\"ok\":true}"), .Think)
+    }
     if r.method != "GET" && r.method != "HEAD" {
         return (Response.text(405, "Method Not Allowed", "read-only\n"), .Nothing)
+    }
+    if r.path == "/api/brain" {
+        if r.param("since") is .Some(s) {
+            if (std.num.parse_u64(s) ?? 0) == brain_rev && brain_rev > 0 {
+                return (Response.json(200, "OK", "{\"rev\":$brain_rev,\"unchanged\":true}"), .Nothing)
+            }
+        }
+        return (Response.json(200, "OK", brain_json), .Nothing)
     }
     if r.path == "/api/state" {
         if r.param("since") is .Some(s) {
@@ -348,7 +371,8 @@ priv fn answer(move client: std.os.Fd, bind: str, port: u64, state: view std.syn
     let resp = match parse_request(raw) {
         .Some(req) => {
             let (rev, json) = std.sync.Shared.with_mutex(state) { mut s => (s.rev, s.json.clone()) }
-            let (r, action) = route(req, bind, port, rev, json)
+            let brain = if req.path == "/api/brain" { std.sync.Shared.with_mutex(state) { mut s => (s.brain_rev, s.brain_json.clone()) } } else { (0u64, "") }
+            let (r, action) = route_full(req, bind, port, rev, json, brain.0, brain.1)
             match action {
                 .Nothing => {},
                 .Analyze => std.sync.Shared.with_mutex(state) { mut s => { s.analyze_requests += 1 } },

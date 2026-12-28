@@ -1,0 +1,520 @@
+/// The brain at work: Paraclet's vault (see src/brain.blood) and the two
+/// heavier jobs that feed it, run in the background when the load allows.
+///
+/// - learning: the model rereads what happened since last time and updates
+///   its notes (hosts, services, accounts, lessons) and their links;
+/// - introspection: the model rereads everything and proposes attack paths,
+///   which become findings of severity "hypothesis".
+///
+/// Each one is a "thought", recorded in the run's journal and written as a
+/// journal note in the vault.
+namespace paraclet.app
+
+/// One learning or introspection.
+pub struct Thought {
+    id: u64
+    /// "learn" or "introspect".
+    kind: str
+    run: u64 = 0
+    at_ms: i64 = 0
+    /// Why it ran: "idle", "scheduled" or "asked".
+    reason: str = ""
+    /// "thinking", "done", "nothing" or "error".
+    status: str = "thinking"
+    summary: str = ""
+    /// Notes written, by id.
+    notes: Vec<str> = []
+    /// Findings created from its hypotheses.
+    hypotheses: Vec<u64> = []
+    error: str = ""
+}
+
+pub fn thought_event(t: Thought) -> str {
+    let notes = []
+    for n in t.notes {
+        notes.push(js(n))
+    }
+    let hyps = []
+    for h in t.hypotheses {
+        hyps.push("$h")
+    }
+    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"error\":${js(t.error)}}\n"
+}
+
+/// The brain is on: enabled, and there is an engagement folder to keep it.
+pub fn App.brain_on(a: App) -> bool {
+    a.cfg.brain.enabled && a.opts.mode == Mode.Attach && !a.opts.save.is_empty() && a.run.id > 0
+}
+
+priv fn App.brain_dir(a: App) -> str {
+    "${a.opts.save}/brain"
+}
+
+// --- the vault on disk ----------------------------------------------------------------
+
+priv fn load_notes(root: str, rel: str, depth: u64, mut out: Vec<paraclet.brain.Note>) needs { std.sys.Fs } {
+    let dir = if rel.is_empty() { root.clone() } else { "$root/$rel" }
+    let entries = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        if e.name.starts_with(".") {
+            continue
+        }
+        let child = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+        if e.kind == std.sys.FileKind.Dir && depth < 3 {
+            load_notes(root, child, depth + 1, mut out)
+        } else if e.kind == std.sys.FileKind.File && e.name.ends_with(".md") {
+            let text = std.sys.Fs.read_text("$root/$child") ?? ""
+            out.push(paraclet.brain.parse_note(paraclet.util.sub(child, 0, child.len() - 3), text))
+        }
+    }
+}
+
+/// Reads the vault back from the engagement folder.
+pub fn App.load_brain(mut a: App) needs { std.sys.Fs } {
+    let notes: Vec<paraclet.brain.Note> = []
+    load_notes(a.brain_dir(), "", 1, mut notes)
+    notes.sort_by { x, y => x.id.cmp(y.id) }
+    a.brain = notes
+    a.brain_rev += 1
+}
+
+/// Writes one note the model asked for. Its text is redacted like
+/// everything else that reaches the disk. Returns its id when written.
+pub fn App.write_note(mut a: App, e: paraclet.brain.NoteEdit, now_ms: i64) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(id) = paraclet.brain.safe_path(e.path) else { return .None }
+    let body = a.redactor.mask_known(a.redactor.redact(e.body))
+    let note = paraclet.brain.Note { id: id.clone(), title: paraclet.brain.base_name(id), body }
+    for old in a.brain {
+        if old.id == id {
+            note.title = old.title.clone()
+            note.kind = old.kind.clone()
+            note.tags = old.tags.clone()
+        }
+    }
+    if !e.title.is_empty() {
+        note.title = a.redactor.mask_known(e.title)
+    }
+    if !e.kind.is_empty() {
+        note.kind = paraclet.brain.slug(e.kind)
+    }
+    if !e.tags.is_empty() {
+        note.tags = e.tags.clone()
+    }
+    note.updated = date_time(now_ms, a.tz_offset)
+    note.links = paraclet.brain.links_in(note.body)
+    let path = "${a.brain_dir()}/$id.md"
+    let parent = std.path.parent(path) ?? a.brain_dir()
+    let written = try {
+        std.sys.Fs.make_dir_all(parent)?
+        write_private(path, paraclet.brain.render_note(note))?
+    }
+    if written is .Err(_) {
+        a.store_warn(path)
+        return .None
+    }
+    let kept: Vec<paraclet.brain.Note> = []
+    for old in a.brain {
+        if old.id != id {
+            kept.push(old.clone())
+        }
+    }
+    kept.push(note)
+    kept.sort_by { x, y => x.id.cmp(y.id) }
+    a.brain = kept
+    a.brain_rev += 1
+    .Some(id)
+}
+
+// --- when to think ------------------------------------------------------------------------
+
+/// 1-minute load per CPU, or 0 when /proc can't tell.
+priv fn load_per_cpu() -> f64 needs { std.sys.Fs } {
+    let avg = std.sys.Fs.read_text("/proc/loadavg") ?? ""
+    let first = avg.split(" ")
+    if first.is_empty() {
+        return 0.0
+    }
+    let load = std.num.parse_f64(first[0]) ?? 0.0
+    let cpus: u64 = 0
+    for line in (std.sys.Fs.read_text("/proc/cpuinfo") ?? "").lines() {
+        if line.starts_with("processor") {
+            cpus += 1
+        }
+    }
+    load / std.num.max(cpus, 1).to_f64()
+}
+
+// The marks below only count knowledge: findings, verdicts, notes, the
+// phase, the text of the notes. Never a counter that every thought moves
+// on (ids, journal notes), or a learning would always find something new
+// and the two jobs would set each other off.
+
+priv fn App.findings_mark(a: App) -> str {
+    let seen: u64 = 0
+    let sev: u64 = 0
+    let notes: u64 = 0
+    let verdicts: i64 = 0
+    for f in a.findings.findings {
+        seen += f.seen
+        sev += f.severity.rank()
+        notes += f.notes.len()
+        verdicts += f.verdict_ms
+    }
+    let phase = match a.phase {
+        .Some(p) => p.label(),
+        .None => "",
+    }
+    "${a.findings.findings.len()}|$seen|$sev|$notes|$verdicts|$phase"
+}
+
+priv fn App.done_analyses(a: App) -> u64 {
+    let done: u64 = 0
+    for an in a.analyses {
+        if an.status == "done" {
+            done += 1
+        }
+    }
+    done
+}
+
+/// Changes when there is something new to learn from.
+pub fn App.learn_mark(a: App) -> str {
+    let cmds: i64 = 0
+    for p in a.panes {
+        if !p.commands.is_empty() {
+            cmds += p.commands[p.commands.len() - 1].ended_ms
+        }
+    }
+    let recaps: u64 = 0
+    for r in a.earlier {
+        recaps += r.recap.len()
+    }
+    "${a.done_analyses()}|${a.findings_mark()}|$cmds|$recaps"
+}
+
+/// Changes when there is something new to think about.
+pub fn App.introspect_mark(a: App) -> str {
+    let vault: u64 = 0
+    for n in a.brain {
+        if n.kind != "journal" {
+            vault += n.body.len()
+        }
+    }
+    "${a.done_analyses()}|${a.findings_mark()}|$vault"
+}
+
+/// Starts a learning or an introspection when it is due and the load allows
+/// it. Called on every turn of the main loop: cheap when nothing is due.
+pub fn App.brain_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Fs, std.sys.Clock } {
+    if !a.brain_on() || a.thought_job != 0 {
+        return
+    }
+    let now = wall_ms()
+    let asked = a.think_asked
+    if asked && a.opts.dry_run {
+        a.think_asked = false
+        a.push_log("Dry run: Paraclet does not think in the background.", false)
+        return
+    }
+    if a.opts.dry_run {
+        return
+    }
+    if !a.cfg.brain.parallel && a.busy {
+        return
+    }
+    if asked {
+        a.think_asked = false
+        a.fire_thought("introspect", "asked", jobs)
+        return
+    }
+    if a.cfg.brain.mode == "off" {
+        return
+    }
+    // Back off for a while after a failed call: the service is not well.
+    if a.last_error_ms > 0 && now - a.last_error_ms < 300_000 {
+        return
+    }
+    let idle_ms = (a.cfg.brain.idle_minutes * 60_000.0).to_i64()
+    if a.cfg.brain.mode == "idle" && now - a.last_activity_ms < idle_ms {
+        return
+    }
+    // Checked last: it reads /proc.
+    let learn_ms = (a.cfg.brain.learn_every_minutes * 60_000.0).to_i64()
+    let think_ms = (a.cfg.brain.introspect_every_minutes * 60_000.0).to_i64()
+    let learn_due = a.learn_mark() != a.learned_mark && now - a.last_learn_ms >= learn_ms
+    let think_due = (!a.findings.findings.is_empty() || !a.brain.is_empty()) && a.introspect_mark() != a.introspected_mark && now - a.last_introspect_ms >= think_ms
+    if !learn_due && !think_due {
+        return
+    }
+    if a.cfg.brain.max_load > 0.0 && load_per_cpu() > a.cfg.brain.max_load {
+        return
+    }
+    let reason = a.cfg.brain.mode.clone()
+    if learn_due {
+        a.fire_thought("learn", reason, jobs)
+    } else {
+        a.fire_thought("introspect", reason, jobs)
+    }
+}
+
+/// Sends a learning or an introspection to the background worker.
+pub fn App.fire_thought(mut a: App, kind: str, reason: str, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Clock } {
+    let learn = kind == "learn"
+    let system = if learn { paraclet.llm.LEARN_SYSTEM_PROMPT } else { paraclet.llm.INTROSPECT_SYSTEM_PROMPT }
+    let message = if learn { a.learn_message() } else { a.introspect_message() }
+    let model = if a.cfg.brain.model.is_empty() { a.cfg.llm.model.clone() } else { a.cfg.brain.model.clone() }
+    let id = a.next_id
+    a.next_id += 1
+    let job = paraclet.llm.Job {
+        id,
+        call: a.call_for(model, [paraclet.llm.Msg.system(system), paraclet.llm.Msg.user(message)], false, a.cfg.brain.max_tokens),
+        max_retries: a.cfg.llm.max_retries,
+        retry_initial_ms: a.cfg.llm.retry_initial_ms,
+    }
+    if jobs.send(job) is .Err(_) {
+        return
+    }
+    a.thought_job = id
+    if !a.cfg.brain.parallel {
+        a.busy = true
+    }
+    a.thoughts.push(Thought { id, kind: kind.clone(), run: a.run.id, at_ms: wall_ms(), reason: reason.clone() })
+    a.dirty = true
+}
+
+// --- what the model gets ---------------------------------------------------------------
+
+priv fn App.findings_text(mut a: App, evidence: bool) -> str {
+    let out = ""
+    for f in a.findings.findings.clone() {
+        let target = if f.target.is_empty() { "" } else { " · ${f.target}" }
+        let verdict = if f.verdict == paraclet.findings.FALSE_POSITIVE {
+            " (FALSE POSITIVE according to the human: ${f.verdict_comment})"
+        } else if f.verdict == paraclet.findings.TRUE_POSITIVE {
+            " (confirmed by the human: ${f.verdict_comment})"
+        } else {
+            ""
+        }
+        out.push("- [[F${f.id}]] [${f.severity.label()}] ${f.title}$target$verdict\n")
+        if evidence && !f.evidence.is_empty() {
+            out.push("    evidence: ${paraclet.util.clip(f.evidence.replace("\n", " "), 400)}\n")
+        }
+        if evidence && !f.action.is_empty() {
+            out.push("    next: ${paraclet.util.clip(f.action.replace("\n", " "), 300)}\n")
+        }
+        for n in f.notes {
+            out.push("    human note: ${paraclet.util.clip(a.redactor.redact(n.text), 600).replace("\n", "\n      ")}\n")
+        }
+    }
+    if out.is_empty() { "(none)\n" } else { out }
+}
+
+priv fn App.earlier_text(a: App) -> str {
+    let out = ""
+    for r in a.earlier {
+        let text = if !r.recap.is_empty() { r.recap.clone() } else { r.digest.clone() }
+        out.push("## Run ${r.id}, ${date_time(r.started_ms, a.tz_offset)}\n${text.trim()}\n\n")
+    }
+    if out.is_empty() { "(none)\n" } else { out }
+}
+
+priv fn App.vault_text(a: App, budget: u64, haystack: str) -> str {
+    if a.brain.is_empty() {
+        return "(your vault is empty: start it)\n"
+    }
+    let out = "## Index\n${paraclet.brain.index_text(a.brain, 200)}\n## Notes\n"
+    // The index note first, then the notes about what is going on, then the rest.
+    let order: Vec<paraclet.brain.Note> = []
+    for n in a.brain {
+        if n.id == "index" {
+            order.push(n.clone())
+        }
+    }
+    for n in paraclet.brain.relevant(a.brain, haystack, 1000) {
+        order.push(n.clone())
+    }
+    for n in a.brain {
+        if n.kind != "journal" && n.id != "index" {
+            order.push(n.clone())
+        }
+    }
+    let seen: Vec<str> = []
+    for n in order {
+        if seen.contains(n.id) {
+            continue
+        }
+        seen.push(n.id.clone())
+        let block = "### [[${n.id}]] ${n.title} (${n.kind}${if n.tags.is_empty() { "" } else { ", tags: ${std.text.join(n.tags, ", ")}" }})\n${n.body.trim()}\n\n"
+        if out.len() + block.len() > budget {
+            out.push("(more notes in the index)\n")
+            break
+        }
+        out.push(block)
+    }
+    out
+}
+
+/// What a learning gets: the vault, and what happened since last time.
+pub fn App.learn_message(mut a: App) -> str {
+    let since = a.last_learn_ms
+    let analyses = ""
+    let n: u64 = 0
+    for an in a.analyses {
+        if an.status == "done" && an.at_ms > since && !an.advice.trim().is_empty() {
+            analyses.push("## ${date_time(an.at_ms, a.tz_offset)} [${an.trigger} ${an.label}]\n${paraclet.util.clip(an.advice.trim(), 1200)}\n\n")
+            n += 1
+        }
+    }
+    let commands: Vec<(i64, str)> = []
+    for p in a.panes.clone() {
+        for c in p.commands {
+            if c.ended_ms > since {
+                let code = match c.exit_code {
+                    .Some(e) => "exit $e",
+                    .None => "exit ?",
+                }
+                commands.push((c.ended_ms, "- `${paraclet.util.clip(a.redactor.redact(c.cmd).replace("`", "'"), 200)}` ($code) in ${p.meta.label()} `${a.redactor.redact(p.meta.path)}`"))
+            }
+        }
+    }
+    commands.sort_by { x, y => x.0.cmp(y.0) }
+    let typed = ""
+    let first = if commands.len() > 40 { commands.len() - 40 } else { 0 }
+    for i in first..commands.len() {
+        typed.push("${commands[i].1}\n")
+    }
+    let haystack = "$analyses $typed".lower()
+    let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\n# Your vault\n${a.vault_text(24000, haystack)}\n# Since you last learned\n## Your analyses ($n)\n${if analyses.is_empty() { "(none)\n" } else { analyses }}\n## Findings, with the human's verdicts and notes\n${a.findings_text(false)}\n## Commands typed\n${if typed.is_empty() { "(none)\n" } else { typed }}\n## Earlier runs\n${a.earlier_text()}"
+    paraclet.context.truncate_chars(text, 60000)
+}
+
+/// What an introspection gets: everything, the whole vault first.
+pub fn App.introspect_message(mut a: App) -> str {
+    let phase = match a.phase {
+        .Some(p) => p.label(),
+        .None => "unknown",
+    }
+    let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\nPhase according to your analyses: $phase\n\n# Findings, with the human's verdicts and notes\n${a.findings_text(true)}\n# Your vault\n${a.vault_text(40000, "")}\n# Earlier runs\n${a.earlier_text()}"
+    paraclet.context.truncate_chars(text, 80000)
+}
+
+// --- what the model answers ---------------------------------------------------------------
+
+/// A hypothesis becomes a finding of severity "hypothesis", unless the
+/// pentester already ruled it a false positive. Returns its id when new.
+priv fn App.hypothesis_finding(mut a: App, h: paraclet.brain.Hypothesis, thought: u64, now_ms: i64) -> Option<u64> {
+    let steps = std.text.join(h.steps, "\n")
+    let r = paraclet.findings.Reported { title: a.redactor.mask_known(h.title), severity: paraclet.findings.Severity.Hypothesis, target: a.redactor.mask_known(h.target), evidence: a.redactor.mask_known(h.rationale), action: a.redactor.mask_known(steps) }
+    if a.findings.dismissed(r) {
+        return .None
+    }
+    let (fid, is_new) = a.findings.upsert(r, "", thought, now_ms)
+    if !is_new {
+        return .None
+    }
+    for f in mut a.findings.findings {
+        if f.id == fid {
+            f.label = "introspection"
+            f.run = a.run.id
+            f.links = h.links.clone()
+        }
+    }
+    .Some(fid)
+}
+
+/// The answer to a learning or an introspection. Returns false when the
+/// outcome belongs to something else.
+pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let id = match o {
+        .Delta { id, .. } => id,
+        .Done { id, .. } => id,
+        .Skipped { id, .. } => id,
+        .Failed { id, .. } => id,
+    }
+    if a.thought_job == 0 || id != a.thought_job {
+        return false
+    }
+    if o is .Delta { .. } {
+        return true
+    }
+    a.thought_job = 0
+    if !a.cfg.brain.parallel {
+        a.busy = false
+    }
+    let now = wall_ms()
+    let idx = a.thoughts.len() - 1
+    let t = a.thoughts[idx].clone()
+    match o {
+        .Done { text, .. } => {
+            let thinking = paraclet.brain.parse_thinking(text)
+            for e in thinking.notes {
+                if a.write_note(e, now) is .Some(nid) {
+                    t.notes.push(nid)
+                }
+            }
+            if t.kind == "introspect" {
+                for h in thinking.hypotheses {
+                    if a.hypothesis_finding(h, id, now) is .Some(fid) {
+                        t.hypotheses.push(fid)
+                    }
+                }
+            }
+            t.summary = a.redactor.mask_known(thinking.summary)
+            t.status = if !thinking.ok { "error" } else if t.notes.is_empty() && t.hypotheses.is_empty() { "nothing" } else { "done" }
+            if !thinking.ok {
+                t.error = "the answer had no readable brain block"
+            }
+        },
+        .Failed { error, .. } => {
+            t.status = "error"
+            t.error = error.clone()
+            a.last_error_ms = now
+        },
+        _ => {
+            t.status = "nothing"
+        },
+    }
+    // Done or not, it counts: the next one waits for its interval.
+    if t.kind == "learn" {
+        a.last_learn_ms = now
+        a.learned_mark = a.learn_mark()
+    } else {
+        a.last_introspect_ms = now
+        a.introspected_mark = a.introspect_mark()
+    }
+    a.write_journal_note(t, now)
+    a.thoughts[idx] = t.clone()
+    a.record(thought_event(t))
+    if t.kind == "introspect" && !t.hypotheses.is_empty() {
+        a.push_log("Introspection: ${t.hypotheses.len()} new hypothesis(es), see the findings.", false)
+    }
+    a.dirty = true
+    true
+}
+
+/// A journal note in the vault for each thought, linking what it touched.
+priv fn App.write_journal_note(mut a: App, t: Thought, now_ms: i64) needs { std.sys.Fs, std.sys.Stdio } {
+    if t.status == "error" {
+        return
+    }
+    let body = "${if t.summary.is_empty() { "(no summary)" } else { t.summary.clone() }}\n"
+    if !t.notes.is_empty() {
+        body.push("\n## Notes\n")
+        for n in t.notes {
+            body.push("- [[$n]]\n")
+        }
+    }
+    if !t.hypotheses.is_empty() {
+        body.push("\n## Hypotheses\n")
+        for h in t.hypotheses {
+            let title = match a.findings.get(h) {
+                .Some(f) => f.title.clone(),
+                .None => "",
+            }
+            body.push("- [[F$h]] $title\n")
+        }
+    }
+    let stamp = date_time(now_ms, a.tz_offset).replace(" ", "-").replace(":", "")
+    let e = paraclet.brain.NoteEdit { path: "journal/$stamp-${t.kind}-${t.id}", title: "${if t.kind == "learn" { "Learning" } else { "Introspection" }} ${date_time(now_ms, a.tz_offset)}", kind: "journal", body }
+    let _ = a.write_note(e, now_ms)
+}

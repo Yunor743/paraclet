@@ -62,7 +62,11 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
             notes.push("{\"at\":${js(paraclet.app.date_time(n.at_ms, a.tz_offset))},\"text\":${js(n.text)}}")
         }
         o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"rank\":${f.severity.rank()},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(if f.label.is_empty() { a.label_of(f.pane) } else { f.label.clone() })},\"run\":${f.run},\"first\":${js(a.clock(f.first_ms))},\"last\":${js(a.clock(f.last_ms))},\"seen\":${f.seen},\"analysis\":${f.analysis}")
-        o.push_str(",\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"locked\":${jb(f.severity_locked)},\"notes\":[${std.text.join(notes, ",")}]}")
+        let links = []
+        for l in f.links {
+            links.push(js(l))
+        }
+        o.push_str(",\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"locked\":${jb(f.severity_locked)},\"links\":[${std.text.join(links, ",")}],\"notes\":[${std.text.join(notes, ",")}]}")
     }
     o.push_str("]")
 
@@ -115,6 +119,68 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         let secs = (e.duration_ms(now_wall) / 1000).to_u64()
         o.push_str("{\"pane\":${js(e.pane_id)},\"label\":${js(e.label())},\"command\":${js(e.command)},\"at\":${js(a.clock(e.started_ms))},\"secs\":$secs,\"duration\":${js(paraclet.context.fmt_secs(secs))},\"current\":${jb(e.ended_ms == 0)}}")
     }
+    o.push_str("]")
+
+    // Runs of the engagement, earlier ones first, the current one last.
+    o.push_str(",\"runs\":[")
+    let runs: Vec<RunInfo> = a.earlier.clone()
+    if a.run.id > 0 {
+        runs.push(a.run.clone())
+    }
+    for i in 0..runs.len() {
+        let r = runs[i].clone()
+        if i > 0 { o.push_str(",") }
+        let text = if !r.recap.is_empty() { r.recap.clone() } else { r.digest.clone() }
+        o.push_str("{\"id\":${r.id},\"started\":${js(date_time(r.started_ms, a.tz_offset))},\"ended\":${js(if r.ended_ms > 0 { date_time(r.ended_ms, a.tz_offset) } else { "" })},\"current\":${jb(r.id == a.run.id)},\"recap\":${js(text)}}")
+    }
+    o.push_str("]")
+
+    // The brain: its state, and the latest thoughts.
+    let thinking = if a.thought_job == 0 { "" } else { a.thoughts[a.thoughts.len() - 1].kind.clone() }
+    let idle = if a.last_activity_ms > 0 { ((now_wall - a.last_activity_ms) / 1000).to_u64() } else { 0 }
+    o.push_str(",\"brain\":{\"on\":${jb(a.brain_on())},\"mode\":${js(a.cfg.brain.mode)},\"notes\":${a.brain.len()},\"rev\":${a.brain_rev},\"thinking\":${js(thinking)},\"idle_secs\":$idle,\"idle_minutes\":${a.cfg.brain.idle_minutes},\"last_learn\":${js(if a.last_learn_ms > 0 { date_time(a.last_learn_ms, a.tz_offset) } else { "" })},\"last_introspect\":${js(if a.last_introspect_ms > 0 { date_time(a.last_introspect_ms, a.tz_offset) } else { "" })}}")
+    o.push_str(",\"thoughts\":[")
+    let thfirst = if a.thoughts.len() > 30 { a.thoughts.len() - 30 } else { 0 }
+    for i in thfirst..a.thoughts.len() {
+        let t = a.thoughts[i].clone()
+        if i > thfirst { o.push_str(",") }
+        let notes = []
+        for n in t.notes {
+            notes.push(js(n))
+        }
+        let hyps = []
+        for h in t.hypotheses {
+            hyps.push("$h")
+        }
+        o.push_str("{\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at\":${js(date_time(t.at_ms, a.tz_offset))},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"error\":${js(t.error)}}")
+    }
     o.push_str("]}")
     o.to_str() ?? "{}"
+}
+
+/// The brain's notes for the web UI, links already resolved.
+pub fn App.brain_json(a: App) -> str {
+    let o = std.bytes.Bytes.new()
+    o.push_str("{\"rev\":${a.brain_rev},\"notes\":[")
+    for i in 0..a.brain.len() {
+        let n = a.brain[i].clone()
+        if i > 0 { o.push_str(",") }
+        let tags = []
+        for t in n.tags {
+            tags.push(js(t))
+        }
+        let links = []
+        for l in n.links {
+            let (kind, id) = match paraclet.brain.resolve(a.brain, l) {
+                .Note { id } => ("note", id.clone()),
+                .Finding { id } => ("finding", "$id"),
+                .Run { id } => ("run", "$id"),
+                .Missing => ("missing", l.clone()),
+            }
+            links.push("{\"text\":${js(l)},\"kind\":${js(kind)},\"id\":${js(id)}}")
+        }
+        o.push_str("{\"id\":${js(n.id)},\"title\":${js(n.title)},\"kind\":${js(n.kind)},\"tags\":[${std.text.join(tags, ",")}],\"updated\":${js(n.updated)},\"body\":${js(n.body)},\"links\":[${std.text.join(links, ",")}]}")
+    }
+    o.push_str("]}")
+    o.to_str() ?? "{\"rev\":0,\"notes\":[]}"
 }

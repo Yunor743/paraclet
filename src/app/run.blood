@@ -126,6 +126,10 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     let tevents = std.sync.Channel.new<paraclet.tmux.Event>(0)
     let jobs = std.sync.Channel.new<paraclet.llm.Job>(0)
     let outcomes = std.sync.Channel.new<paraclet.llm.Outcome>(0)
+    // The brain's background work has its own worker, so an analysis never
+    // waits behind a learning or an introspection.
+    let bg_jobs = std.sync.Channel.new<paraclet.llm.Job>(0)
+    let bg_outcomes = std.sync.Channel.new<paraclet.llm.Outcome>(0)
     let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState {})
     let stop = std.sync.Atomic.new(false)
     let bind = cfg.web.bind.clone()
@@ -133,14 +137,17 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     scope {
         let collector = fork { paraclet.tmux.run_collector(tmux, read_only, orders, tevents) }
         let worker = fork { paraclet.llm.run_worker(jobs, outcomes, stop) }
+        let thinker = fork { paraclet.llm.run_worker(bg_jobs, bg_outcomes, stop) }
         let web = fork { web_task(listener, bind, port, web_state, stop) }
-        code = main_loop(mut a, orders, tevents, jobs, outcomes, web_state)
+        code = main_loop(mut a, orders, tevents, jobs, outcomes, bg_jobs, bg_outcomes, web_state)
         stop.store(true, std.sync.Ordering.Relaxed)
         let _ = orders.send(paraclet.tmux.Order.Stop)
         jobs.close()
+        bg_jobs.close()
         web.cancel()
         collector.join_ok()
         worker.join_ok()
+        thinker.join_ok()
     }
     match move listener {
         .Some(fd) => std.sys.Net.close_quiet(move fd),
@@ -151,6 +158,8 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     tevents.release()
     jobs.release()
     outcomes.release()
+    bg_jobs.release()
+    bg_outcomes.release()
     release_lock(move lock)
     code
 }
@@ -207,10 +216,20 @@ priv fn App.publish(mut a: App, web_state: view std.sync.Shared<std.sync.Mutex<p
         s.rev = rev
         s.json = json.clone()
     }
+    // The brain's notes only when they changed.
+    if a.brain_rev != a.published_brain {
+        let brain = a.brain_json()
+        let brain_rev = a.brain_rev
+        std.sync.Shared.with_mutex(web_state) { mut s =>
+            s.brain_rev = brain_rev
+            s.brain_json = brain.clone()
+        }
+        a.published_brain = a.brain_rev
+    }
     a.dirty = false
 }
 
-priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
+priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, bg_jobs: std.sync.Channel<paraclet.llm.Job>, bg_outcomes: std.sync.Channel<paraclet.llm.Outcome>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch {
         std.sys.IoError { kind, .. } => {
             std.sys.Stdio.eprintln("paraclet: signals are not available ($kind)")
@@ -228,8 +247,6 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
     let seen_requests: u64 = 0
     let settle_at = start + a.opts.settle_ms
     let code: u8 = 0
-    // The session file: written now, then whenever something worth keeping
-    // changed (at most once a second), and one last time on the way out.
     // The engagement folder: events are appended as they come, and
     // engagement.json is rewritten when something new is known.
     let saving = a.opts.mode == Mode.Attach && a.run.id > 0
@@ -254,6 +271,14 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         loop {
             match outcomes.try_recv() {
                 .Ok(o) => a.on_outcome(o),
+                .Err(_) => break,
+            }
+        }
+        loop {
+            match bg_outcomes.try_recv() {
+                .Ok(o) => {
+                    let _ = a.on_thought(o)
+                },
                 .Err(_) => break,
             }
         }
@@ -324,6 +349,8 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             if !a.busy && a.recap_job == 0 && !a.recap_queue.is_empty() {
                 a.fire_recap(jobs)
             }
+            // Learning and introspection, when they are due and the load allows.
+            a.brain_tick(bg_jobs)
         }
     }
     if saving {
