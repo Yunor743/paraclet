@@ -1,0 +1,26 @@
+[book]
+title = "Paraclet"
+description = "Il se tient derrière toi : un conseiller de pentest qui observe tmux en lecture seule."
+authors = ["Yunor743"]
+language = "fr"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+default-theme = "coal"
+preferred-dark-theme = "coal"
+site-url = "/paraclet/"
+git-repository-url = "https://github.com/Yunor743/paraclet"
+git-repository-icon = "fab-github"
+additional-css = ["theme/paraclet.css"]
+additional-js = ["theme/paraclet.js"]
+no-section-label = true
+
+[output.html.search]
+enable = true
+
+[output.html.print]
+enable = false

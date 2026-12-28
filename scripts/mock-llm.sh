@@ -52,6 +52,8 @@ if [[ "$body" == *'filtres les appels'* ]]; then
   exit 0
 fi
 
+# Accents graves littéraux : ce sont les commandes du conseil, pas des substitutions.
+# shellcheck disable=SC2016
 advice=(
   'CONTEXTE: l'\''humain énumère le service FTP de 10.10.11.42.'
   'HYPOTHÈSE: vsftpd 3.0.3 accepte peut-être la connexion anonyme.'

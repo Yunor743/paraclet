@@ -29,6 +29,12 @@
       };
       paraclet-static = paraclet.override { static = true; };
       release = pkgs.callPackage ./nix/release.nix { inherit paraclet-static; };
+      # Documentation (mdBook), publiée sur GitHub Pages.
+      docs = pkgs.runCommand "paraclet-docs" { nativeBuildInputs = [ pkgs.mdbook ]; } ''
+        cp -r ${./docs} docs
+        chmod -R u+w docs
+        mdbook build docs --dest-dir $out
+      '';
     in
     {
       packages.${system} = {
@@ -37,6 +43,7 @@
           paraclet
           paraclet-static
           release
+          docs
           ;
         default = paraclet;
       };

@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Archive (binaire statique musl)
+        run: |
+          nix build .#release -L
+          mkdir -p dist
+          cp result/* dist/
+          ls -l dist/
+      - name: Version cohérente avec l'étiquette
+        run: |
+          version=$(grep -o 'version: "[^"]*"' package.blood | cut -d'"' -f2)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "package.blood ($version) ≠ $GITHUB_REF_NAME"; exit 1; }
+      - name: Release GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "Paraclet ${GITHUB_REF_NAME#v}" \
+            --notes "Binaire statique pour Linux x86_64 (processeur x86-64-v3). Vérifier avec \`sha256sum -c\`. Nécessite tmux ≥ 3.2 et curl. Avec Nix : \`nix run github:${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}\`."

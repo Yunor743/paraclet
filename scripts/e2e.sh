@@ -78,7 +78,7 @@ for _ in $(seq 50); do
   sleep 0.1
 done
 for _ in $(seq 50); do
-  [[ -n "$(tmux -S "$sock" list-clients -F '#{client_control_mode}' 2>/dev/null | grep 0)" ]] && break
+  tmux -S "$sock" list-clients -F '#{client_control_mode}' 2>/dev/null | grep -q 0 && break
   sleep 0.1
 done
 
@@ -89,7 +89,7 @@ pass "check"
 # 2. Paraclet en veille.
 "$bin" -c "$work/config.toml" -S "$sock" --journal "$work/run.jsonl" >"$work/out.txt" 2>"$work/err.txt" &
 paraclet=$!
-pids+=($paraclet)
+pids+=("$paraclet")
 
 for _ in $(seq 100); do
   curl -sf "http://127.0.0.1:$web_port/api/state" >"$work/state.json" 2>/dev/null && break
@@ -147,13 +147,13 @@ for _ in $(seq 50); do
 done
 kill -0 "$paraclet" 2>/dev/null && fail "Paraclet ne s'arrête pas sur SIGTERM"
 wait "$paraclet" || true
-[[ -z "$(tmux -S "$sock" list-clients -F '#{client_control_mode}' | grep 1)" ]] || fail "client de contrôle resté attaché"
+if tmux -S "$sock" list-clients -F '#{client_control_mode}' | grep -q 1; then fail "client de contrôle resté attaché"; fi
 pass "arrêt propre sur SIGTERM, clients de contrôle détachés"
 
 # Une commande tapée pendant l'observation : ses marques OSC 133 sont vues.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &
 state_pid=$!
-pids+=($state_pid)
+pids+=("$state_pid")
 sleep 0.7
 tmux -S "$sock" send-keys -t recon:0 'id' Enter
 wait "$state_pid" || fail "state"

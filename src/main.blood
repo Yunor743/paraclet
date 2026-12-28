@@ -127,6 +127,10 @@ priv fn color_wanted() -> bool needs { std.sys.Env, std.sys.Stdio } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Signals } {
+    // Un navigateur qui ferme sa connexion, ou une sortie standard redirigée vers un
+    // tube fermé, ne doit pas tuer Paraclet : l'écriture échoue, simplement.
+    // Les processus lancés (tmux, curl) retrouvent le comportement par défaut.
+    std.sys.Process.ignore_sigpipe()
     let args = std.os.args()
     // `paraclet` seul, ou suivi directement d'options : `attach` par défaut.
     let first = if args.is_empty() { "" } else { args[0].clone() }
