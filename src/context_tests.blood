@@ -1,0 +1,74 @@
+namespace paraclet.context
+
+priv fn sample() -> Input {
+    Input {
+        trigger: "command_finished",
+        now: "14:02:00",
+        engagement: "Scope: 10.10.10.5",
+        focus: .Some(FocusView {
+            pane: "%1",
+            session: "recon",
+            window_index: 1,
+            window_name: "nmap",
+            command: "bash",
+            path: "/home/op",
+            screen: "$ nmap -sV 10.10.10.5\n22/tcp open ssh",
+            commands: [CommandView { cmd: "nmap -sV 10.10.10.5", at: "14:01:00", duration_secs: 42, exit_code: .Some(0), output: "22/tcp open ssh" }],
+        }),
+        timeline: [TimelineView { at: "14:00:00", secs: 120, current: true, session: "recon", window_index: 1, window_name: "nmap", pane: "%1", command: "bash", path: "/home/op" }],
+        others: [PaneSummary { pane: "%2", session: "web", window_index: 0, window_name: "ffuf", command: "ffuf", path: "/srv", last_command: "ffuf -u x", last_lines: ["200 /admin"] }],
+        history: [AnalysisView { at: "13:50:00", trigger: "focus_changed", pane: "%1", text: "CONTEXTE: début" }],
+        findings: [FindingView { severity: "moyenne", title: "SSH exposé", target: "10.10.10.5:22" }],
+    }
+}
+
+test "all sections are present" {
+    let b = build(sample(), 6000)
+    for heading in ["# Déclencheur", "# 1. Engagement", "# 2. Terminal regardé", "# 3. Parcours", "# 4. Autres terminaux", "# 5. Tes analyses", "# 6. Constats déjà connus"] {
+        assert b.text.contains(heading)
+    }
+    assert b.text.contains("### `nmap -sV 10.10.10.5` (exit 0, 42s, 14:01:00)")
+    assert b.text.contains("    | 200 /admin")
+    assert b.text.contains("- [moyenne] SSH exposé — 10.10.10.5:22")
+    assert b.text.contains("← actuel")
+}
+
+test "hash ignores times but not content" {
+    let a = build(sample(), 6000)
+    let later = sample()
+    later.now = "18:00:00"
+    later.timeline[0].secs = 999
+    assert build(later, 6000).hash == a.hash
+    let changed = sample()
+    changed.engagement = "Scope: 10.10.10.6"
+    assert build(changed, 6000).hash != a.hash
+}
+
+test "budget is respected" {
+    let big = sample()
+    let screen = ""
+    for i in 0..5000 {
+        screen.push("ligne de sortie numéro $i\n")
+    }
+    big.focus = .Some(FocusView { pane: "%1", screen })
+    let b = build(big, 1000)
+    // 1000 tokens ≈ 4000 caractères, plus les marqueurs de troncature.
+    assert b.text.char_count() < 4400
+    assert b.text.contains("lignes tronquées")
+    assert b.text.contains("ligne de sortie numéro 4999")
+}
+
+test "truncation keeps head and tail" {
+    let t = truncate_chars("a\nb\nc\nd\ne\nf\ng\nh\ni\nj", 10)
+    assert t.starts_with("a\n")
+    assert t.ends_with("j")
+    assert t.contains("tronquées")
+    assert truncate_chars("court", 100) == "court"
+    assert truncate_chars("une seule ligne beaucoup trop longue pour le budget imparti ici", 40).contains("caractères tronqués")
+}
+
+test "durations" {
+    assert fmt_secs(42) == "42s"
+    assert fmt_secs(185) == "3m05s"
+    assert fmt_secs(7620) == "2h07m"
+}
