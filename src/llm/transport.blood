@@ -13,14 +13,14 @@ priv struct Pumped {
 }
 
 /// Un appel unique, sans reprise. `on_delta` reçoit chaque fragment streamé.
-pub fn call_once(c: Call, on_delta: str -> ()) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
+pub fn call_once(c: Call, on_delta: str -> (), should_stop: () -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
     let cmd = std.sys.command(c.curl)
     std.sys.arg(mut cmd, "--config")
     std.sys.arg(mut cmd, "-")
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }) catch {
         std.sys.IoError { kind, .. } => fail LlmError { msg: "impossible de lancer « ${c.curl} » : $kind" },
     }
-    let outcome = try pump(mut child, c, on_delta)
+    let outcome = try pump(mut child, c, on_delta, should_stop)
     let errors = std.bytes.Bytes.new()
     let _ = try child.read_stderr_within(mut errors, 100_000_000)
     let code: u8 = 0
@@ -62,7 +62,7 @@ pub fn call_once(c: Call, on_delta: str -> ()) -> str needs { std.sys.Process, s
     text
 }
 
-priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> ()) -> Pumped needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
+priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> (), should_stop: () -> bool) -> Pumped needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
     child.write_all(std.bytes.of_str(curl_config(c))) catch {
         std.sys.IoError { kind, .. } => fail LlmError { msg: "écriture vers curl impossible : $kind" },
     }
@@ -78,6 +78,9 @@ priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> ()) -> Pumped
         chunk.clear()
         let n = child.read_stdout_within(mut chunk, 250_000_000) catch {
             std.sys.IoError { kind, .. } if kind is .TimedOut => {
+                if should_stop() {
+                    fail LlmError { msg: "appel interrompu" }
+                }
                 if std.sys.Clock.now() - last_data > idle_limit_ns {
                     fail LlmError { msg: "délai dépassé sans réponse du modèle", retryable: true }
                 }
@@ -124,7 +127,7 @@ priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> ()) -> Pumped
 
 /// Appel avec reprises : 429, 5xx et erreurs réseau, backoff exponentiel,
 /// `Retry-After` respecté. Pas de reprise une fois du texte streamé.
-pub fn chat(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> ()) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
+pub fn chat(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> (), should_stop: () -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
     let attempt: u64 = 0
     let delay = std.num.max(retry_initial_ms, 100)
     loop {
@@ -132,11 +135,11 @@ pub fn chat(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> (
         let r = try call_once(c, { d =>
             streamed = true
             on_delta(d)
-        })
+        }, should_stop)
         match r {
             .Ok(text) => return text,
             .Err(e) => {
-                if !e.retryable || streamed || attempt >= max_retries {
+                if !e.retryable || streamed || attempt >= max_retries || should_stop() {
                     fail e
                 }
                 let wait = if e.retry_after_ms > 0 { std.num.min(e.retry_after_ms, 120_000) } else { delay }

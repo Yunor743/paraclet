@@ -73,7 +73,7 @@ test "retries a 429 then streams through curl" {
         scope {
             let server = fork { serve(listener, responses)? }
             let deltas: Vec<str> = []
-            let r = try chat(mock_call(port, true), 2, 100, { d => deltas.push(d.clone()) })
+            let r = try chat(mock_call(port, true), 2, 100, { d => deltas.push(d.clone()) }, { => false })
             let joined = server.join()
             let text = r?
             let seen = joined?
@@ -99,8 +99,8 @@ test "non streamed answer and fatal error" {
         ]
         scope {
             let server = fork { serve(listener, responses)? }
-            let first = try chat(mock_call(port, false), 2, 100, { _ => {} })
-            let r = try chat(mock_call(port, true), 3, 100, { _ => {} })
+            let first = try chat(mock_call(port, false), 2, 100, { _ => {} }, { => false })
+            let r = try chat(mock_call(port, true), 3, 100, { _ => {} }, { => false })
             let joined = server.join()
             let v = parse_gate(first?)?
             assert !v.significant && v.reason == "rien"
@@ -115,7 +115,7 @@ test "non streamed answer and fatal error" {
 test "unreachable server is reported" {
     provide { std.sys.Host } {
         let c = mock_call(1, false)
-        let r = try call_once(c, { _ => {} })
+        let r = try call_once(c, { _ => {} }, { => false })
         assert r is .Err(e) && e.retryable && e.msg.contains("curl")
     }
 }

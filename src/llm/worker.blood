@@ -1,0 +1,46 @@
+/// Tâche qui exécute les appels au modèle, un à la fois, hors de la boucle
+/// principale : le portier d'abord (s'il est configuré), puis le conseiller.
+namespace paraclet.llm
+
+pub struct Job {
+    id: u64
+    call: Call
+    /// Appel au portier, ou `.None` sans portier.
+    gate: Option<Call> = .None
+    max_retries: u64
+    retry_initial_ms: u64
+}
+
+pub enum Outcome {
+    Delta { id: u64, text: str }
+    Done { id: u64, text: str }
+    Skipped { id: u64, reason: str }
+    Failed { id: u64, error: str }
+}
+
+/// Traite les tâches jusqu'à la fermeture du canal. `stop` interrompt l'appel en cours.
+pub fn run_worker(jobs: std.sync.Channel<Job>, out: std.sync.Channel<Outcome>, stop: std.sync.Atomic<bool>) needs { std.sys.Process, std.sys.Clock } {
+    loop {
+        let job = jobs.recv() catch {
+            std.sync.ChannelClosed { .. } => return,
+        }
+        let id = job.id
+        if job.gate is .Some(g) {
+            let verdict = try chat(g, 1, job.retry_initial_ms, { _ => {} }, { => stop.load(std.sync.Ordering.Relaxed) })
+            if verdict is .Ok(text) {
+                if (try parse_gate(text)) is .Ok(v) && !v.significant {
+                    let _ = out.send(Outcome.Skipped { id, reason: v.reason.clone() })
+                    continue
+                }
+            }
+            // Portier en échec ou illisible : on consulte le conseiller quand même.
+        }
+        let r = try chat(job.call, job.max_retries, job.retry_initial_ms, { d =>
+            let _ = out.send(Outcome.Delta { id, text: d.clone() })
+        }, { => stop.load(std.sync.Ordering.Relaxed) })
+        let _ = match r {
+            .Ok(text) => out.send(Outcome.Done { id, text }),
+            .Err(e) => out.send(Outcome.Failed { id, error: e.msg.clone() }),
+        }
+    }
+}

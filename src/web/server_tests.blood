@@ -1,0 +1,106 @@
+namespace paraclet.web
+
+priv fn req(method: str, path: str, host: str, extra: str) -> Request {
+    let raw = "$method $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: test\r\n$extra\r\n"
+    parse_request(raw) ?? Request { method: "", path: "", query: "", headers: [] }
+}
+
+test "request parsing" {
+    let r = req("GET", "/api/state?since=4&x=1", "127.0.0.1:6666", "")
+    assert r.method == "GET" && r.path == "/api/state" && r.param("since") == .Some("4")
+    assert r.header("HOST") == .Some("127.0.0.1:6666")
+    assert parse_request("pas une requête") is .None
+    assert parse_request("GET / SPDY/3\r\n\r\n") is .None
+}
+
+test "host check blocks dns rebinding" {
+    assert host_allowed("127.0.0.1:6666", "127.0.0.1", 6666)
+    assert host_allowed("LOCALHOST:6666", "127.0.0.1", 6666)
+    assert host_allowed("[::1]:6666", "127.0.0.1", 6666)
+    assert !host_allowed("evil.example:6666", "127.0.0.1", 6666)
+    assert !host_allowed("127.0.0.1:80", "127.0.0.1", 6666)
+    let (resp, _) = route(req("GET", "/api/state", "evil.example:6666", ""), "127.0.0.1", 6666, 1, "{}")
+    assert resp.status == 421
+}
+
+test "analyze needs post and the custom header" {
+    let (r1, a1) = route(req("POST", "/api/analyze", "localhost:6666", ""), "127.0.0.1", 6666, 1, "{}")
+    assert r1.status == 403 && !a1
+    let (r2, a2) = route(req("GET", "/api/analyze", "localhost:6666", "X-Paraclet: analyze\r\n"), "127.0.0.1", 6666, 1, "{}")
+    assert r2.status == 405 && !a2
+    let (r3, a3) = route(req("POST", "/api/analyze", "localhost:6666", "X-Paraclet: analyze\r\n"), "127.0.0.1", 6666, 1, "{}")
+    assert r3.status == 202 && a3
+    let (r4, _) = route(req("DELETE", "/api/state", "localhost:6666", ""), "127.0.0.1", 6666, 1, "{}")
+    assert r4.status == 405
+}
+
+test "state and unchanged revisions" {
+    let (full, _) = route(req("GET", "/api/state?since=3", "127.0.0.1:6666", ""), "127.0.0.1", 6666, 4, "{\"rev\":4}")
+    assert std.text.from_utf8_lossy(full.body) == "{\"rev\":4}"
+    let (same, _) = route(req("GET", "/api/state?since=4", "127.0.0.1:6666", ""), "127.0.0.1", 6666, 4, "{\"rev\":4}")
+    assert std.text.from_utf8_lossy(same.body) == "{\"rev\":4,\"unchanged\":true}"
+    let (none, _) = route(req("GET", "/nope", "127.0.0.1:6666", ""), "127.0.0.1", 6666, 4, "{}")
+    assert none.status == 404
+}
+
+test "embedded assets match web sources" {
+    provide { std.sys.Host } {
+        let pairs: Vec<(str, str)> = [("/", "web/index.html"), ("/assets/app.js", "web/app.js"), ("/assets/app.css", "web/app.css"), ("/assets/fonts/jacquard-24.woff2", "web/fonts/jacquard-24.woff2"), ("/assets/paraclet.webp", "web/paraclet.webp")]
+        for p in pairs {
+            let a = asset(p.0)
+            let disk = std.sys.Fs.read(p.1)?
+            assert a is .Some(x) && x.body == disk
+        }
+        assert asset("/index.html") is .Some(_)
+        assert asset("/../etc/passwd") is .None
+    }
+}
+
+test "responses carry security headers" {
+    let wire = std.text.from_utf8_lossy(serialize(Response.text(200, "OK", "x"), false))
+    assert wire.starts_with("HTTP/1.1 200 OK\r\n")
+    assert wire.contains("Content-Security-Policy: default-src 'none';")
+    assert wire.contains("X-Content-Type-Options: nosniff\r\n")
+    assert wire.contains("Content-Length: 1\r\n")
+    assert wire.ends_with("\r\n\r\nx")
+    let head = std.text.from_utf8_lossy(serialize(Response.text(200, "OK", "x"), true))
+    assert head.ends_with("\r\n\r\n")
+}
+
+/// Lance curl et renvoie sa sortie (en-têtes compris).
+priv fn curl(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("curl")
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, 10_000_000_000)
+    std.sys.Process.run_status(cmd)?.stdout
+}
+
+test "live server answers curl" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?.to_u64()
+        let state = std.sync.Shared.new_mutex(WebState { rev: 7, json: "{\"rev\":7,\"ok\":1}" })
+        let stop = std.sync.Atomic.new(false)
+        let body = ""
+        let page = ""
+        let posted = ""
+        scope {
+            let t = fork { serve(listener, "127.0.0.1", port, state, stop) }
+            body = curl(["-s", "http://127.0.0.1:$port/api/state"]) ?? ""
+            page = curl(["-s", "-i", "http://localhost:$port/"]) ?? ""
+            posted = curl(["-s", "-X", "POST", "-H", "X-Paraclet: analyze", "http://127.0.0.1:$port/api/analyze"]) ?? ""
+            stop.store(true, std.sync.Ordering.Relaxed)
+            t.cancel()
+        }
+        let requests = std.sync.Shared.with_mutex(state) { mut s => s.analyze_requests }
+        std.sync.Shared.release_mutex(move state)
+        assert body == "{\"rev\":7,\"ok\":1}"
+        assert page.contains("Content-Type: text/html")
+        assert page.contains("<title>Paraclet</title>")
+        assert posted == "{\"ok\":true}"
+        assert requests == 1
+    }
+}
