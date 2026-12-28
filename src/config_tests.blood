@@ -1,0 +1,64 @@
+namespace paraclet.config
+
+priv fn parse_ok(text: str) -> Config fails { ConfigError } {
+    parse(text, "/etc/paraclet", "/home/op")?
+}
+
+priv fn error_of(text: str) -> str {
+    match try parse_ok(text) {
+        .Ok(_) => "",
+        .Err(e) => e.msg.clone(),
+    }
+}
+
+test "example config is valid" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("config.example.toml")?
+        let cfg = parse(text, "/srv/audit", "/home/op")?
+        assert cfg.web.port == 6666
+        assert cfg.web.bind == "127.0.0.1"
+        assert cfg.context.engagement_path == "/srv/audit/engagement.md"
+        assert cfg.redact.patterns.len() == 1
+        assert cfg.redact.patterns[0].name == "nom_du_client"
+        assert cfg.trigger.notable_patterns.len() == 5
+        assert cfg.state.prompt_regex == DEFAULT_PROMPT_REGEX
+        assert cfg.llm.api_key_env == "OPENROUTER_API_KEY"
+        assert cfg.tmux.reconcile_secs == 15.0
+    }
+}
+
+test "defaults without a file" {
+    let cfg = parse_ok("")?
+    assert cfg.llm.model == "qwen2.5-coder:14b"
+    assert cfg.trigger.min_interval_secs == 20.0
+    assert cfg.context.engagement_path == ""
+    assert cfg.redact.enabled
+}
+
+test "unknown keys and sections are refused" {
+    assert error_of("[llm]\nmodle = \"x\"\n") == "clé inconnue [llm] modle"
+    assert error_of("[nope]\na = 1\n") == "section inconnue [nope]"
+    assert error_of("[web]\nport = \"80\"\n").contains("entier")
+}
+
+test "plaintext api key is refused" {
+    assert error_of("[llm]\napi_key = \"sk-123\"\n").contains("api_key_env")
+}
+
+test "paths are resolved" {
+    let cfg = parse_ok("[context]\nengagement_path = \"~/htb/box.md\"\n[journal]\npath = \"logs/run.jsonl\"\n")?
+    assert cfg.context.engagement_path == "/home/op/htb/box.md"
+    assert cfg.journal.path == "/etc/paraclet/logs/run.jsonl"
+    assert expand_path("/abs", "/x", "/h") == "/abs"
+}
+
+test "integers are accepted for durations" {
+    let cfg = parse_ok("[trigger]\nidle_secs = 2\nheartbeat_secs = 0\n")?
+    assert cfg.trigger.idle_secs == 2.0
+    assert cfg.trigger.heartbeat_secs == 0.0
+}
+
+test "validation" {
+    assert error_of("[web]\nport = 70000\n").contains("port")
+    assert error_of("[llm]\nbase_url = \"ftp://x\"\n").contains("http")
+}

@@ -1,0 +1,92 @@
+# Paraclet : exemple de configuration.
+#
+# Copier dans ~/.config/paraclet/config.toml (ou passer --config <fichier>).
+# Toutes les clés sont optionnelles : la valeur indiquée est la valeur par
+# défaut, sauf mention contraire. Une clé inconnue est refusée au démarrage.
+# Les chemins relatifs sont résolus depuis le dossier de ce fichier.
+
+[tmux]
+# Serveur tmux à observer. Rien = le serveur par défaut.
+# socket_name = "work"                  # comme tmux -L work
+# socket_path = "/tmp/tmux-1000/default" # comme tmux -S, prioritaire
+# Sessions à observer, par nom. Vide = toutes.
+sessions = []
+initial_capture_lines = 2000  # historique repris au démarrage (capture-pane)
+# Drapeau « read-only » sur les clients de contrôle. Laissé à false : quand un
+# client de contrôle est le seul client, tmux le choisit pour les commandes
+# lancées hors de tmux (scripts `tmux send-keys`…), qui échoueraient alors.
+# Paraclet n'écrit de toute façon jamais sur ses clients de contrôle.
+read_only_client = false
+reconnect_initial_ms = 500    # backoff de reconnexion d'un client de contrôle
+reconnect_max_ms = 30000
+reconcile_secs = 15           # réconciliation des sessions, en filet de sécurité
+
+[state]
+scrollback_lines = 5000       # lignes finalisées gardées par pane
+max_commands = 50             # commandes détectées gardées par pane
+command_output_lines = 200    # lignes de sortie gardées par commande (début + fin)
+# Repli quand le shell n'émet pas OSC 133. Le groupe `cmd` capture la commande.
+# Chaîne vide = pas de repli.
+prompt_regex = '^(?:\S+@\S+?)?[^\s$#❯➜»]{0,40}[$#❯➜»]\s(?P<cmd>.*)$'
+
+[focus]
+poll_secs = 2.0               # interrogation de list-clients, en plus des notifications
+timeline_entries = 500
+
+[trigger]
+on_command_finished = true
+idle_secs = 4.0               # silence requis après la fin d'une commande
+on_focus_change = true
+focus_stable_secs = 3.0       # focus stable avant d'analyser un nouveau pane
+notable_patterns = ['\[\+\]', '(?i)password', '(?i)login successful', 'Nmap done', 'flag\{']
+heartbeat_secs = 120.0        # 0 = pas de heartbeat
+min_interval_secs = 20.0      # intervalle minimum entre deux appels au modèle
+
+[context]
+engagement_path = "engagement.md"  # (pas de défaut) scope, cibles, objectifs, notes
+token_budget = 6000           # budget approximatif du prompt (1 token ≈ 4 caractères)
+timeline_minutes = 15
+history_size = 5              # analyses précédentes renvoyées au modèle
+recent_commands = 5
+other_pane_lines = 6
+max_other_panes = 12
+
+[redact]
+enabled = true                # --no-redact pour les CTF uniquement
+# Motifs supplémentaires. Le groupe nommé `s`, sinon le groupe 1, sinon tout le
+# motif est remplacé par <SECRET_N>.
+[[redact.patterns]]
+name = "nom_du_client"
+regex = '(?i)\bacme[-_ ]?corp\b'
+
+[llm]
+# Toute API compatible OpenAI : /chat/completions est ajouté à base_url.
+#   Ollama     : base_url = "http://127.0.0.1:11434/v1"
+#   llama.cpp  : base_url = "http://127.0.0.1:8080/v1"
+#   vLLM       : base_url = "http://127.0.0.1:8000/v1"
+#   OpenRouter : base_url = "https://openrouter.ai/api/v1", api_key_env = "OPENROUTER_API_KEY"
+base_url = "http://127.0.0.1:11434/v1"
+# NOM de la variable d'environnement qui contient la clé, jamais la clé elle-même.
+api_key_env = "OPENROUTER_API_KEY"   # (pas de défaut) inutile pour un serveur local
+model = "qwen2.5-coder:14b"
+# Modèle « portier » optionnel, petit et peu cher : il répond {"significant": bool}
+# et le modèle principal n'est appelé que si significant = true.
+# gate_model = "qwen2.5:3b"
+stream = true
+temperature = 0.2
+max_tokens = 1200
+connect_timeout_secs = 10
+timeout_secs = 120            # aussi : inactivité maximale du flux
+max_retries = 3               # 429, 5xx, erreurs réseau
+retry_initial_ms = 1000       # backoff exponentiel, Retry-After respecté
+# system_prompt_path = "conseiller.md"   # remplace le prompt système intégré
+curl = "curl"                 # binaire curl utilisé pour parler au modèle
+
+[web]
+enabled = true                # interface de lecture des constats
+bind = "127.0.0.1"            # n'exposez pas l'interface au réseau
+port = 6666
+
+[journal]
+# Journal JSON Lines des analyses et constats (contexte redacté). Vide = aucun.
+path = ""
