@@ -34,6 +34,10 @@ pub struct App {
     calls: u64 = 0
     skipped: u64 = 0
     errors: u64 = 0
+    /// Panes read from the session file, waiting to show up again.
+    restored: Vec<SavedPane> = []
+    /// The last write of the session file failed (reported once).
+    save_failed: bool = false
 }
 
 /// Monotonic clock in milliseconds.
@@ -194,7 +198,7 @@ priv fn App.pane_index(a: App, id: str) -> Option<u64> {
 priv fn App.new_pane(a: App, meta: paraclet.pane.Meta) -> PaneState {
     let tracker = paraclet.pane.Tracker.new(meta.id, a.cfg.state.scrollback_lines, a.cfg.state.command_output_lines, a.prompt_re.clone())
     tracker.set_width(meta.width)
-    PaneState { meta: meta.clone(), tracker }
+    PaneState { meta: meta.clone(), tracker, commands: a.saved_commands(meta.id, meta.session_id) }
 }
 
 /// Reads the pane list again: new panes are seeded with their history, panes

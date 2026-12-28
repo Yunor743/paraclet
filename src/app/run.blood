@@ -96,6 +96,9 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     if !a.redactor.enabled() {
         std.sys.Stdio.eprintln("paraclet: warning: redaction is off, secrets visible in tmux will be sent in clear to ${host_of(cfg.llm.base_url)}")
     }
+    if opts.mode == Mode.Attach && !a.resume() {
+        return 1
+    }
     // `port` is the one actually opened, which may be after the configured one.
     let (listener, port) = open_listener(cfg.web, opts.web && opts.mode == Mode.Attach)
     let web_on = listener is .Some(_)
@@ -210,6 +213,15 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
     let seen_requests: u64 = 0
     let settle_at = start + a.opts.settle_ms
     let code: u8 = 0
+    // The session file: written now, then whenever something worth keeping
+    // changed (at most once a second), and one last time on the way out.
+    let saving = a.opts.mode == Mode.Attach && !a.opts.save.is_empty()
+    let next_save: u64 = 0
+    let last_mark = ""
+    if saving {
+        a.write_save()
+        last_mark = a.progress_mark()
+    }
     a.reconcile(orders)
     loop {
         match tevents.recv_timeout(100_000_000) {
@@ -285,6 +297,17 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             a.publish(web_state)
             next_publish = now + 250
         }
+        if saving && now >= next_save {
+            let mark = a.progress_mark()
+            if mark != last_mark {
+                a.write_save()
+                last_mark = mark
+                next_save = now + 1000
+            }
+        }
+    }
+    if saving {
+        a.write_save()
     }
     // Closing at the very end: a failure here no longer matters.
     let _ = try std.sys.Signals.close(move signals)

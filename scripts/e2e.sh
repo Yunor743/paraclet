@@ -88,7 +88,7 @@ done
 pass "check"
 
 # 2. Paraclet watching.
-"$bin" -c "$work/config.toml" -S "$sock" --journal "$work/run.jsonl" >"$work/out.txt" 2>"$work/err.txt" &
+"$bin" -c "$work/config.toml" -S "$sock" --journal "$work/run.jsonl" --save "$work/paraclet.save" >"$work/out.txt" 2>"$work/err.txt" &
 paraclet=$!
 pids+=("$paraclet")
 
@@ -150,6 +150,29 @@ kill -0 "$paraclet" 2>/dev/null && fail "Paraclet does not stop on SIGTERM"
 wait "$paraclet" || true
 if tmux -S "$sock" list-clients -F '#{client_control_mode}' | grep -q 1; then fail "a control client is still attached"; fi
 pass "clean stop on SIGTERM, control clients detached"
+
+# The session file: written as it went, private, and resumed by the next run.
+[[ -s "$work/paraclet.save" ]] || fail "no session file"
+[[ "$(stat -c %a "$work/paraclet.save")" == 600 ]] || fail "the session file is readable by others"
+grep -q '"title":"vsftpd 3.0.3 exposed"' "$work/paraclet.save" || fail "finding missing from the session file"
+grep -q hunter2 "$work/paraclet.save" && fail "a secret was written to the session file"
+grep -q 'DB_PASSWORD=<SECRET_1>' "$work/paraclet.save" || fail "the command history is missing from the session file"
+"$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$work/paraclet.save" >"$work/out2.txt" 2>"$work/err2.txt" &
+resumed=$!
+pids+=("$resumed")
+for _ in $(seq 50); do
+  grep -q "resuming the session" "$work/err2.txt" 2>/dev/null && break
+  sleep 0.1
+done
+kill -TERM "$resumed" 2>/dev/null || true
+wait "$resumed" || true
+grep -q "resuming the session saved in $work/paraclet.save: 1 finding" "$work/err2.txt" || { cat "$work/err2.txt" >&2; fail "the session was not resumed"; }
+grep -q "~ \\[medium\\] vsftpd 3.0.3 exposed" "$work/out2.txt" || fail "resumed finding not printed"
+printf 'not a session' >"$work/bad.save"
+if "$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$work/bad.save" >/dev/null 2>"$work/err3.txt"; then fail "an unreadable session file was accepted"; fi
+[[ "$(cat "$work/bad.save")" == "not a session" ]] || fail "an unreadable session file was overwritten"
+grep -q "move it away" "$work/err3.txt" || fail "no advice for an unreadable session file"
+pass "session saved as it goes, resumed, and never overwritten when unreadable"
 
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &

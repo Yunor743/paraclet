@@ -1,0 +1,460 @@
+/// Session file: Paraclet writes its progress there as it goes (findings,
+/// analyses, feed, focus timeline, commands of each pane), and picks it up
+/// again at the next start. Stopping Paraclet, or losing the machine, costs
+/// at most the last second of work.
+namespace paraclet.app
+
+/// Version of the file layout, bumped when it changes incompatibly.
+pub const SAVE_FORMAT: u64 = 1
+
+/// Read and write for the owner only: the file holds details of the audit.
+priv const SAVE_MODE: u32 = 384
+
+pub struct SaveError {
+    msg: str
+}
+
+/// The commands of a pane, kept until the pane shows up again.
+pub struct SavedPane {
+    id: str
+    session_id: str
+    commands: Vec<CmdRecord> = []
+}
+
+/// What a session file holds.
+pub struct Saved {
+    saved_ms: i64 = 0
+    started_ms: i64 = 0
+    next_id: u64 = 1
+    calls: u64 = 0
+    skipped: u64 = 0
+    errors: u64 = 0
+    last_hash: str = ""
+    phase: Option<paraclet.findings.Phase> = .None
+    findings: paraclet.findings.Store = paraclet.findings.Store {}
+    analyses: Vec<Analysis> = []
+    log: Vec<LogLine> = []
+    timeline: Vec<paraclet.focus.Entry> = []
+    panes: Vec<SavedPane> = []
+}
+
+// --- writing -----------------------------------------------------------------
+
+priv fn jopt_i64(v: Option<i64>) -> str {
+    match v {
+        .Some(n) => "$n",
+        .None => "null",
+    }
+}
+
+priv fn bool_text(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+priv fn command_json(c: CmdRecord) -> str {
+    "{\"cmd\":${js(c.cmd)},\"started_ms\":${c.started_ms},\"ended_ms\":${c.ended_ms},\"exit\":${jopt_i64(c.exit_code)},\"output\":${js(c.output)},\"source\":${js(c.source)}}"
+}
+
+/// The session as JSON.
+pub fn encode_save(s: Saved) -> str {
+    let o = std.bytes.Bytes.new()
+    o.push_str("{\"format\":$SAVE_FORMAT,\"paraclet\":${js(paraclet.VERSION)},\"saved_ms\":${s.saved_ms},\"started_ms\":${s.started_ms}")
+    o.push_str(",\"next_id\":${s.next_id},\"calls\":${s.calls},\"skipped\":${s.skipped},\"errors\":${s.errors},\"last_hash\":${js(s.last_hash)}")
+    let phase = match s.phase {
+        .Some(p) => js(p.label()),
+        .None => "null",
+    }
+    o.push_str(",\"phase\":$phase")
+
+    o.push_str(",\"findings\":{\"next_id\":${s.findings.next_id},\"items\":[")
+    for i in 0..s.findings.findings.len() {
+        let f = s.findings.findings[i].clone()
+        if i > 0 { o.push_str(",") }
+        o.push_str("{\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
+    }
+    o.push_str("]}")
+
+    o.push_str(",\"analyses\":[")
+    for i in 0..s.analyses.len() {
+        let an = s.analyses[i].clone()
+        if i > 0 { o.push_str(",") }
+        let ids = []
+        for f in an.finding_ids {
+            ids.push("$f")
+        }
+        o.push_str("{\"id\":${an.id},\"trigger\":${js(an.trigger)},\"pane\":${js(an.pane)},\"label\":${js(an.label)},\"at_ms\":${an.at_ms},\"merged\":${an.merged},\"status\":${js(an.status)},\"text\":${js(an.text)},\"advice\":${js(an.advice)},\"error\":${js(an.error)},\"findings\":[${std.text.join(ids, ",")}],\"tokens\":${an.tokens},\"hash\":${js(an.hash)}}")
+    }
+    o.push_str("]")
+
+    o.push_str(",\"log\":[")
+    for i in 0..s.log.len() {
+        let l = s.log[i].clone()
+        if i > 0 { o.push_str(",") }
+        o.push_str("{\"at_ms\":${l.at_ms},\"text\":${js(l.text)},\"warn\":${bool_text(l.warn)}}")
+    }
+    o.push_str("]")
+
+    o.push_str(",\"timeline\":[")
+    for i in 0..s.timeline.len() {
+        let e = s.timeline[i].clone()
+        if i > 0 { o.push_str(",") }
+        o.push_str("{\"started_ms\":${e.started_ms},\"ended_ms\":${e.ended_ms},\"pane_id\":${js(e.pane_id)},\"session_name\":${js(e.session_name)},\"window_index\":${e.window_index},\"window_name\":${js(e.window_name)},\"command\":${js(e.command)},\"path\":${js(e.path)}}")
+    }
+    o.push_str("]")
+
+    o.push_str(",\"panes\":[")
+    for i in 0..s.panes.len() {
+        let p = s.panes[i].clone()
+        if i > 0 { o.push_str(",") }
+        let cs = []
+        for c in p.commands {
+            cs.push(command_json(c))
+        }
+        o.push_str("{\"id\":${js(p.id)},\"session_id\":${js(p.session_id)},\"commands\":[${std.text.join(cs, ",")}]}")
+    }
+    o.push_str("]}\n")
+    o.to_str() ?? ""
+}
+
+// --- reading -----------------------------------------------------------------
+
+priv fn text_of(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) {
+        if x.as_str() is .Some(s) {
+            return s.clone()
+        }
+    }
+    ""
+}
+
+priv fn i64_of(v: std.json.Value, key: str) -> i64 {
+    if v.get_view(key) is .Some(x) {
+        return x.as_i64() ?? 0
+    }
+    0
+}
+
+priv fn u64_of(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(x) {
+        return x.as_u64() ?? 0
+    }
+    0
+}
+
+priv fn bool_of(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(x) {
+        return x.as_bool() ?? false
+    }
+    false
+}
+
+priv fn command_of(c: std.json.Value) -> CmdRecord {
+    let exit: Option<i64> = .None
+    if c.get_view("exit") is .Some(x) {
+        exit = x.as_i64()
+    }
+    CmdRecord { cmd: text_of(c, "cmd"), started_ms: i64_of(c, "started_ms"), ended_ms: i64_of(c, "ended_ms"), exit_code: exit, output: text_of(c, "output"), source: text_of(c, "source") }
+}
+
+/// Reads a session file. An analysis that was still streaming when the
+/// file was written is marked as interrupted.
+pub fn parse_save(text: str) -> Saved fails { SaveError } {
+    let v = std.json.Value.parse(text.trim()) catch {
+        std.json.Bad { .. } => fail SaveError { msg: "not a session file (unreadable JSON)" },
+    }
+    let format = u64_of(v, "format")
+    if format == 0 {
+        fail SaveError { msg: "not a session file (no format)" }
+    }
+    if format > SAVE_FORMAT {
+        fail SaveError { msg: "written by a newer Paraclet (format $format), update Paraclet to resume it" }
+    }
+    let s = Saved {
+        saved_ms: i64_of(v, "saved_ms"),
+        started_ms: i64_of(v, "started_ms"),
+        next_id: std.num.max(u64_of(v, "next_id"), 1),
+        calls: u64_of(v, "calls"),
+        skipped: u64_of(v, "skipped"),
+        errors: u64_of(v, "errors"),
+        last_hash: text_of(v, "last_hash"),
+        phase: paraclet.findings.parse_phase(text_of(v, "phase")),
+    }
+    if v.get_view("findings") is .Some(fs) {
+        s.findings.next_id = std.num.max(u64_of(fs, "next_id"), 1)
+        if fs.get_view("items") is .Some(items) {
+            for i in 0..items.len() {
+                if items.at_view(i) is .Some(f) {
+                    s.findings.findings.push(paraclet.findings.Finding {
+                        id: u64_of(f, "id"),
+                        title: text_of(f, "title"),
+                        severity: paraclet.findings.parse_severity(text_of(f, "severity")),
+                        target: text_of(f, "target"),
+                        evidence: text_of(f, "evidence"),
+                        action: text_of(f, "action"),
+                        pane: text_of(f, "pane"),
+                        first_ms: i64_of(f, "first_ms"),
+                        last_ms: i64_of(f, "last_ms"),
+                        seen: std.num.max(u64_of(f, "seen"), 1),
+                        analysis: u64_of(f, "analysis"),
+                    })
+                }
+            }
+        }
+    }
+    if v.get_view("analyses") is .Some(items) {
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(a) {
+                let an = Analysis {
+                    id: u64_of(a, "id"),
+                    trigger: text_of(a, "trigger"),
+                    pane: text_of(a, "pane"),
+                    label: text_of(a, "label"),
+                    at_ms: i64_of(a, "at_ms"),
+                    merged: u64_of(a, "merged"),
+                    status: text_of(a, "status"),
+                    text: text_of(a, "text"),
+                    advice: text_of(a, "advice"),
+                    error: text_of(a, "error"),
+                    tokens: u64_of(a, "tokens"),
+                    hash: text_of(a, "hash"),
+                }
+                if a.get_view("findings") is .Some(ids) {
+                    for k in 0..ids.len() {
+                        if ids.at_view(k) is .Some(id) {
+                            an.finding_ids.push(id.as_u64() ?? 0)
+                        }
+                    }
+                }
+                if an.status == "streaming" {
+                    an.status = "error"
+                    an.error = "interrupted: Paraclet stopped before the answer came"
+                }
+                s.analyses.push(an)
+            }
+        }
+    }
+    if v.get_view("log") is .Some(items) {
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(l) {
+                s.log.push(LogLine { at_ms: i64_of(l, "at_ms"), text: text_of(l, "text"), warn: bool_of(l, "warn") })
+            }
+        }
+    }
+    if v.get_view("timeline") is .Some(items) {
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(e) {
+                let entry = paraclet.focus.Entry {
+                    started_ms: i64_of(e, "started_ms"),
+                    ended_ms: i64_of(e, "ended_ms"),
+                    pane_id: text_of(e, "pane_id"),
+                    session_name: text_of(e, "session_name"),
+                    window_index: u64_of(e, "window_index"),
+                    window_name: text_of(e, "window_name"),
+                    command: text_of(e, "command"),
+                    path: text_of(e, "path"),
+                }
+                // The stay that was going on ended when the file was written.
+                if entry.ended_ms == 0 {
+                    entry.ended_ms = std.num.max(s.saved_ms, entry.started_ms)
+                }
+                s.timeline.push(entry)
+            }
+        }
+    }
+    if v.get_view("panes") is .Some(items) {
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(p) {
+                let sp = SavedPane { id: text_of(p, "id"), session_id: text_of(p, "session_id") }
+                if p.get_view("commands") is .Some(cs) {
+                    for k in 0..cs.len() {
+                        if cs.at_view(k) is .Some(c) {
+                            sp.commands.push(command_of(c))
+                        }
+                    }
+                }
+                s.panes.push(sp)
+            }
+        }
+    }
+    s
+}
+
+// --- the application side --------------------------------------------------------
+
+/// The session as it stands. Panes restored from the file but not seen
+/// again yet are kept, so a quick restart loses none of their history.
+/// Commands and their output are raw terminal text: they go through the
+/// same redaction as the context sent to the model, so no secret lands on
+/// disk (restored panes were already redacted when they were saved).
+pub fn App.to_saved(mut a: App, now_ms: i64) -> Saved {
+    let s = Saved {
+        saved_ms: now_ms,
+        started_ms: a.started_ms,
+        next_id: a.next_id,
+        calls: a.calls,
+        skipped: a.skipped,
+        errors: a.errors,
+        last_hash: a.last_hash.clone(),
+        phase: a.phase,
+        findings: a.findings.clone(),
+        analyses: a.analyses.clone(),
+        log: a.log.clone(),
+    }
+    for e in a.timeline.entries.clone() {
+        let kept = e.clone()
+        kept.command = a.redactor.redact(e.command)
+        kept.path = a.redactor.redact(e.path)
+        s.timeline.push(kept)
+    }
+    for p in a.panes.clone() {
+        if p.commands.is_empty() {
+            continue
+        }
+        let commands: Vec<CmdRecord> = []
+        for c in p.commands {
+            let kept = c.clone()
+            kept.cmd = a.redactor.redact(c.cmd)
+            kept.output = a.redactor.redact(c.output)
+            commands.push(kept)
+        }
+        s.panes.push(SavedPane { id: p.meta.id.clone(), session_id: p.meta.session_id.clone(), commands })
+    }
+    for r in a.restored {
+        let live = false
+        for p in a.panes {
+            if p.meta.id == r.id {
+                live = true
+            }
+        }
+        if !live {
+            s.panes.push(r.clone())
+        }
+    }
+    s
+}
+
+/// Puts a saved session back into the application.
+pub fn App.restore(mut a: App, s: Saved) {
+    a.findings = s.findings.clone()
+    a.analyses = s.analyses.clone()
+    a.log = s.log.clone()
+    a.phase = s.phase
+    let first = if s.timeline.len() > a.timeline.cap { s.timeline.len() - a.timeline.cap } else { 0 }
+    let stays: Vec<paraclet.focus.Entry> = []
+    for i in first..s.timeline.len() {
+        stays.push(s.timeline[i].clone())
+    }
+    a.timeline.entries = stays
+    a.next_id = std.num.max(s.next_id, a.next_id)
+    a.calls = s.calls
+    a.skipped = s.skipped
+    a.errors = s.errors
+    a.last_hash = s.last_hash.clone()
+    if s.started_ms > 0 {
+        a.started_ms = s.started_ms
+    }
+    a.restored = s.panes.clone()
+    a.dirty = true
+}
+
+/// Commands saved for this pane, if it is the same one (same id in the
+/// same session).
+pub fn App.saved_commands(a: App, pane: str, session: str) -> Vec<CmdRecord> {
+    for r in a.restored {
+        if r.id == pane && r.session_id == session {
+            return r.commands.clone()
+        }
+    }
+    []
+}
+
+/// Something worth saving changed: an analysis, a finding, the feed, the
+/// focus, a finished command or the phase. Cheap enough for every loop.
+pub fn App.progress_mark(a: App) -> str {
+    let last = if a.analyses.is_empty() { "" } else { "${a.analyses[a.analyses.len() - 1].id}:${a.analyses[a.analyses.len() - 1].status}" }
+    let seen: u64 = 0
+    for f in a.findings.findings {
+        seen += f.seen
+    }
+    let cmds: i64 = 0
+    for p in a.panes {
+        if !p.commands.is_empty() {
+            cmds += p.commands[p.commands.len() - 1].ended_ms
+        }
+    }
+    let stays = a.timeline.entries.len()
+    let focus = match a.timeline.current() {
+        .Some(e) => e.pane_id.clone(),
+        .None => "",
+    }
+    let phase = match a.phase {
+        .Some(p) => p.label(),
+        .None => "",
+    }
+    let last_log: i64 = if a.log.is_empty() { 0 } else { a.log[a.log.len() - 1].at_ms }
+    "${a.analyses.len()}|$last|${a.findings.findings.len()}|$seen|$last_log|$stays|$focus|$cmds|$phase"
+}
+
+/// Writes the session file: a temporary file next to it, then a rename, so
+/// the file on disk is always complete. A failure is reported once.
+pub fn App.write_save(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let path = a.opts.save.clone()
+    if path.is_empty() {
+        return
+    }
+    let text = encode_save(a.to_saved(wall_ms()))
+    let tmp = "$path.tmp"
+    let r = try {
+        // A leftover temporary file may have looser rights: start from scratch.
+        if std.sys.Fs.exists(tmp)? {
+            std.sys.Fs.remove(tmp)?
+        }
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .ReadWriteCreateTrunc, SAVE_MODE)?
+        let w = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+        let synced = try std.sys.Fs.sync(fd, .Ordered)
+        std.sys.Fs.close(move fd)?
+        w?
+        synced?
+        std.sys.Fs.rename(tmp, path)?
+    }
+    match r {
+        .Ok(_) => { a.save_failed = false },
+        .Err(_) => {
+            if !a.save_failed {
+                std.sys.Stdio.eprintln("paraclet: warning: cannot write the session file $path, progress is not being saved")
+            }
+            a.save_failed = true
+        },
+    }
+}
+
+/// Loads the session file if there is one. A file that can't be read stops
+/// Paraclet rather than being overwritten.
+pub fn App.resume(mut a: App) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let path = a.opts.save.clone()
+    if path.is_empty() || !(std.sys.Fs.exists(path) ?? false) {
+        if !path.is_empty() {
+            a.info("new session, saved as it goes in $path")
+        }
+        return true
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        _ => {
+            std.sys.Stdio.eprintln("paraclet: cannot read the session file $path; move it away, or start with --save <other file> or --no-save")
+            return false
+        },
+    }
+    let saved = parse_save(text) catch {
+        SaveError { msg } => {
+            std.sys.Stdio.eprintln("paraclet: $path: $msg; move it away, or start with --save <other file> or --no-save")
+            return false
+        },
+    }
+    a.restore(saved)
+    let started = if a.started_ms > 0 { ", started at ${a.clock(a.started_ms)}" } else { "" }
+    a.info("resuming the session saved in $path: ${a.findings.findings.len()} finding(s), ${a.analyses.len()} analysis(es)$started")
+    for f in a.findings.findings {
+        emit(a.printer.finding(false, f.severity.label(), f.title, f.target, f.seen))
+    }
+    true
+}

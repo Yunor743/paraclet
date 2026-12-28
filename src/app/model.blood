@@ -76,6 +76,8 @@ pub struct Options {
     settle_ms: u64 = 1500
     targets: Vec<str> = []
     journal: str = ""
+    /// Session file, saved as it goes and resumed when it exists ("" = none).
+    save: str = ""
     /// Pane Paraclet runs in (`$TMUX_PANE`). Never watched: otherwise its own
     /// advice would come back as output and trigger more analyses.
     self_pane: str = ""

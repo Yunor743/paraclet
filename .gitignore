@@ -10,3 +10,6 @@
 *.jsonl
 # Real engagement files: only the examples are tracked
 /engagement.md
+# Session files (paraclet.save): audit data
+*.save
+*.save.tmp

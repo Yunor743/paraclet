@@ -117,6 +117,17 @@ and the answer; for each finding, its details. Secrets are not in it in
 clear text, but the journal holds audit data: keep it with the rest of your
 engagement files.
 
+## The session file
+
+`paraclet.save` (see [Stopping and resuming](getting-started.md#stopping-and-resuming))
+holds the findings, the analyses and the commands of each pane. Commands and
+their output go through the same redaction as the context sent to the
+model before they are written, so a secret typed in a terminal ends up there
+as `<SECRET_1>`, not in clear text. The file is readable by you only
+(mode 600) and is written through a temporary file and a rename, so it is
+never left half written. It still holds audit data: don't commit it, and
+keep it with your engagement files.
+
 ## Dependencies
 
 - **tmux** and **curl**: well-proven system tools.

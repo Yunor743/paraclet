@@ -35,6 +35,10 @@ pub struct AttachOpts {
     journal: Option<str>,
     @cli.Command(help: "Print the raw control mode notifications (debugging)")
     events: bool,
+    @cli.Command(help: "Session file: progress is saved there as you go, and resumed if it already exists (default: ./paraclet.save)", value_name: "FILE")
+    save: Option<str>,
+    @cli.Command(help: "Neither save the session nor resume one")
+    no_save: bool,
 }
 
 /// How long to watch before `state` and `prompt` print.
@@ -270,6 +274,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
             opts.dry_run = run.dry_run
             opts.web = !run.no_web && cfg.web.enabled
             opts.events = run.events
+            if !run.no_save {
+                let save = run.save.clone() ?? "paraclet.save"
+                opts.save = paraclet.config.expand_path(save, "", home_dir())
+            }
             let journal = run.journal.clone() ?? ""
             if !journal.is_empty() {
                 opts.journal = journal

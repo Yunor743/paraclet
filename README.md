@@ -28,6 +28,9 @@ $ ./paraclet check                  # tmux, curl, model: is everything ready?
 $ ./paraclet -e engagement.md       # in a tmux pane, next to your work
 ```
 
+Progress is saved as you go in `./paraclet.save`: stop Paraclet whenever you
+like, start it again from the same folder and it picks the session up.
+
 You need tmux 3.2 or newer, curl and an OpenAI-compatible model. By default
 that is Ollama running locally with `qwen2.5-coder:14b`.
 
