@@ -22,6 +22,7 @@ pub fn call_once(c: Call, on_delta: str -> (), should_stop: () -> bool) -> str n
     }
     let outcome = try pump(mut child, c, on_delta, should_stop)
     let errors = std.bytes.Bytes.new()
+    // Message d'erreur de curl : au mieux, il n'éclaire qu'un échec déjà constaté.
     let _ = try child.read_stderr_within(mut errors, 100_000_000)
     let code: u8 = 0
     if outcome is .Err(_) {
@@ -169,10 +170,13 @@ pub fn probe_models(base_url: str, api_key: str, curl: str, connect_timeout_secs
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }) catch {
         std.sys.IoError { kind, .. } => fail LlmError { msg: "impossible de lancer « $curl » : $kind" },
     }
-    let _ = try child.write_all(std.bytes.of_str("${std.text.join(lines, "\n")}\n"))
+    let wrote = try child.write_all(std.bytes.of_str("${std.text.join(lines, "\n")}\n"))
     child.close_stdin()
     let out = std.sys.IoChild.close(move child) catch {
         std.sys.IoError { kind, .. } => fail LlmError { msg: "curl : $kind" },
+    }
+    if wrote is .Err(e) {
+        fail LlmError { msg: "écriture vers curl impossible : ${e.kind}" }
     }
     let t = split_trailer(out.stdout)
     if t.status == 0 {

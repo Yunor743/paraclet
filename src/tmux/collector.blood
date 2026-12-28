@@ -36,6 +36,7 @@ const MAX_PENDING: u64 = 16_777_216
 priv fn close_client(move c: Client) needs { std.sys.Process } {
     let Client { child, .. } = c
     child.close_stdin()
+    // Laisse au client le temps de se détacher ; sinon il est tué juste après.
     let _ = try child.wait_within(500_000_000)
     child.abort()
 }
@@ -151,7 +152,7 @@ pub fn run_collector(t: Tmux, read_only: bool, orders: std.sync.Channel<Order>, 
         let i: u64 = 0
         while i < clients.len() {
             if clients[i].dead {
-                let c = clients.swap_remove(i) catch { _ => break }
+                let c = clients.swap_remove(i) catch { NotFound { .. } => break }
                 let session = c.session.clone()
                 let reason = c.reason.clone()
                 close_client(move c)

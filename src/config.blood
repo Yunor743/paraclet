@@ -28,6 +28,7 @@ pub struct StateConfig {
     prompt_regex: str = DEFAULT_PROMPT_REGEX
 }
 
+@derive(Copy)
 pub struct FocusConfig {
     poll_secs: f64 = 2.0
     timeline_entries: u64 = 500

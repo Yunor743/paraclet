@@ -66,10 +66,6 @@ pub fn Parser.new() -> Parser {
     Parser {}
 }
 
-pub fn Parser.in_block(p: Parser) -> bool {
-    p.in_block
-}
-
 /// Traite une ligne complète, sans son `\n`. Renvoie la notification qu'elle
 /// porte, ou `.None` pour une garde ou une ligne de bloc.
 pub fn Parser.line(mut p: Parser, line: [u8]) -> Option<Notif> {
@@ -267,7 +263,7 @@ priv fn is_octal(c: u8) -> bool {
 }
 
 /// Toutes les notifications d'un flux complet (lignes terminées par `\n`).
-pub fn parse_lines(raw: [u8]) -> Vec<Notif> {
+priv fn parse_lines(raw: [u8]) -> Vec<Notif> {
     let p = Parser.new()
     let out = []
     let start: u64 = 0

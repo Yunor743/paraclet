@@ -4,11 +4,17 @@ priv const PROMPT_RE: str = r"^(?:\S+@\S+?)?[^\s$#❯➜»]{0,40}[$#❯➜»]\s(
 
 /// Sorties d'un pane dans la transcription réelle du control mode.
 priv fn fixture_outputs(pane: str) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read("tests/fixtures/control_session.txt")?
+    let p = paraclet.tmux.Parser.new()
     let out = []
-    for n in paraclet.tmux.parse_lines(std.sys.Fs.read("tests/fixtures/control_session.txt")?) {
-        if n is .Output { pane: id, data } && id == pane {
-            out.push(data.clone())
+    let start: u64 = 0
+    while paraclet.tmux.index_of(raw, '\n', start) is .Some(end) {
+        if p.line(raw[start..end]) is .Some(n) {
+            if n is .Output { pane: id, data } && id == pane {
+                out.push(data.clone())
+            }
         }
+        start = end + 1
     }
     out
 }

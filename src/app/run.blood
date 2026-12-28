@@ -88,8 +88,8 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     a.tz_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
     a.started_ms = wall_ms()
     a.reload_engagement()
-    if !cfg.context.engagement_path.is_empty() && a.engagement.is_empty() {
-        a.warn("fichier d'engagement absent ou vide : ${cfg.context.engagement_path}")
+    if !cfg.context.engagement_path.is_empty() && !a.engagement_missing && a.engagement.trim().is_empty() {
+        a.warn("fichier d'engagement vide : ${cfg.context.engagement_path}")
     }
     if !a.redactor.enabled() {
         std.sys.Stdio.eprintln("paraclet: attention : redaction désactivée, les secrets visibles dans tmux partiront en clair vers ${host_of(cfg.llm.base_url)}")
@@ -284,12 +284,13 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             next_publish = now + 250
         }
     }
+    // Fermeture en fin de programme : un échec ici n'a plus de conséquence.
     let _ = try std.sys.Signals.close(move signals)
     code
 }
 
 /// `paraclet state` : l'état reconstruit de chaque pane.
-pub fn App.dump_state(mut a: App) needs { std.sys.Stdio, std.sys.Clock } {
+pub fn App.dump_state(mut a: App) needs { std.sys.Stdio } {
     let focus = a.engine.focus_pane()
     let out = "paraclet ${paraclet.VERSION} : ${a.panes.len()} pane(s) observé(s) sur ${a.sessions.len()} session(s), ${a.tmux.describe()}\n"
     if focus.is_empty() {

@@ -289,6 +289,7 @@ priv fn Tracker.put(mut t: Tracker, c: u32) {
     if t.col < t.line.len() {
         t.line[t.col] = c
     } else {
+        t.line.reserve(t.col - t.line.len())
         while t.line.len() < t.col {
             t.line.push(' ')
         }

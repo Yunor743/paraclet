@@ -26,11 +26,20 @@ priv fn Printer.paint(p: Printer, style: str, text: str) -> str {
     if p.color { "$style$text$RESET" } else { text.clone() }
 }
 
+/// Ce que l'en-tête d'une analyse annonce.
+pub struct Header {
+    time: str
+    trigger: str
+    pane: str
+    label: str
+    merged: u64
+}
+
 /// En-tête d'une analyse : `[14:02:13] paraclet · command_finished · %12 (recon:nmap)`.
-pub fn Printer.header(p: Printer, time: str, trigger: str, pane: str, label: str, merged: u64) -> str {
-    let where_ = if pane.is_empty() { "" } else if label.is_empty() { " · $pane" } else { " · $pane ($label)" }
-    let more = if merged > 1 { " · +${merged - 1} fusionnés" } else { "" }
-    "\n${p.paint("$RED$BOLD", "[$time] paraclet · $trigger$where_$more")}\n"
+pub fn Printer.header(p: Printer, h: Header) -> str {
+    let where_ = if h.pane.is_empty() { "" } else if h.label.is_empty() { " · ${h.pane}" } else { " · ${h.pane} (${h.label})" }
+    let more = if h.merged > 1 { " · +${h.merged - 1} fusionnés" } else { "" }
+    "\n${p.paint("$RED$BOLD", "[${h.time}] paraclet · ${h.trigger}$where_$more")}\n"
 }
 
 /// Reçoit un fragment ; renvoie les lignes complètes à afficher.

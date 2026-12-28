@@ -19,6 +19,7 @@ pub struct App {
     log: Vec<LogLine> = []
     phase: Option<paraclet.findings.Phase> = .None
     engagement: str = ""
+    engagement_missing: bool = false
     busy: bool = false
     current: u64 = 0
     next_id: u64 = 1
@@ -331,10 +332,17 @@ pub fn App.reload_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.
     if path.is_empty() {
         return
     }
-    let text = std.sys.Fs.read_text(path) catch {
-        std.sys.IoError { .. } => "",
-        std.Malformed { .. } => "",
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = read else {
+        // Illisible (absent, supprimé, pas de l'UTF-8) : on garde le contenu
+        // précédent et on le signale une seule fois.
+        if !a.engagement_missing {
+            a.engagement_missing = true
+            a.warn("fichier d'engagement illisible : $path")
+        }
+        return
     }
+    a.engagement_missing = false
     if text != a.engagement {
         let first = a.engagement.is_empty() && a.analyses.is_empty()
         a.engagement = text
@@ -533,7 +541,7 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
         hash: built.hash.clone(),
         context: if a.opts.journal.is_empty() { "" } else { built.text.clone() },
     }
-    emit(a.printer.header(a.clock(wall), an.trigger, pane, label, trigger.merged))
+    emit(a.printer.header(paraclet.output.Header { time: a.clock(wall), trigger: an.trigger.clone(), pane: pane.clone(), label: label.clone(), merged: trigger.merged }))
     if a.opts.dry_run {
         an.status = "dry-run"
         an.advice = "Contexte de ${built.approx_tokens()} tokens environ (à blanc : aucun appel au modèle)."

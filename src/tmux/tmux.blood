@@ -154,7 +154,8 @@ pub fn parse_version(s: str) -> Option<(u64, u64)> {
     if parts.len() < 2 {
         return .None
     }
-    let major = std.num.parse_u64(parts[0]) catch { _ => return .None }
+    let major_opt: Option<u64> = try std.num.parse_u64(parts[0])
+    let .Some(major) = major_opt else { return .None }
     let digits = ""
     for i in 0..parts[1].len() {
         let c = parts[1].byte(i)
@@ -164,7 +165,8 @@ pub fn parse_version(s: str) -> Option<(u64, u64)> {
             break
         }
     }
-    let minor = std.num.parse_u64(digits) catch { _ => return .None }
+    let minor_opt: Option<u64> = try std.num.parse_u64(digits)
+    let .Some(minor) = minor_opt else { return .None }
     .Some((major, minor))
 }
 

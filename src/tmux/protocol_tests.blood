@@ -56,12 +56,11 @@ test "fixture output of pane %0 decodes" {
 test "blocks swallow lines starting with percent" {
     let p = Parser.new()
     assert p.line(b"%begin 1 10 1") is .None
-    assert p.in_block()
     assert p.line(b"%output %1 not a notification") is .None
+    // Fin d'un autre bloc : le bloc 10 reste ouvert.
     assert p.line(b"%end 1 9 1") is .None
-    assert p.in_block()
+    assert p.line(b"%sessions-changed") is .None
     assert p.line(b"%end 1 10 1") is .None
-    assert !p.in_block()
     assert p.line(b"%sessions-changed") is .Some(.SessionsChanged)
 }
 

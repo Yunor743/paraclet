@@ -38,7 +38,7 @@ pub struct AttachOpts {
 }
 
 /// Délai d'observation avant `state` et `prompt`.
-@derive(cli.Command)
+@derive(Copy, cli.Command)
 pub struct SettleOpts {
     @cli.Command(help: "Secondes d'observation avant d'afficher", default: "1.5", value_name: "SECONDES")
     settle: f64,

@@ -23,15 +23,6 @@ pub fn find(s: str, needle: str, start: u64) -> Option<u64> {
     (try s.find_from(needle, start)).ok()
 }
 
-/// `s` sans le préfixe `prefix`, ou `.None` s'il ne commence pas par lui.
-pub fn strip_prefix(s: str, prefix: str) -> Option<str> {
-    if s.starts_with(prefix) {
-        .Some(from(s, prefix.len()))
-    } else {
-        .None
-    }
-}
-
 /// Coupe `s` à `max` octets au plus, sur une frontière de caractère.
 pub fn clip(s: str, max: u64) -> str {
     if s.len() <= max {
