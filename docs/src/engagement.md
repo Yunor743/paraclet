@@ -41,7 +41,7 @@ Full example: [`engagement.example.md`](https://github.com/Yunor743/paraclet/blo
 ## How Paraclet reads the scope
 
 The model reads the whole file as you wrote it. Paraclet also reads the
-scope out of it, line by line, for the web UI's Mission view and to notice
+scope out of it, line by line, for the web UI's Engagement tab and to notice
 when the scope changes:
 
 - **Addresses and ranges** (`10.10.11.42`, `10.10.11.0/24`) count on every
@@ -53,7 +53,7 @@ when the scope changes:
 - A line about **your own side** (VPN, tun0, LHOST, my IP, attack box,
   listener) gives no target: `- VPN: tun0, 10.10.14.7` stays out of it.
 - **`a = b`**: one machine with several names. `cap.htb = 10.129.12.218`
-  makes one target in the Mission view, not two.
+  makes one target in the Engagement tab, not two.
 - **`old -> new`** (or `=>`, `→`): the machine changed address, like a Hack
   The Box machine that was reset. `10.129.12.180 -> 10.129.12.218`: the old
   address is no target any more, and what was found on it goes with the
@@ -67,7 +67,7 @@ when the scope changes:
 - VPN: tun0, 10.10.14.7
 ```
 
-The web UI's Engagement tab (Miscellaneous) shows the scope as Paraclet read
+The web UI's Engagement file tab (Miscellaneous) shows the scope as Paraclet read
 it, under the path of the file: check there that it reads what you meant.
 
 ## Changing it while Paraclet runs
@@ -108,7 +108,7 @@ The file takes about 18% of the message budget (more when other sections
 leave room) and is cut in the middle when too long.
 
 It is **redacted** like everything else: `password: Winter2024!` is sent
-masked, though the local web UI's Engagement tab shows it in clear.
+masked, though the local web UI's Engagement file tab shows it in clear.
 
 ## Without an engagement file
 

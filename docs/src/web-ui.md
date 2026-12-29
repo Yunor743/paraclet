@@ -23,7 +23,7 @@ startup line gives the address.
   In the Brain tab, what the folded panel frees goes to the note you read,
   not to the graph.
 - **Views**:
-  - **Mission**: the engagement on one circle (see [below](#mission)).
+  - **Engagement**: the engagement on one circle (see [below](#engagement)).
   - **Findings**: two rows of filters, **severity** (critical to
     hypothesis) and **status** (to review, closed by AI, confirmed, false
     positives), each with an **all** button; details, verdict and notes.
@@ -56,7 +56,7 @@ startup line gives the address.
     - **Terminals**: each pane, its running command, its last commands with
       exit code and output, and the detection mode (`osc133` or `regex`).
     - **Timeline**: where your focus went, and for how long.
-    - **Engagement**: the engagement file, the scope as Paraclet read it
+    - **Engagement file**: the engagement file, the scope as Paraclet read it
       (in scope, out of scope, one machine, moved: check it reads what you
       meant), and the folder's history (how many commits, the last one).
     - **Logs**: what happened, newest first: verdicts, lookups, AI closes,
@@ -71,10 +71,10 @@ scrolls.
 Each view has an address (`/#findings`, `/#brain`, `/#workspace`...); `a` asks for an
 analysis. Everything is built in, so it works offline.
 
-## Mission
+## Engagement
 
 <figure class="gravure wide">
-  <img src="assets/mission.webp" alt="The Mission tab: the mission Lantern in the centre with its phase ring, a node per target around it with fibers fanning out to its services (21/ftp, 8080/http, 445/smb...), one bar per finding tipped with a dot coloured by severity, the services named along an outer ring and the targets beyond it; curves cross the middle between linked targets. The panel on the right sums up the mission: scope, targets not explored yet, the most serious findings, what waits for a verdict.">
+  <img src="assets/mission.webp" alt="The Engagement tab: the mission Lantern in the centre with its phase ring, a node per target around it with fibers fanning out to its services (21/ftp, 8080/http, 445/smb...), one bar per finding tipped with a dot coloured by severity, the services named along an outer ring and the targets beyond it; curves cross the middle between linked targets. The panel on the right sums up the mission: scope, targets not explored yet, the most serious findings, what waits for a verdict.">
   <figcaption>Grouped by target: the hosts of the scope, explored or not, their services, their findings.</figcaption>
 </figure>
 

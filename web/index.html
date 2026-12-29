@@ -18,7 +18,7 @@
     <div class="scope-banner" id="scope-banner" role="status" hidden></div>
     <div class="tabbar">
       <nav class="tabs" aria-label="Views">
-        <button type="button" class="tab" data-view="mission">Mission</button>
+        <button type="button" class="tab" data-view="mission">Engagement</button>
         <button type="button" class="tab" data-view="findings" aria-current="page">Findings <span class="count" id="count-findings">0</span></button>
         <button type="button" class="tab" data-view="analyses">Advice <span class="count" id="count-analyses">0</span></button>
         <button type="button" class="tab" data-view="brain" title="notes Paraclet wrote in its brain">Brain <span class="count" id="count-brain">0</span></button>
@@ -29,15 +29,15 @@
         <button type="button" class="filter subtab" data-view="workspace">Workspace</button>
         <button type="button" class="filter subtab" data-view="terminals">Terminals <span class="count" id="count-terminals">0</span></button>
         <button type="button" class="filter subtab" data-view="timeline">Timeline</button>
-        <button type="button" class="filter subtab" data-view="engagement">Engagement</button>
+        <button type="button" class="filter subtab" data-view="engagement">Engagement file</button>
         <button type="button" class="filter subtab" data-view="logs">Logs</button>
       </nav>
     </div>
     <section class="view" id="view-mission" hidden aria-labelledby="h-mission">
-      <h2 class="visually-hidden" id="h-mission">Mission</h2>
+      <h2 class="visually-hidden" id="h-mission">Engagement</h2>
       <div class="mission-wrap">
         <div class="graph-box mission-box" id="mission-box">
-          <canvas id="mission" aria-label="Map of the mission: targets or kinds around it, their services, the findings, and what links them" role="img"></canvas>
+          <canvas id="mission" aria-label="Map of the engagement: targets or kinds around it, their services, the findings, and what links them" role="img"></canvas>
           <div class="graph-tools">
             <span class="muted small">by</span>
             <button type="button" class="filter" data-group="targets">target</button>
@@ -130,7 +130,7 @@
       <ol class="timeline" id="timeline-list"></ol>
     </section>
     <section class="view" id="view-engagement" hidden aria-labelledby="h-engagement">
-      <h2 class="visually-hidden" id="h-engagement">Engagement</h2>
+      <h2 class="visually-hidden" id="h-engagement">Engagement file</h2>
       <p class="muted" id="engagement-path"></p>
       <div class="scope-read" id="scope-read" aria-label="The scope as Paraclet reads it"></div>
       <pre class="engagement" id="engagement-text"></pre>

@@ -108,7 +108,7 @@ $ paraclet -c <(printf '[llm]\nbase_url = "http://127.0.0.1:18080/v1"\nmodel = "
 
 Blood has no `include_bytes`: `scripts/gen-assets.sh` turns `web/` into
 base64 constants (`src/web/assets.blood`), and `config.example.toml` and
-`skills/` into `src/template.blood`. The Mission tab lives in
+`skills/` into `src/template.blood`. The Engagement tab's map lives in
 `web/mission.js`, beside `web/app.js`. **Rerun it after changing them**; `nix flake check`
 and CI fail on a stale file. The JavaScript never inserts data with
 `innerHTML`: terminal output comes from the audited targets.

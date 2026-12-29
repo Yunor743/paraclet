@@ -158,8 +158,8 @@ One call at a time; what comes meanwhile is merged. The context hash unchanged? 
 ---
 layout: symbol
 image: /img/mission.webp
-alt: The Mission tab, targets and findings around one circle.
-caption: "The Mission tab: targets, services and findings around one circle."
+alt: The Engagement tab, targets and findings around one circle.
+caption: "The Engagement tab: targets, services and findings around one circle."
 ---
 
 # The web UI

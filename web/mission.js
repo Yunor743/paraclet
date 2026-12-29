@@ -1,4 +1,4 @@
-// Paraclet: the Mission view, a radial map of the engagement.
+// Paraclet: the Engagement view, a radial map of the engagement.
 //
 // The mission sits in the centre, with its phase. Around it, a ring of
 // sectors: the targets (hosts, those of the scope included, explored or

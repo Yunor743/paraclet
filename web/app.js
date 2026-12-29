@@ -1085,7 +1085,7 @@ function renderEngagement(s) {
   const e = s.engagement || {};
   $("engagement-path").textContent = e.path ? e.path : "No engagement file: the scope is unknown.";
   $("engagement-text").textContent = e.text || "";
-  // The scope as Paraclet reads it: what the Mission view and a change of
+  // The scope as Paraclet reads it: what the Engagement view and a change of
   // scope go by. Check here that it reads what you meant.
   const sc = s.scope || {};
   const rows = [];
