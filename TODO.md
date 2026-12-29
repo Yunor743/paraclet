@@ -21,22 +21,96 @@ done.
 - Check that Paraclet can still watch the tmux session it was started for
   when it runs inside herdr.
 
-### Burp MCP
+### HTTP proxies
+
+What Paraclet needs from a proxy is narrow, and the same for all of them:
+the traffic and the issues the proxy found, so analyses see the web side of
+the engagement and not just the terminal. So the first connector is built
+on one **HTTP source**, and each proxy is only an adapter to it:
+
+- an exchange: host, method, path, status, headers, a cut of the response,
+  when, and the proxy's tool it came through (proxy, repeater, scanner);
+- an issue: title, severity, URL, evidence.
+
+Everything else is written once, for every proxy:
+
+- **Read only.** Paraclet keeps its own allowlist of the tools or API calls
+  each connector may use, by name, and refuses the rest, whatever the
+  server offers and even when the server has a read-only mode of its own
+  (the same idea as the tmux allowlist). No request sent from Paraclet, no
+  scan started, no setting changed. A new invariant in AGENTS.md: a
+  connector only reads, through its allowlist.
+- **Redaction.** Secrets are masked like the terminal's before anything
+  reaches the model or the disk: cookies, Authorization and other
+  credential headers, and the bodies too (JWTs and session tokens pass
+  there).
+- **Scope.** The engagement scope is the filter: traffic to hosts out of
+  scope is ignored.
+- **Volume.** A proxy history holds thousands of requests: group them by
+  endpoint and keep what is new or stands out (a new host, 5xx errors,
+  redirects to a login, reflected parameters), with bodies cut.
+- **Tests.** A fake server per adapter in the end-to-end scenario.
+
+MCP is not always the right way in: it is made for agents that act, with
+dozens of tools. Where a proxy has a stable API of its own, reading it is
+simpler and easier to test; MCP is worth it where it is the official way.
+
+Order: Burp first, then the HAR import, then Caido; ZAP and Open Suite only
+when someone asks.
+
+#### Burp MCP
 
 [Burp MCP](https://portswigger.net/burp/documentation/desktop/tools/burp-mcp)
 lets an agent talk to Burp Suite. It is built into Burp Suite Professional;
 an older open-source extension,
 [PortSwigger/mcp-server](https://github.com/PortSwigger/mcp-server), does the
-same through an extension and listens on `127.0.0.1:9876` by default.
+same through an extension and listens on `127.0.0.1:9876` by default
+(Streamable HTTP at `/mcp`, legacy SSE at the root; no token).
 
-- Read the proxy history and the issues Burp found, so analyses see the web
-  side of the engagement and not just the terminal.
-- Use read tools only: no request sent from Paraclet, no scan started.
-- Mask secrets in what comes from Burp (cookies, tokens, Authorization
-  headers) with the same redaction as the terminal, before anything reaches
-  the model.
-- Keep the engagement scope as the filter: ignore traffic to hosts out of
-  scope.
+- Read the proxy history and the issues Burp found.
+- The extension asks in Burp for approval before reading the proxy history:
+  reading it on a schedule needs its auto-approval, to document.
+- Its tools are not listed in its README: read
+  `src/main/kotlin/net/portswigger/mcp/tools/Tools.kt` to build the
+  allowlist. Some send requests, and the config-editing ones sit behind a
+  checkbox of their own.
+
+#### HAR import
+
+Burp, ZAP, Caido, mitmproxy and the browsers' developer tools all export HAR
+files. Watching a folder of exports works with all of them, offline, with
+no token and no API to follow: less live than a connector, but a cheap
+fallback and a good format for the tests.
+
+#### Caido
+
+[Caido](https://caido.io/) is much used in bug bounty and CTFs.
+
+- No official MCP server found (`caido/mcp-server` answers 404). A
+  community one, [c0tton-fluff/caido-mcp-server](https://github.com/c0tton-fluff/caido-mcp-server)
+  (Go, MIT, stdio), has a server-side `--read-only` mode and masks
+  credential headers by default; it exposes 86 tools, many of which act
+  (sending requests, races on raw sockets, tamper rules).
+- Its access token expires after about seven days: tiresome over a long
+  engagement.
+- Probably better: read Caido's own GraphQL API, which that server wraps,
+  rather than depend on a third-party project.
+- Move it before Burp if the users are mostly on Hack The Box and bug
+  bounty rather than client engagements.
+
+#### ZAP
+
+No official ZAP MCP server found, and none is needed: ZAP has a stable REST
+API with a key. Mostly used for automated scans in CI, little as an
+interactive proxy: only on demand.
+
+#### Open Suite
+
+[Open Suite](https://github.com/open-web-security/open-suite) is a Burp-like
+suite in Java (AGPL-3.0, ZAP's scanner inside) with a built-in MCP ("Agents":
+a token per agent, a pause switch, a record of the calls). Its tools and how
+active the project stays are not known yet: watch it, don't integrate it
+now.
 
 ## Ideas and potential features
 
