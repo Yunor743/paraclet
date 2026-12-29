@@ -20,10 +20,25 @@ findings around one circle.
 
 ## Run it
 
-With Nix:
+With Nix, in one minute:
 
 ```console
-$ nix run github:Yunor743/paraclet -- -e engagement.md
+$ nix run github:Yunor743/paraclet -- init -c paraclet.toml
+$ nvim paraclet.toml # configure paraclet
+$ nvim engagement.md # specify the scope and rules of the pentest
+
+$ nix run github:Yunor743/paraclet -- -c paraclet.toml -e engagement.md
+paraclet 0.1.1: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at http://127.0.0.1:6660
+paraclet: watching session audit ($0)
+
+[14:02:13] paraclet · command_finished · %3 (audit:recon)
+CONTEXT: nmap scan finished on 10.10.11.42.
+HYPOTHESIS: vsftpd 3.0.3 may accept anonymous login.
+NEXT STEPS:
+1. Try anonymous login: ftp anonymous@10.10.11.42
+WARNING: 10.10.12.7 is out of scope.
+
+  + [medium] vsftpd 3.0.3 exposed · 10.10.11.42:21
 ```
 
 Without Nix, grab the static binary from the
