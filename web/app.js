@@ -30,6 +30,8 @@ const ui = {
   // False positives are out of the way until asked for; the ones the AI
   // closed stay in sight until the pentester has looked at them.
   status: new Set(["review", "ai", "confirmed"]),
+  // The advice opened to read their detailed version.
+  openAdvice: new Set(),
   // What the pentester is typing, per finding: kept across refreshes.
   drafts: {},
   detailKey: "",
@@ -364,15 +366,33 @@ function renderAnalyses(s) {
       : a.status === "skipped"
         ? h("p", { class: "muted" }, `Gate: nothing significant${a.error ? ` (${a.error})` : ""}.`)
         : renderAdvice(a.advice, a.status === "streaming");
-    return h("li", { class: quiet ? "analysis quiet" : "analysis" },
+    const open = ui.openAdvice.has(a.id);
+    const detailed = a.status === "done" && a.advice && !/^nothing new/i.test(a.advice.trim());
+    return h("li", { class: `${quiet ? "analysis quiet" : "analysis"}${open ? " open" : ""}` },
       h("div", { class: "analysis-head" },
         h("strong", null, a.at),
         h("span", null, a.trigger + (a.merged > 1 ? ` (+${a.merged - 1})` : "")),
         h("span", null, `${a.pane} ${a.label || ""}`),
         h("span", null, a.status === "streaming" ? "running" : a.status === "dry-run" ? "dry run" : ""),
         a.findings && a.findings.length ? h("span", null, `${a.findings.length} finding(s)`) : null),
-      body);
+      body,
+      detailed ? h("button", {
+        type: "button",
+        class: "detail-toggle",
+        "aria-expanded": open ? "true" : "false",
+        onclick: () => { if (open) ui.openAdvice.delete(a.id); else ui.openAdvice.add(a.id); renderAnalyses(ui.state); },
+      }, open ? "▾ hide the details" : `▸ details${a.detail_status === "done" ? "" : a.detail_status === "writing" ? " (being written…)" : a.detail_status === "" ? " (queued)" : ""}`) : null,
+      detailed && open ? h("div", { class: "advice-detail" }, detailView(a)) : null);
   }));
+}
+
+// The long version of an advice, written in the background.
+function detailView(a) {
+  if (a.detail_status === "done") return markdown(a.detail);
+  if (a.detail_status === "writing") return h("p", { class: "muted" }, "Paraclet is writing the detailed version on its background worker. It shows here as soon as it is done.");
+  if (a.detail_status === "error") return h("p", { class: "error" }, a.detail || "The detailed version could not be written.");
+  if (a.detail_status === "old") return h("p", { class: "muted" }, "No detailed version: this advice is from an earlier session, or too old.");
+  return h("p", { class: "muted" }, "Queued: the background worker writes it when it is free (learning and introspection come first). [llm] details = false turns this off.");
 }
 
 function renderPanes(s) {
@@ -950,7 +970,8 @@ function renderSide(s) {
     }
   }
   fill($("propose-text"), steps.length
-    ? h("ol", null, steps.map((x) => h("li", null, ...withCode(x))))
+    ? [h("ol", null, steps.map((x) => h("li", null, ...withCode(x)))),
+      last && last.status === "done" ? h("button", { type: "button", class: "wikilink details-link", onclick: () => { ui.openAdvice.add(last.id); show("analyses"); } }, last.detail_status === "done" ? "details ›" : "details (being written) ›") : null]
     : h("p", { class: "muted" }, last ? "Nothing new to suggest." : "Nothing yet. Watching."));
   $("analyze").disabled = Boolean(busy);
 

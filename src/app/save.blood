@@ -313,6 +313,14 @@ pub fn replay_events(text: str, run: u64) -> Replay {
                 r.panes.push(SavedPane { id: pane, session_id: session, address: text_of(v, "address"), label: text_of(v, "label"), path: text_of(v, "path"), commands: [c.clone()] })
             }
             r.last_ms = std.num.max(r.last_ms, c.ended_ms)
+        } else if kind == "detail" {
+            let want = u64_of(v, "id")
+            for an in mut r.analyses {
+                if an.id == want {
+                    an.detail = text_of(v, "text")
+                    an.detail_status = "done"
+                }
+            }
         } else if kind == "analysis" {
             let an = Analysis {
                 id: u64_of(v, "id"),
@@ -328,6 +336,7 @@ pub fn replay_events(text: str, run: u64) -> Replay {
                 error: text_of(v, "error"),
                 tokens: u64_of(v, "tokens"),
                 hash: text_of(v, "hash"),
+                detail_status: "old",
             }
             if v.get_view("findings") is .Some(ids) {
                 for k in 0..ids.len() {

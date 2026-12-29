@@ -79,7 +79,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         for f in an.finding_ids {
             ids.push("$f")
         }
-        o.push_str("{\"id\":${an.id},\"trigger\":${js(an.trigger)},\"pane\":${js(an.pane)},\"label\":${js(an.label)},\"at\":${js(a.clock(an.at_ms))},\"status\":${js(an.status)},\"advice\":${js(an.advice)},\"error\":${js(an.error)},\"merged\":${an.merged},\"tokens\":${an.tokens},\"run\":${an.run},\"findings\":[${std.text.join(ids, ",")}]}")
+        o.push_str("{\"id\":${an.id},\"trigger\":${js(an.trigger)},\"pane\":${js(an.pane)},\"label\":${js(an.label)},\"at\":${js(a.clock(an.at_ms))},\"status\":${js(an.status)},\"advice\":${js(an.advice)},\"error\":${js(an.error)},\"merged\":${an.merged},\"tokens\":${an.tokens},\"run\":${an.run},\"detail\":${js(an.detail)},\"detail_status\":${js(an.detail_status)},\"findings\":[${std.text.join(ids, ",")}]}")
     }
     o.push_str("]")
 

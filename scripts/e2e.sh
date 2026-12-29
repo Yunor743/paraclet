@@ -160,6 +160,17 @@ done
 grep -q '"trigger":"manual"' "$work/run.jsonl" || fail "manual trigger missing from the journal"
 pass "manual analysis from the web UI"
 
+# The advice stays short; its detailed version is written in the background.
+for _ in $(seq 100); do
+  curl -s "http://127.0.0.1:$web_port/api/state" >"$work/state-detail.json"
+  grep -q 'lantern-detail-7' "$work/state-detail.json" && break
+  sleep 0.1
+done
+grep -q '"detail_status":"done"' "$work/state-detail.json" || fail "no advice got its detailed version"
+grep -q 'lantern-detail-7' "$work/state-detail.json" || fail "the detailed version is not in the state"
+grep -q 'lantern-detail-7' "$work/out.txt" && fail "the detailed version was printed on standard output"
+pass "advice kept short, its detailed version written in the background"
+
 grep -q 'hunter2' "$work/run.jsonl" && fail "a secret leaked into the context that was sent"
 grep -q 'DB_PASSWORD=<SECRET_1>' "$work/run.jsonl" || fail "secret not replaced by its placeholder"
 pass "redaction of the context that was sent"
@@ -185,6 +196,7 @@ grep -q '"title":"vsftpd 3.0.3 exposed"' "$save/engagement.json" || fail "findin
 grep -rq hunter2 "$save" && fail "a secret was written to the engagement folder"
 grep -q 'DB_PASSWORD=<SECRET_1>' "$events" || fail "the command is missing from the run's journal"
 grep -q '"type":"analysis"' "$events" || fail "the analyses are missing from the run's journal"
+grep -q '"type":"detail".*lantern-detail-7' "$events" || fail "the detailed version is not in the run's journal"
 [[ -d "$save/brain" ]] || fail "no brain/ folder in the engagement folder"
 [[ -s "$save/skills/README.md" ]] || fail "no skills/ folder, or no README in it"
 pass "engagement folder written as it goes, private, without secrets, brain/ and skills/ ready"

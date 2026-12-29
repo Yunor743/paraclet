@@ -218,7 +218,9 @@ pub fn App.introspect_mark(a: App) -> str {
 /// Starts a learning or an introspection when it is due and the load allows
 /// it. Called on every turn of the main loop: cheap when nothing is due.
 pub fn App.brain_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Fs, std.sys.Clock } {
-    if !a.brain_on() || a.thought_job != 0 {
+    // One job at a time on the background worker: a detail being written
+    // finishes first.
+    if !a.brain_on() || a.thought_job != 0 || a.detail_job != 0 {
         return
     }
     let now = wall_ms()

@@ -127,6 +127,8 @@ patterns.
 | `retry_initial_ms` | `1000` | First delay, doubled on each retry; `Retry-After` is respected. |
 | `system_prompt_path` | `""` | File that replaces the built-in system prompt. |
 | `curl` | `curl` | curl binary to use. |
+| `details` | `true` | Write a detailed version of each advice (why, what each command does, what to look for, what if it fails), on the background worker when it is free, shown when you open the advice in the web UI. The advice itself stays short. `false` saves the calls. |
+| `details_max_tokens` | `2500` | Longest detailed version. |
 
 Examples of `base_url`: Ollama `http://127.0.0.1:11434/v1`, llama.cpp
 `http://127.0.0.1:8080/v1`, vLLM `http://127.0.0.1:8000/v1`, OpenRouter

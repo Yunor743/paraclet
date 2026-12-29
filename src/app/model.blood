@@ -49,8 +49,14 @@ pub struct Analysis {
     hash: str = ""
     /// Run the analysis belongs to (0 when nothing is saved).
     run: u64 = 0
-    /// Context that was sent (redacted), only kept for the journal.
+    /// Context that was sent (redacted), kept for the journal and for the
+    /// detailed version.
     context: str = ""
+    /// The detailed version of the advice (see details.blood), and where it
+    /// stands: "" (to write), "writing", "done", "error", "old" (from an
+    /// earlier session, not written).
+    detail: str = ""
+    detail_status: str = ""
 }
 
 /// A line of the feed (right column of the web UI).

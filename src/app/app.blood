@@ -70,6 +70,9 @@ pub struct App {
     intel_inflight: Vec<str> = []
     /// When lookups were sent in the last hour (`[intel] max_per_hour`).
     intel_sent_ms: Vec<i64> = []
+    /// The detail job running on the background worker, and its analysis.
+    detail_job: u64 = 0
+    detail_for: u64 = 0
     /// Full-screen views (vim, less...), and the next capture (see screens.blood).
     views: Vec<ScreenView> = []
     screen_next_ms: i64 = 0
@@ -699,7 +702,7 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
         tokens: built.approx_tokens(),
         hash: built.hash.clone(),
         run: a.run.id,
-        context: if a.opts.journal.is_empty() { "" } else { built.text.clone() },
+        context: if a.opts.journal.is_empty() && !a.cfg.llm.details { "" } else { built.text.clone() },
     }
     emit(a.printer.header(paraclet.output.Header { time: a.clock(wall), trigger: an.trigger.clone(), pane: pane.clone(), label: label.clone(), merged: trigger.merged }))
     if a.opts.dry_run {

@@ -559,3 +559,17 @@ a:hover { color: #ff6a6a; }
 .tree-hint { margin-left: auto; padding-left: 12px; font-size: 11px; font-weight: 400; color: var(--ash); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
 .workspace-file { max-height: calc(100vh - 170px); overflow: auto; }
 @media (max-width: 1100px) { .workspace-split { grid-template-columns: minmax(0, 1fr); } }
+
+/* --- the detailed version of an advice --------------------------------------------- */
+.detail-toggle {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ash);
+  background: none;
+  border: 0;
+  padding: 6px 0 0;
+  cursor: pointer;
+}
+.detail-toggle:hover, .analysis.open .detail-toggle { color: var(--bone); }
+.advice-detail { border-left: 1px solid var(--line-strong); margin: 8px 0 0; padding: 2px 0 2px 14px; }
+.details-link { font-size: 12px; margin-top: 8px; }

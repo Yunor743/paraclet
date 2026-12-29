@@ -80,6 +80,10 @@ if [[ "$body" == *'your second brain'* ]]; then
   brain_reply '{\"summary\": \"Mapped the FTP service on the target.\", \"notes\": [{\"path\": \"hosts/10.10.11.42\", \"title\": \"10.10.11.42\", \"kind\": \"host\", \"tags\": [\"ftp\"], \"body\": \"vsftpd 3.0.3 on 21, see [[F1]] and [[lessons/ftp-first]].\"}, {\"path\": \"lessons/ftp-first\", \"title\": \"Try FTP first\", \"kind\": \"lesson\", \"body\": \"Anonymous FTP is quick to check on [[hosts/10.10.11.42]].\"}, {\"path\": \"../../escape\", \"body\": \"stays inside\"}], \"findings\": [{\"title\": \"FTP banner leaks the hostname lantern-ftp\", \"severity\": \"low\", \"target\": \"10.10.11.42:21\", \"evidence\": \"220 lantern-ftp (vsFTPd)\"}]}'
   exit 0
 fi
+if [[ "$body" == *'read the detailed version'* ]]; then
+  reply "200 OK" "application/json" '{"choices":[{"message":{"role":"assistant","content":"## Why anonymous FTP first\nvsftpd 3.0.3 answered on 21 (lantern-detail-7): an anonymous login is the cheapest check."}}]}'
+  exit 0
+fi
 if [[ "$body" == *'think it through'* ]]; then
   brain_reply '{\"summary\": \"The FTP service and the backups may chain.\", \"hypotheses\": [{\"title\": \"Backups on FTP hold credentials\", \"target\": \"10.10.11.42:21\", \"rationale\": \"anonymous FTP may list backups\", \"steps\": [\"ftp anonymous@10.10.11.42\", \"get backup.zip\"], \"links\": [\"F1\", \"hosts/10.10.11.42\"]}], \"close\": [{\"finding\": \"F1\", \"proof\": \"already ruled by the human, must be refused\"}, {\"finding\": \"F2\", \"proof\": \"nc 10.10.11.42 21 now answers vsftpd 3.0.5, which is patched\"}]}'
   exit 0

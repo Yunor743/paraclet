@@ -90,6 +90,10 @@ max_retries = 3               # 429, 5xx, network errors
 retry_initial_ms = 1000       # exponential backoff, Retry-After is honored
 # system_prompt_path = "advisor.md"   # replaces the built-in system prompt
 curl = "curl"                 # curl binary used to talk to the model
+# The advice stays short; a detailed version of each one is written on the
+# background worker when it is free, shown when you open it in the web UI.
+details = true
+details_max_tokens = 2500
 
 [web]
 enabled = true                # web UI to browse findings

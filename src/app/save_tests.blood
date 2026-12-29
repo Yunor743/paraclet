@@ -79,3 +79,24 @@ test "dates are local and correct across years" {
 test "run folders are numbered on three digits" {
     assert run_dir_name(1) == "001" && run_dir_name(42) == "042" && run_dir_name(123) == "123"
 }
+
+test "a detailed advice comes back with its analysis; one without stays as it was" {
+    let a1 = "{\"type\":\"analysis\",\"id\":4,\"status\":\"done\",\"advice\":\"NEXT STEPS: x\",\"at_ms\":10}"
+    let a2 = "{\"type\":\"analysis\",\"id\":5,\"status\":\"done\",\"advice\":\"NEXT STEPS: y\",\"at_ms\":20}"
+    let r = replay_events("$a1\n$a2\n${detail_event(4, "## Why\nbecause")}", 1)
+    assert r.analyses.len() == 2
+    assert r.analyses[0].detail == "## Why\nbecause" && r.analyses[0].detail_status == "done"
+    assert r.analyses[1].detail.is_empty() && r.analyses[1].detail_status == "old"
+}
+
+test "only fresh advice with something to say gets a detailed version" {
+    let an = Analysis { id: 1, trigger: "manual", pane: "%0", label: "", at_ms: 1_000_000, merged: 1, status: "done", advice: "NEXT STEPS: x", context: "ctx" }
+    assert needs_detail(an, 1_000_500)
+    assert !needs_detail(an, 1_000_000 + DETAIL_FRESH_MS)
+    let quiet = an.clone()
+    quiet.advice = "nothing new"
+    assert !needs_detail(quiet, 1_000_500)
+    let started = an.clone()
+    started.detail_status = "writing"
+    assert !needs_detail(started, 1_000_500)
+}

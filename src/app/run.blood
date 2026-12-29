@@ -339,7 +339,9 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         loop {
             match bg_outcomes.try_recv() {
                 .Ok(o) => {
-                    let _ = a.on_thought(o)
+                    if !a.on_thought(o) {
+                        let _ = a.on_detail(o)
+                    }
                 },
                 .Err(_) => break,
             }
@@ -415,6 +417,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             a.brain_tick(bg_jobs)
         }
         a.intel_tick(intel_jobs)
+        a.detail_tick(bg_jobs)
         a.screen_tick()
     }
     if saving {

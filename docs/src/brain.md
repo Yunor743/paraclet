@@ -37,7 +37,8 @@ nothing is ever deleted.
 ## Learning and introspection
 
 Two heavier jobs run on a second worker, so an analysis never waits behind
-them.
+them. When it has nothing else to do, the same worker writes the detailed
+version of the latest advice (`[llm] details`).
 
 - **Learning** rereads what happened since last time (analyses, findings,
   your verdicts and notes, recaps of earlier runs) and the **session

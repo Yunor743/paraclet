@@ -1,0 +1,117 @@
+/// The detailed version of each piece of advice. The advice itself stays
+/// short (stdout, the feed, the Advice tab); on the background worker, when
+/// it has nothing else to do, the model rereads what it saw and its short
+/// advice and writes the long version: why, what each command does, what to
+/// look for in the output, what to try if it fails. The web UI shows it when
+/// an advice is opened.
+namespace paraclet.app
+
+/// Advice older than this is not detailed any more: it is history.
+pub const DETAIL_FRESH_MS: i64 = 1_800_000
+
+/// The journal line of a detail, applied to its analysis when the run is
+/// read back.
+pub fn detail_event(id: u64, text: str) -> str {
+    "{\"type\":\"detail\",\"id\":$id,\"text\":${js(text)}}\n"
+}
+
+/// Is this analysis worth a detailed version?
+pub fn needs_detail(an: Analysis, now_ms: i64) -> bool {
+    an.status == "done" && an.detail_status.is_empty() && !an.context.is_empty() && !an.advice.trim().is_empty() && !an.advice.trim().lower().starts_with("nothing new") && now_ms - an.at_ms < DETAIL_FRESH_MS
+}
+
+/// Sends the newest advice still waiting for its detailed version, when the
+/// background worker is free (learning and introspection come first).
+pub fn App.detail_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Clock } {
+    if !a.cfg.llm.details || a.opts.dry_run || a.detail_job != 0 || a.thought_job != 0 {
+        return
+    }
+    if !a.cfg.brain.parallel && a.busy {
+        return
+    }
+    let now = wall_ms()
+    // Too old to be detailed: the context kept for it can go.
+    for an in mut a.analyses {
+        if an.detail_status.is_empty() && !an.context.is_empty() && now - an.at_ms >= DETAIL_FRESH_MS {
+            an.detail_status = "old"
+            if a.opts.journal.is_empty() {
+                an.context = ""
+            }
+        }
+    }
+    let i = a.analyses.len()
+    while i > 0 {
+        i -= 1
+        if !needs_detail(a.analyses[i], now) {
+            continue
+        }
+        let an = a.analyses[i].clone()
+        let model = if a.cfg.brain.model.is_empty() { a.cfg.llm.model.clone() } else { a.cfg.brain.model.clone() }
+        let message = "# What you saw\n${an.context}\n\n# Your short advice\n${an.advice.trim()}\n"
+        let id = a.next_id
+        a.next_id += 1
+        let job = paraclet.llm.Job {
+            id,
+            call: a.call_for(model, [paraclet.llm.Msg.system(paraclet.llm.DETAIL_SYSTEM_PROMPT), paraclet.llm.Msg.user(message)], false, a.cfg.llm.details_max_tokens),
+            max_retries: a.cfg.llm.max_retries,
+            retry_initial_ms: a.cfg.llm.retry_initial_ms,
+        }
+        if jobs.send(job) is .Err(_) {
+            return
+        }
+        a.detail_job = id
+        a.detail_for = an.id
+        a.analyses[i].detail_status = "writing"
+        a.dirty = true
+        return
+    }
+}
+
+/// The answer to a detail job. Returns false when the outcome belongs to
+/// something else.
+pub fn App.on_detail(mut a: App, o: paraclet.llm.Outcome) -> bool {
+    let id = match o {
+        .Delta { id, .. } => id,
+        .Done { id, .. } => id,
+        .Skipped { id, .. } => id,
+        .Failed { id, .. } => id,
+    }
+    if a.detail_job == 0 || id != a.detail_job {
+        return false
+    }
+    if o is .Delta { .. } {
+        return true
+    }
+    a.detail_job = 0
+    let written: Option<(u64, str)> = .None
+    for an in mut a.analyses {
+        if an.id != a.detail_for {
+            continue
+        }
+        match o {
+            .Done { text, .. } => {
+                an.detail = a.redactor.mask_known(text.trim())
+                an.detail_status = if an.detail.is_empty() { "error" } else { "done" }
+            },
+            .Failed { error, .. } => {
+                an.detail_status = "error"
+                an.detail = "The detailed version could not be written: ${paraclet.util.clip(error, 300)}"
+            },
+            _ => {
+                an.detail_status = "error"
+            },
+        }
+        // The context was only kept for this (and the journal).
+        if a.opts.journal.is_empty() {
+            an.context = ""
+        }
+        if an.detail_status == "done" {
+            written = .Some((an.id, an.detail.clone()))
+        }
+    }
+    if written is .Some(w) {
+        a.record(detail_event(w.0, w.1))
+    }
+    a.dirty = true
+    true
+}

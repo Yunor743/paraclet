@@ -16,7 +16,10 @@ startup line gives the address.
     hypothesis) and **status** (to review, closed by AI, confirmed, false
     positives), each with an **all** button; details, verdict and notes.
   - **Advice**: every analysis and what it advised, newest first, the
-    running one live.
+    running one live. The advice is kept short; click **details** under one
+    for its long version (what it saw, why each step, what to look for,
+    what to try if it fails), written on the background worker meanwhile.
+    **I suggest** links to it too.
   - **Brain**: notes, findings and runs as an Obsidian-like graph. Scroll to
     zoom, drag to pan or move a node, click to read. `/#brain:hosts/10.10.11.42`
     opens on a node. See [Brain and introspection](brain.md).
