@@ -162,7 +162,7 @@ See [Brain and introspection](brain.md).
 | `learn_every_minutes` | `30.0` | Shortest time between two learnings, and only if something is new. |
 | `introspect_every_minutes` | `60.0` | Same for introspections. |
 | `max_load` | `0.0` | Skip while the 1-minute load per CPU is above this. `0`: never skip. |
-| `max_tokens` | `2500` | Longest answer for this work. |
+| `max_tokens` | `8000` | Longest answer for this work. A model that reasons before answering (DeepSeek, o-series, R1...) can spend it all thinking: Paraclet then tries again with three times the room, up to 32000, and says so if that is still not enough. |
 
 ## `[skills]`
 

@@ -128,20 +128,35 @@ priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> (), should_st
     out
 }
 
+/// The most a call grows to when the model ran out of tokens.
+pub const MAX_BOOSTED_TOKENS: u64 = 32000
+
 /// A call with retries: 429, 5xx and network errors, exponential backoff,
 /// `Retry-After` honoured. No retry once some text has been streamed.
 pub fn chat(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> (), should_stop: () -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
     let attempt: u64 = 0
     let delay = std.num.max(retry_initial_ms, 100)
+    let call = c.clone()
+    let boosts: u64 = 0
     loop {
         let streamed = false
-        let r = try call_once(c, { d =>
+        let r = try call_once(call, { d =>
             streamed = true
             on_delta(d)
         }, should_stop)
         match r {
             .Ok(text) => return text,
             .Err(e) => {
+                // Out of tokens before any answer: once or twice more, with
+                // three times the room (a reasoning model thinks first).
+                if e.out_of_tokens && !streamed && boosts < 2 && call.max_tokens < MAX_BOOSTED_TOKENS && !should_stop() {
+                    call.max_tokens = std.num.min(call.max_tokens * 3, MAX_BOOSTED_TOKENS)
+                    boosts += 1
+                    continue
+                }
+                if e.out_of_tokens {
+                    fail LlmError { msg: "${e.msg} (it had ${call.max_tokens})", out_of_tokens: true }
+                }
                 if !e.retryable || streamed || attempt >= max_retries || should_stop() {
                     fail e
                 }

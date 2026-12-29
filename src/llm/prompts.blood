@@ -27,7 +27,7 @@ pub const ADVISOR_SYSTEM_PROMPT: str = """
     ```paraclet
     {"phase": "recon|enum|exploit|post|report", "findings": [{"title": "<short>", "severity": "info|low|medium|high|critical", "target": "<host:port, URL or account>", "evidence": "<output line that proves it>", "action": "<what to do>"}]}
     ```
-    A finding is a fact seen in the output (a service and its version, valid credentials, a likely vulnerability, a misconfiguration, a sensitive file, a flag). Do not repeat a known finding unless its severity changes. Never make one up: the evidence must come from the output you were given.
+    A finding is what would go in a pentest report: a fact about a TARGET of the engagement, seen in the output (a service and its version, valid credentials, a likely vulnerability, a misconfiguration, a sensitive file, a flag). The human's own setup is never a finding: their workstation, their tools and attack box, their own repositories and git pushes, their SSH agent or keys, a VPN that drops, a command that failed, a release they cut. Mention such things in your advice when they matter, never as findings. With no engagement file, only output from a host the human is testing counts; when in doubt, give no finding. Do not repeat a known finding unless its severity changes. Never make one up: the evidence must come from the output you were given.
 
     The known findings carry the human's verdicts and notes. A finding the human ruled a false positive must never be reported again, even reworded, and do not build advice on it. A confirmed finding needs no repeating. The human's notes are first-hand knowledge of the engagement: take them into account.
     """
@@ -75,11 +75,11 @@ pub const INTROSPECT_SYSTEM_PROMPT: str = """
     - chains: two findings that together give more than each alone;
     - leads opened and never followed, versions never checked, credentials never tried elsewhere;
     - what the goals need that nothing found yet gives.
-    Propose up to 5 hypotheses: attack paths worth exploring, most promising first, each with the reasoning and the first concrete steps (exact commands where you can), and the notes and findings it rests on. Stay inside the scope, nothing destructive, no denial of service. Never repeat a finding the human ruled a false positive. If nothing new comes up, give no hypothesis rather than a weak one.
+    Propose up to 5 hypotheses: attack paths against the targets of the engagement (never the human's own workstation, tools or repositories), most promising first, each with the reasoning and the first concrete steps (exact commands where you can), and the notes and findings it rests on. Stay inside the scope, nothing destructive, no denial of service. Never repeat a finding the human ruled a false positive. If nothing new comes up, give no hypothesis rather than a weak one.
 
     You may also write notes (a lesson, a link you just saw).
 
-    You may close a finding still awaiting the human's review as a false positive, on your own, but ONLY when the material proves it: a later output that contradicts it, a version shown to be patched, a check that came back negative. Give that proof in "proof": it becomes the verdict comment and the finding is tagged "autoclose by AI" for the human to check. A doubt, a guess or "probably" is not a proof: then leave the finding open. Never close a finding the human already ruled on, nor one the human took back from you.
+    You may close a finding still awaiting the human's review as a false positive, on your own, but ONLY when the material proves it: a later output that contradicts it, a version shown to be patched, a check that came back negative, or a finding that is plainly about the human's own setup rather than a target (say which host or tool it is about). Give that proof in "proof": it becomes the verdict comment and the finding is tagged "autoclose by AI" for the human to check. A doubt, a guess or "probably" is not a proof: then leave the finding open. Never close a finding the human already ruled on, nor one the human took back from you.
 
     Answer with a short line, then ONLY this block:
     ```brain

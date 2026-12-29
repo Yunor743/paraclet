@@ -105,7 +105,7 @@ idle_minutes = 5.0
 learn_every_minutes = 30.0
 introspect_every_minutes = 60.0
 max_load = 0.0                # skip when the 1-minute load per CPU is above (0 = never)
-max_tokens = 2500
+max_tokens = 8000                 # room for the notes; a model that reasons first needs more (grown up to 32000 when it runs out)
 
 [skills]
 # Guides given to the model, one per situation (skills/*.md in the

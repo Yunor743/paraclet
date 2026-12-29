@@ -111,7 +111,7 @@ pub struct BrainConfig {
     /// Skip the background work when the 1-minute load per CPU is above
     /// this (0 = never skip; useful with a local model).
     max_load: f64 = 0.0
-    max_tokens: u64 = 2500
+    max_tokens: u64 = 8000
 }
 
 /// Skills (see src/skills.blood): guides added to the model's instructions.

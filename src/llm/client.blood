@@ -41,6 +41,9 @@ pub struct LlmError {
     retryable: bool = false
     /// Delay asked by the server (`Retry-After`), in milliseconds.
     retry_after_ms: u64 = 0
+    /// The model stopped at max_tokens before writing anything (it spent
+    /// them reasoning): worth one more try with more room.
+    out_of_tokens: bool = false
 }
 
 impl std.Show for LlmError {
@@ -199,13 +202,32 @@ pub fn parse_completion(body: str) -> str fails { LlmError } {
             if first.get_view("message") is .Some(m) {
                 if m.get_view("content") is .Some(c) {
                     if c.as_str() is .Some(text) {
-                        return text.clone()
+                        if !text.trim().is_empty() {
+                            return text.clone()
+                        }
                     }
                 }
             }
         }
     }
+    if finish_reason(v) == "length" {
+        fail LlmError { msg: "the model spent its whole max_tokens before writing an answer (it reasons first): raise max_tokens, or pick a model that does not reason", out_of_tokens: true }
+    }
     fail LlmError { msg: "answer without content: ${paraclet.util.clip(body.trim(), 300)}" }
+}
+
+/// Why the first choice ended ("stop", "length"...), "" when not said.
+priv fn finish_reason(v: std.json.Value) -> str {
+    if v.get_view("choices") is .Some(choices) {
+        if choices.at_view(0) is .Some(first) {
+            if first.get_view("finish_reason") is .Some(r) {
+                if r.as_str() is .Some(s) {
+                    return s.clone()
+                }
+            }
+        }
+    }
+    ""
 }
 
 /// The gate's verdict.

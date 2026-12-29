@@ -55,6 +55,11 @@ test "sse lines" {
 test "completion and gate parsing" {
     assert parse_completion("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}")? == "ok"
     assert (try parse_completion("{\"error\":\"bad key\"}")) is .Err(e) && e.msg.contains("bad key")
+    // A reasoning model that used every token thinking: no content, "length".
+    let starved = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"reasoning\":\"...\"},\"finish_reason\":\"length\"}]}"
+    assert (try parse_completion(starved)) is .Err(e) && e.out_of_tokens && e.msg.contains("max_tokens")
+    assert (try parse_completion("{\"choices\":[{\"message\":{\"content\":\"  \"},\"finish_reason\":\"length\"}]}")) is .Err(e) && e.out_of_tokens
+    assert (try parse_completion("{\"choices\":[{\"message\":{\"content\":null},\"finish_reason\":\"stop\"}]}")) is .Err(e) && !e.out_of_tokens
     let v = parse_gate("Voici : {\"significant\": false, \"reason\": \"rien\"} fin")?
     assert !v.significant && v.reason == "rien"
     assert (try parse_gate("oui")) is .Err(_)
