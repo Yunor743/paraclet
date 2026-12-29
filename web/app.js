@@ -298,7 +298,7 @@ function renderDetail(f) {
   const note = h("textarea", {
     class: "field",
     rows: 3,
-    placeholder: "A note, in markdown. Ctrl+Enter to add it.",
+    placeholder: "A note, in markdown. [Ctrl+Enter] to add it.",
     "aria-label": "New note",
     oninput: (e) => { d.note = e.target.value; },
     onkeydown: (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) addNote(); },
@@ -916,7 +916,7 @@ function renderQuestions(s) {
   $("count-questions").textContent = open.length ? `· ${open.length} waiting` : "";
   fill($("questions-list"), [
     ...open.map((q) => {
-      const box = h("textarea", { class: "field", rows: 2, placeholder: "Your answer. Ctrl+Enter to send it.", "aria-label": `Answer to: ${q.text}` });
+      const box = h("textarea", { class: "field", rows: 2, placeholder: "Your answer. [Ctrl+Enter] to send it.", "aria-label": `Answer to: ${q.text}` });
       box.value = ui.answers[q.id] || "";
       const answer = (text) => send(`/api/questions/${q.id}/answer`, { text }).then((ok) => { if (ok) delete ui.answers[q.id]; });
       box.oninput = (e) => { ui.answers[q.id] = e.target.value; };
