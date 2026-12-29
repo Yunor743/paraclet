@@ -1,0 +1,122 @@
+/// Full-screen programs (vim, less, man...) draw on the alternate screen,
+/// which leaves nothing in the scrollback: once closed, what they showed is
+/// gone. While a pane is on it, its screen is captured every few seconds,
+/// when it changed, so the analyses and the learning know what was read or
+/// edited there. Only the programs of `[state] screen_programs`: htop or top
+/// would be noise.
+namespace paraclet.app
+
+/// What a full-screen program showed, as last captured.
+pub struct ScreenView {
+    pane: str
+    label: str
+    program: str
+    path: str
+    started_ms: i64
+    at_ms: i64
+    /// Redacted, like everything Paraclet keeps.
+    text: str
+    /// Still on screen: the program has not exited yet.
+    open: bool = true
+}
+
+/// Views kept in memory, the oldest dropped first.
+pub const MAX_VIEWS: u64 = 40
+
+/// Longest view kept, in characters.
+pub const MAX_VIEW_CHARS: u64 = 12000
+
+/// Is this process one whose screen is worth keeping?
+pub fn screen_program(programs: Vec<str>, command: str) -> bool {
+    let c = command.trim().lower()
+    if c.is_empty() {
+        return false
+    }
+    for p in programs {
+        if p.lower() == c {
+            return true
+        }
+    }
+    false
+}
+
+/// The journal line of a view, once its program has exited.
+pub fn screen_event(v: ScreenView) -> str {
+    "{\"type\":\"screen\",\"pane\":${js(v.pane)},\"label\":${js(v.label)},\"program\":${js(v.program)},\"path\":${js(v.path)},\"started_ms\":${v.started_ms},\"at_ms\":${v.at_ms},\"text\":${js(v.text)}}\n"
+}
+
+priv fn App.open_view(a: App, pane: str) -> Option<u64> {
+    let i = a.views.len()
+    while i > 0 {
+        i -= 1
+        if a.views[i].pane == pane && a.views[i].open {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// The program exited: its last screen goes to the run's journal.
+priv fn App.close_view(mut a: App, i: u64) {
+    a.views[i].open = false
+    a.record(screen_event(a.views[i]))
+    a.dirty = true
+}
+
+/// Closes every view still open (Paraclet is stopping).
+pub fn App.close_views(mut a: App) {
+    for i in 0..a.views.len() {
+        if a.views[i].open {
+            a.close_view(i)
+        }
+    }
+}
+
+/// Captures the screens of the panes on the alternate screen, at most every
+/// `screen_capture_secs`.
+pub fn App.screen_tick(mut a: App) needs { std.sys.Process, std.sys.Clock } {
+    if !a.cfg.state.screen_capture {
+        return
+    }
+    let now = wall_ms()
+    if now < a.screen_next_ms {
+        return
+    }
+    a.screen_next_ms = now + std.num.max((a.cfg.state.screen_capture_secs * 1000.0).to_i64(), 500)
+    for i in 0..a.panes.len() {
+        let id = a.panes[i].meta.id.clone()
+        let open = a.open_view(id)
+        if !a.panes[i].tracker.alternate() {
+            if open is .Some(j) {
+                a.close_view(j)
+            }
+            continue
+        }
+        let program = (a.tmux.query(["display-message", "-p", "-t", id.clone(), "#{pane_current_command}"]) ?? "").trim()
+        if !screen_program(a.cfg.state.screen_programs, program) {
+            continue
+        }
+        let text = paraclet.util.clip(a.redactor.mask_known(a.redactor.redact(a.screen(id))), MAX_VIEW_CHARS)
+        if text.trim().is_empty() {
+            continue
+        }
+        if open is .Some(j) {
+            if a.views[j].program == program {
+                if a.views[j].text != text {
+                    a.views[j].text = text
+                    a.views[j].at_ms = now
+                    a.dirty = true
+                }
+                continue
+            }
+            // Another program on the same alternate screen: a new view.
+            a.close_view(j)
+        }
+        let meta = a.panes[i].meta.clone()
+        a.views.push(ScreenView { pane: id, label: meta.label(), program, path: a.redactor.redact(meta.path), started_ms: now, at_ms: now, text })
+        a.dirty = true
+    }
+    if a.views.len() > MAX_VIEWS {
+        a.views = a.views[(a.views.len() - MAX_VIEWS)..].to_vec()
+    }
+}

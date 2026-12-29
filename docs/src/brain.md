@@ -40,8 +40,12 @@ Two heavier jobs run on a second worker, so an analysis never waits behind
 them.
 
 - **Learning** rereads what happened since last time (analyses, findings,
-  your verdicts and notes, commands, recaps of earlier runs) and updates
-  the notes, their links and the lessons.
+  your verdicts and notes, recaps of earlier runs) and the **session
+  replayed** in order: where your focus went, every command with the start
+  and end of its output, what vim or less showed. It updates the notes,
+  their links and the lessons, and reports a finding the analyses missed
+  (they only saw a moment each), with the line that proves it.
+  `[brain] replay_chars` sets how much it rereads.
 - **Introspection** rereads everything and looks for what was missed:
   chains of findings, leads never followed, what the goals still need. It
   proposes up to five attack paths, which become findings of severity

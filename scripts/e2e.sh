@@ -60,6 +60,8 @@ cat >"$work/engagement.md" <<'EOF'
 Scope: 10.10.11.42 only.
 EOF
 cat >"$work/config.toml" <<EOF
+[state]
+screen_capture_secs = 0.5
 [trigger]
 idle_secs = 1
 focus_stable_secs = 1
@@ -286,6 +288,9 @@ ls "$brain"/journal/*-introspect-*.md >/dev/null 2>&1 || fail "no journal note f
 grep -q '"type":"thought"' "$save/runs/001/events.jsonl" || fail "the thoughts are not in the run's journal"
 grep -q '"severity":"hypothesis"' "$save/engagement.json" || fail "the hypothesis did not become a finding"
 grep -q '"links":\["F1","hosts/10.10.11.42"\]' "$save/engagement.json" || fail "the hypothesis lost what it rests on"
+grep -q 'learn: session replayed' "$work/mock.log" || fail "the learning did not get the session replayed"
+grep -q '"title":"FTP banner leaks the hostname lantern-ftp"' "$save/engagement.json" || fail "the finding the learning caught was not recorded"
+grep -q '+ \[low\] FTP banner leaks the hostname lantern-ftp' "$work/out7.txt" || fail "the finding the learning caught was not printed"
 # The introspection closed F2 with its proof; F1, ruled by the human, stays.
 for _ in $(seq 50); do
   grep -q '"ai_tag":"autoclose by AI"' "$save/engagement.json" && break
@@ -316,8 +321,46 @@ done
 kill -TERM "$thinker" 2>/dev/null || true
 wait "$thinker" || true
 grep -q '"id":2,[^}]*"verdict":"true_positive"[^}]*"ai_tag":"AI Misclassification"' "$save/engagement.json" || fail "the AI closed again a finding the human took back"
-pass "brain: notes learned in the vault, hypotheses from introspection, think now"
+pass "brain: notes learned in the vault from the session replayed, missed findings caught, hypotheses from introspection, think now"
 pass "autoclose by AI: proof required, human rulings untouched, AI Misclassification locks it"
+
+# Earlier commands of every terminal, and full-screen programs: what less
+# showed is kept, though it leaves nothing in the scrollback.
+if command -v less >/dev/null 2>&1; then
+  "$bin" -c "$work/config.toml" -S "$sock" --journal "$work/run8.jsonl" --save "$save" >"$work/out8.txt" 2>"$work/err8.txt" &
+  viewer=$!
+  pids+=("$viewer")
+  for _ in $(seq 100); do
+    curl -sf "http://127.0.0.1:$web_port/api/state" >/dev/null 2>&1 && break
+    sleep 0.1
+  done
+  sleep 1
+  for k in 1 2 3 4 5 6; do
+    tmux -S "$sock" send-keys -t recon:0 "echo trail-$k" Enter
+    sleep 0.2
+  done
+  printf 'listen = 10.10.11.42:8080\nmarker = lantern-config-7731\n' >"$work/app.conf"
+  tmux -S "$sock" send-keys -t recon:0 "less $work/app.conf" Enter
+  sleep 2
+  tmux -S "$sock" send-keys -t recon:0 q
+  sleep 2
+  before=$(grep -c '"type":"analysis"' "$work/run8.jsonl" 2>/dev/null || true)
+  curl -s -X POST -H 'X-Paraclet: analyze' "http://127.0.0.1:$web_port/api/analyze" >/dev/null
+  for _ in $(seq 100); do
+    [[ $(grep -c '"type":"analysis"' "$work/run8.jsonl" 2>/dev/null || true) -gt ${before:-0} ]] && break
+    sleep 0.1
+  done
+  last=$(grep '"type":"analysis"' "$work/run8.jsonl" | tail -n 1)
+  kill -TERM "$viewer" 2>/dev/null || true
+  wait "$viewer" || true
+  grep -q '"type":"screen".*"program":"less".*lantern-config-7731' "$events" || fail "what less showed is not in the run's journal"
+  grep -q '# 10. Full-screen views' <<<"$last" || fail "the full-screen view is not given to the model"
+  grep -q 'lantern-config-7731' <<<"$last" || fail "the model does not get what less showed"
+  grep -q 'Earlier commands, every terminal' <<<"$last" || fail "the earlier commands are not given to the model"
+  pass "full-screen programs (less) kept and given to the model, earlier commands too"
+else
+  echo "skip full-screen views: no less here"
+fi
 
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &

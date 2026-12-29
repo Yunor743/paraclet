@@ -1,0 +1,19 @@
+namespace paraclet.app
+
+test "only editors and pagers have their screen kept" {
+    let programs = paraclet.config.default_screen_programs()
+    assert screen_program(programs, "vim") && screen_program(programs, "less") && screen_program(programs, " NVIM ")
+    assert !screen_program(programs, "htop") && !screen_program(programs, "top") && !screen_program(programs, "")
+    assert !screen_program([], "vim")
+}
+
+test "a replayed output keeps its start and its end" {
+    assert replay_excerpt("a\nb\nc", 2) == "a\nb\nc"
+    let long = std.text.join(["1", "2", "3", "4", "5", "6", "7"].to_vec(), "\n")
+    assert replay_excerpt(long, 2) == "1\n2\n[... 3 line(s) ...]\n6\n7"
+}
+
+test "a closed view goes to the journal with what it showed" {
+    let line = screen_event(ScreenView { pane: "%3", label: "srv:edit", program: "vim", path: "/var/www", started_ms: 1, at_ms: 2, text: "<?php $$db = 'x';", open: false })
+    assert line.starts_with("{\"type\":\"screen\"") && line.contains("\"program\":\"vim\"") && line.ends_with("}\n")
+}

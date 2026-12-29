@@ -13,8 +13,13 @@
 - Without [OSC 133 marks](shell.md), commands come from a prompt regex: no
   exit code, and an output line that looks like a prompt fools it.
 - Marks are only seen from the first command after Paraclet started.
-- Full screen programs (vim, less, htop) are not archived; only their
-  visible screen is sent.
+- Full screen programs leave nothing in the scrollback. Editors and pagers
+  (`[state] screen_programs`) have their screen captured every few seconds:
+  what you scroll past faster than that, or a file opened and closed within
+  a capture, is missed. htop and the like are not captured.
+- An analysis sees the last 5 commands of the watched pane in full, and the
+  20 before them, of every terminal, as one line each without output. The
+  learning rereads the outputs afterwards (`[brain] replay_chars`).
 - Absolute cursor moves only count by column: fine for a shell, rough for a
   full screen program.
 

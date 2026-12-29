@@ -70,6 +70,9 @@ pub struct App {
     intel_inflight: Vec<str> = []
     /// When lookups were sent in the last hour (`[intel] max_per_hour`).
     intel_sent_ms: Vec<i64> = []
+    /// Full-screen views (vim, less...), and the next capture (see screens.blood).
+    views: Vec<ScreenView> = []
+    screen_next_ms: i64 = 0
 }
 
 /// Monotonic clock in milliseconds.
@@ -422,7 +425,7 @@ pub fn App.reload_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.
 }
 
 /// The visible screen of a pane (`capture-pane -p -J`), without trailing empty lines.
-priv fn App.screen(a: App, pane: str) -> str needs { std.sys.Process } {
+pub fn App.screen(a: App, pane: str) -> str needs { std.sys.Process } {
     let text = a.tmux.query(["capture-pane", "-p", "-J", "-t", pane.clone()]) ?? ""
     let lines = text.lines()
     let end = lines.len()
@@ -445,6 +448,49 @@ priv fn App.command_view(mut a: App, c: CmdRecord) -> paraclet.context.CommandVi
         exit_code: c.exit_code,
         output: a.redactor.redact(c.output),
     }
+}
+
+/// Earlier commands of every terminal, one line each, oldest first: what
+/// the human did before the recent commands of the watched pane, there or
+/// in another terminal (`[context] trail_commands`, 0 = none).
+priv fn App.trail(mut a: App, focus_pane: str) -> Vec<paraclet.context.TrailView> {
+    let want = a.cfg.context.trail_commands
+    let all: Vec<(i64, paraclet.context.TrailView)> = []
+    if want == 0 {
+        return []
+    }
+    for p in a.panes.clone() {
+        // The watched pane's recent commands are already shown in full.
+        let shown = if p.meta.id == focus_pane { std.num.min(a.cfg.context.recent_commands, p.commands.len()) } else { 0 }
+        for i in 0..(p.commands.len() - shown) {
+            let c = p.commands[i].clone()
+            all.push((c.ended_ms, paraclet.context.TrailView { at: a.clock(c.started_ms), pane: p.meta.id.clone(), label: a.redactor.redact(p.meta.label()), cmd: paraclet.util.clip(a.redactor.redact(c.cmd), 200), exit_code: c.exit_code }))
+        }
+    }
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    let out: Vec<paraclet.context.TrailView> = []
+    let first = if all.len() > want { all.len() - want } else { 0 }
+    for i in first..all.len() {
+        out.push(all[i].1.clone())
+    }
+    out
+}
+
+/// Full-screen views for the model, newest first (`[context] screen_views`,
+/// 0 = none). The one still open in the watched pane is its visible screen
+/// already.
+priv fn App.views_for(mut a: App, focus_pane: str) -> Vec<paraclet.context.ScreenView> {
+    let out: Vec<paraclet.context.ScreenView> = []
+    let i = a.views.len()
+    while i > 0 && out.len() < a.cfg.context.screen_views {
+        i -= 1
+        let v = a.views[i].clone()
+        if v.open && v.pane == focus_pane {
+            continue
+        }
+        out.push(paraclet.context.ScreenView { at: a.clock(v.at_ms), pane: v.pane.clone(), label: v.label.clone(), program: v.program.clone(), path: v.path.clone(), open: v.open, text: paraclet.util.clip(v.text, 3000) })
+    }
+    out
 }
 
 /// Context input for a trigger, with every piece of data redacted.
@@ -498,6 +544,8 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
             path: a.redactor.redact(e.path),
         })
     }
+    input.trail = a.trail(focus_pane)
+    input.views = a.views_for(focus_pane)
     // Other panes, most recently active first.
     let others: Vec<PaneState> = []
     for p in a.panes {

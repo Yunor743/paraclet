@@ -55,6 +55,8 @@ pub struct Thinking {
     closes: Vec<Close> = []
     /// Vulnerability lookups (see intel.blood).
     lookups: Vec<paraclet.intel.Lookup> = []
+    /// Findings a learning caught in the replay that no analysis reported.
+    findings: Vec<paraclet.findings.Reported> = []
     /// The answer had a readable block.
     ok: bool = false
 }
@@ -396,6 +398,7 @@ pub fn parse_thinking(text: str) -> Thinking {
         }
     }
     t.lookups = paraclet.intel.parse_lookups(v)
+    t.findings = paraclet.findings.parse_findings(v)
     if v.get_view("close") is .Some(items) {
         for i in 0..items.len() {
             if t.closes.len() >= 10 {

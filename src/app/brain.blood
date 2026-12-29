@@ -28,6 +28,8 @@ pub struct Thought {
     hypotheses: Vec<u64> = []
     /// Findings it closed as false positives (autoclose by AI).
     closed: Vec<u64> = []
+    /// Findings a learning caught in the replay, that no analysis reported.
+    caught: Vec<u64> = []
     error: str = ""
 }
 
@@ -44,7 +46,11 @@ pub fn thought_event(t: Thought) -> str {
     for c in t.closed {
         closed.push("$c")
     }
-    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"error\":${js(t.error)}}\n"
+    let caught = []
+    for c in t.caught {
+        caught.push("$c")
+    }
+    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"error\":${js(t.error)}}\n"
 }
 
 /// The brain is on: enabled, and there is an engagement folder to keep it.
@@ -393,9 +399,91 @@ pub fn App.learn_message(mut a: App) -> str {
     for i in first..commands.len() {
         typed.push("${commands[i].1}\n")
     }
-    let haystack = "$analyses $typed".lower()
-    let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\n# Your vault\n${a.vault_text(24000, haystack)}\n# Since you last learned\n## Your analyses ($n)\n${if analyses.is_empty() { "(none)\n" } else { analyses }}\n## Findings, with the human's verdicts and notes\n${a.findings_text(false)}\n## Commands typed\n${if typed.is_empty() { "(none)\n" } else { typed }}\n## Earlier runs\n${a.earlier_text()}"
+    let replay = a.replay_text(since)
+    let session = if !replay.is_empty() { "## The session replayed (oldest first)\n$replay" } else { "## Commands typed\n${if typed.is_empty() { "(none)\n" } else { typed }}" }
+    let haystack = "$analyses $typed $replay".lower()
+    let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\n# Your vault\n${a.vault_text(24000, haystack)}\n# Since you last learned\n## Your analyses ($n)\n${if analyses.is_empty() { "(none)\n" } else { analyses }}\n## Findings, with the human's verdicts and notes\n${a.findings_text(false)}\n$session\n## Earlier runs\n${a.earlier_text()}"
     paraclet.context.truncate_chars(text, 60000)
+}
+
+/// The session since `since`, in order: where the human's focus went, each
+/// command with a piece of its output, and what full-screen programs showed.
+/// The newest events are kept when it is longer than `[brain] replay_chars`
+/// ("" when that is 0: the learning then gets the command lines only).
+pub fn App.replay_text(mut a: App, since: i64) -> str {
+    let budget = a.cfg.brain.replay_chars
+    if budget == 0 {
+        return ""
+    }
+    let events: Vec<(i64, str)> = []
+    for e in a.timeline.since(since) {
+        if e.started_ms > since {
+            events.push((e.started_ms, "- ${date_time(e.started_ms, a.tz_offset)} focus on ${e.pane_id} ${a.redactor.redact(e.label())}, `${a.redactor.redact(e.command)}` in `${a.redactor.redact(e.path)}`\n"))
+        }
+    }
+    for p in a.panes.clone() {
+        for c in p.commands {
+            if c.ended_ms <= since {
+                continue
+            }
+            let code = match c.exit_code {
+                .Some(e) => "exit $e",
+                .None => "exit ?",
+            }
+            let item = "- ${date_time(c.started_ms, a.tz_offset)} ${p.meta.id} ${a.redactor.redact(p.meta.label())}: `${paraclet.util.clip(a.redactor.redact(c.cmd).replace("`", "'"), 200)}` ($code)\n"
+            let out = replay_excerpt(a.redactor.redact(c.output), 6)
+            if !out.is_empty() {
+                item.push("```\n$out\n```\n")
+            }
+            events.push((c.started_ms, item))
+        }
+    }
+    for v in a.views {
+        if v.at_ms > since {
+            events.push((v.started_ms, "- ${date_time(v.started_ms, a.tz_offset)} ${v.pane} ${v.label}: `${v.program}` full screen in `${v.path}`${if v.open { " (still open)" } else { "" }}, last seen:\n```\n${replay_excerpt(v.text, 20)}\n```\n"))
+        }
+    }
+    if events.is_empty() {
+        return ""
+    }
+    events.sort_by { x, y => x.0.cmp(y.0) }
+    // The newest first, while they fit; then put back in order.
+    let kept: Vec<str> = []
+    let used: u64 = 0
+    let i = events.len()
+    while i > 0 {
+        i -= 1
+        let n = events[i].1.char_count()
+        if used + n > budget && !kept.is_empty() {
+            break
+        }
+        kept.push(events[i].1.clone())
+        used += n
+    }
+    let out = if kept.len() < events.len() { "(${events.len() - kept.len()} earlier event(s) left out)\n" } else { "" }
+    let j = kept.len()
+    while j > 0 {
+        j -= 1
+        out.push(kept[j])
+    }
+    out
+}
+
+/// The first and last `n` lines of an output, the middle left out.
+pub fn replay_excerpt(text: str, n: u64) -> str {
+    let lines = text.trim().lines()
+    if lines.len() <= n * 2 {
+        return std.text.join(lines, "\n")
+    }
+    let out: Vec<str> = []
+    for k in 0..n {
+        out.push(paraclet.util.clip(lines[k], 200))
+    }
+    out.push("[... ${lines.len() - n * 2} line(s) ...]")
+    for k in (lines.len() - n)..lines.len() {
+        out.push(paraclet.util.clip(lines[k], 200))
+    }
+    std.text.join(out, "\n")
 }
 
 /// What an introspection gets: everything, the whole vault first.
@@ -432,6 +520,31 @@ priv fn App.hypothesis_finding(mut a: App, h: paraclet.brain.Hypothesis, thought
             f.run = a.run.id
             f.links = h.links.clone()
         }
+    }
+    .Some(fid)
+}
+
+/// A finding a learning caught while rereading the session: recorded like
+/// one from an analysis, unless the pentester ruled it a false positive or
+/// it was already known. Returns its id when new.
+priv fn App.caught_finding(mut a: App, r: paraclet.findings.Reported, thought: u64, now_ms: i64) -> Option<u64> needs { std.sys.Fs, std.sys.Stdio } {
+    let masked = paraclet.findings.Reported { title: a.redactor.mask_known(r.title), severity: r.severity, target: a.redactor.mask_known(r.target), evidence: a.redactor.mask_known(a.redactor.redact(r.evidence)), action: a.redactor.mask_known(r.action) }
+    if a.findings.dismissed(masked) || a.findings.severity_of(masked) is .Some(_) {
+        return .None
+    }
+    let (fid, is_new) = a.findings.upsert(masked, "", thought, now_ms)
+    if !is_new {
+        return .None
+    }
+    for f in mut a.findings.findings {
+        if f.id == fid {
+            f.label = "learning"
+            f.run = a.run.id
+        }
+    }
+    if a.findings.get(fid) is .Some(f) {
+        emit(a.printer.finding(true, f.severity.label(), f.title, f.target, f.seen))
+        a.journal_finding(f, true)
     }
     .Some(fid)
 }
@@ -478,9 +591,16 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
                     }
                 }
             }
+            if t.kind == "learn" {
+                for r in thinking.findings {
+                    if a.caught_finding(r, id, now) is .Some(fid) {
+                        t.caught.push(fid)
+                    }
+                }
+            }
             a.ask_lookups(thinking.lookups)
             t.summary = a.redactor.mask_known(thinking.summary)
-            t.status = if !thinking.ok { "error" } else if t.notes.is_empty() && t.hypotheses.is_empty() && t.closed.is_empty() { "nothing" } else { "done" }
+            t.status = if !thinking.ok { "error" } else if t.notes.is_empty() && t.hypotheses.is_empty() && t.closed.is_empty() && t.caught.is_empty() { "nothing" } else { "done" }
             if !thinking.ok {
                 t.error = "the answer had no readable brain block"
             }
@@ -507,6 +627,9 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
     a.record(thought_event(t))
     if t.kind == "introspect" && !t.hypotheses.is_empty() {
         a.push_log("Introspection: ${t.hypotheses.len()} new hypothesis(es), see the findings.", false)
+    }
+    if !t.caught.is_empty() {
+        a.push_log("Learning: ${t.caught.len()} finding(s) the analyses had missed, caught in the replay.", false)
     }
     if !t.closed.is_empty() {
         a.push_log("Introspection: ${t.closed.len()} finding(s) closed as false positives by the AI, with its proof.", false)

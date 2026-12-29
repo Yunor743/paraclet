@@ -39,6 +39,9 @@ attached, tmux uses it for commands run from outside tmux, and with the
 | `max_commands` | `50` | Detected commands kept per pane. |
 | `command_output_lines` | `200` | Output lines kept per command (start and end). |
 | `prompt_regex` | see below | Prompt regex used when there are no OSC 133 marks. Empty: no fallback. |
+| `screen_capture` | `true` | Capture the screen of full-screen programs (vim, less, man...), which leave nothing in the scrollback. |
+| `screen_capture_secs` | `3.0` | How often, while one runs; a capture is kept only when the screen changed. |
+| `screen_programs` | editors and pagers | Which programs, by process name: vim, nvim, vi, nano, micro, emacs, helix, less, more, man, bat, git, journalctl... htop and top are left out on purpose. |
 
 The default regex recognizes `user@host:path$ command`, `❯ command`,
 `# command`... Its named group `cmd` captures the typed command:
@@ -83,6 +86,12 @@ notable_patterns = ['\[\+\]', '(?i)password', '(?i)login successful', 'Nmap done
 | `recent_commands` | `5` | Last commands of the watched pane. |
 | `other_pane_lines` | `6` | Lines shown for each other pane. |
 | `max_other_panes` | `12` | Maximum number of other panes summarized. |
+| `trail_commands` | `20` | Earlier commands of every terminal, one line each without output, beyond the recent ones of the watched pane: what you did before, there or elsewhere. `0`: none. |
+| `screen_views` | `3` | Full-screen views (what vim, less... showed) given to the model, newest first. `0`: none. |
+
+With a slow local model (long prefill, few tokens a second), every section
+costs time: lower `token_budget`, and set `trail_commands`, `screen_views`,
+`history_size` or `[brain] replay_chars` to `0` to drop what you can spare.
 
 ## `[redact]`
 
@@ -162,6 +171,7 @@ See [Brain and introspection](brain.md).
 | `learn_every_minutes` | `30.0` | Shortest time between two learnings, and only if something is new. |
 | `introspect_every_minutes` | `60.0` | Same for introspections. |
 | `max_load` | `0.0` | Skip while the 1-minute load per CPU is above this. `0`: never skip. |
+| `replay_chars` | `12000` | How much of the session a learning rereads, in characters: focus changes, every command with the start and end of its output, full-screen views. The newest events are kept. `0`: the command lines only. |
 | `max_tokens` | `8000` | Longest answer for this work. A model that reasons before answering (DeepSeek, o-series, R1...) can spend it all thinking: Paraclet then tries again with three times the room, up to 32000, and says so if that is still not enough. |
 
 ## `[skills]`

@@ -72,3 +72,19 @@ test "durations" {
     assert fmt_secs(185) == "3m05s"
     assert fmt_secs(7620) == "2h07m"
 }
+
+test "earlier commands and full-screen views have their place" {
+    let i = sample()
+    assert !build(i, 6000).text.contains("Earlier commands") && !build(i, 6000).text.contains("# 10.")
+    let before = build(i, 6000).hash
+    i.trail = [TrailView { at: "13:40:00", pane: "%2", label: "web:ffuf", cmd: "cat /etc/hosts", exit_code: .Some(0) }]
+    i.views = [ScreenView { at: "13:45:00", pane: "%2", label: "web:ffuf", program: "vim", path: "/srv", text: "DB_HOST=10.10.10.7" }]
+    let b = build(i, 6000)
+    assert b.text.contains("## Earlier commands, every terminal")
+    assert b.text.contains("- 13:40:00 %2 web:ffuf: `cat /etc/hosts` (exit 0)")
+    assert b.text.contains("# 10. Full-screen views")
+    assert b.text.contains("## `vim` in %2 web:ffuf, `/srv`, 13:45:00 (closed since)")
+    assert b.text.contains("DB_HOST=10.10.10.7")
+    // Something new in another terminal is something new for the model.
+    assert b.hash != before
+}

@@ -41,6 +41,27 @@ pub struct TimelineView {
     path: str
 }
 
+/// An earlier command of any terminal, one line, without its output.
+pub struct TrailView {
+    at: str
+    pane: str
+    label: str
+    cmd: str
+    exit_code: Option<i64> = .None
+}
+
+/// What a full-screen program (vim, less...) showed, no longer in any
+/// scrollback.
+pub struct ScreenView {
+    at: str
+    pane: str
+    label: str
+    program: str
+    path: str
+    open: bool = false
+    text: str
+}
+
 pub struct PaneSummary {
     pane: str
     session: str
@@ -96,6 +117,10 @@ pub struct Input {
     brain_notes: Vec<EarlierRun> = []
     /// Vulnerability lookups and their answers, ready to read.
     intel: str = ""
+    /// Earlier commands of every terminal, oldest first.
+    trail: Vec<TrailView> = []
+    /// Full-screen views, newest first.
+    views: Vec<ScreenView> = []
 }
 
 pub struct Built {
@@ -254,6 +279,17 @@ pub fn build(input: Input, token_budget: u64) -> Built {
         let current = if t.current { " (current)" } else { "" }
         timeline.push("- ${t.at} ${fmt_secs(t.secs)} ${t.session}:${t.window_index}:`${t.window_name}` ${t.pane} `${t.command}` ${t.path}$current\n")
     }
+    if !input.trail.is_empty() {
+        timeline.push("## Earlier commands, every terminal (oldest first, outputs left out)\n")
+        for c in input.trail {
+            let code = match c.exit_code {
+                .Some(e) => "$e",
+                .None => "?",
+            }
+            h.push("\u{1}${c.pane}\u{1}${c.cmd}\u{1}$code")
+            timeline.push("- ${c.at} ${c.pane} ${c.label}: `${c.cmd.replace("`", "'")}` (exit $code)\n")
+        }
+    }
     timeline.push("\n")
 
     // 4. Other panes
@@ -334,11 +370,23 @@ pub fn build(input: Input, token_budget: u64) -> Built {
         h.push("\u{1}${input.intel}")
     }
 
+    // 10. Full-screen views: what vim, less... showed, gone from every scrollback.
+    let views = ""
+    if !input.views.is_empty() {
+        views.push("\n# 10. Full-screen views (vim, less, man...: what the human read or edited there, newest first)\n")
+        for v in input.views {
+            h.push("\u{1}${v.pane}\u{1}${v.text}")
+            let state = if v.open { "still open" } else { "closed since" }
+            views.push("## `${v.program}` in ${v.pane} ${v.label}, `${v.path}`, ${v.at} ($state)\n")
+            fence(mut views, v.text)
+        }
+    }
+
     // Budget split: each section has its share, out of the shares of the
     // sections present. What a section leaves unused goes to the focus
     // first, then the engagement, the analyses and the other panes.
-    let sections: Vec<str> = [engagement, focus, timeline, others, history, known, earlier, brain, intel]
-    let shares: Vec<u64> = [18, 40, 8, 14, 12, 8, if input.earlier.is_empty() { 0 } else { 10 }, if input.brain_index.is_empty() { 0 } else { 10 }, if input.intel.is_empty() { 0 } else { 8 }]
+    let sections: Vec<str> = [engagement, focus, timeline, others, history, known, earlier, brain, intel, views]
+    let shares: Vec<u64> = [18, 40, if input.trail.is_empty() { 8 } else { 13 }, 14, 12, 8, if input.earlier.is_empty() { 0 } else { 10 }, if input.brain_index.is_empty() { 0 } else { 10 }, if input.intel.is_empty() { 0 } else { 8 }, if input.views.is_empty() { 0 } else { 10 }]
     let total: u64 = 0
     for s in shares {
         total += s
@@ -355,7 +403,7 @@ pub fn build(input: Input, token_budget: u64) -> Built {
         }
         quotas.push(quota)
     }
-    for idx in [1u64, 0, 4, 8, 6, 7, 3, 5] {
+    for idx in [1u64, 0, 9, 4, 8, 6, 7, 3, 2, 5] {
         let len = sections[idx].char_count()
         let need = if len > quotas[idx] { len - quotas[idx] } else { 0 }
         let give = std.num.min(need, spare)

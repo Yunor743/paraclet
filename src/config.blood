@@ -27,6 +27,17 @@ pub struct StateConfig {
     max_commands: u64 = 50
     command_output_lines: u64 = 200
     prompt_regex: str = DEFAULT_PROMPT_REGEX
+    /// Full-screen programs (vim, less...) leave nothing in the scrollback:
+    /// their screen is captured every screen_capture_secs while it changes.
+    screen_capture: bool = true
+    screen_capture_secs: f64 = 3.0
+    /// Which programs, by process name. htop or top would only be noise.
+    screen_programs: Vec<str> = default_screen_programs()
+}
+
+/// Editors and pagers: what a pentester reads or edits full screen.
+pub fn default_screen_programs() -> Vec<str> {
+    ["vim", "nvim", "vi", "view", "nano", "micro", "emacs", "hx", "helix", "kak", "mcedit", "less", "more", "most", "man", "bat", "batcat", "git", "journalctl", "systemctl"]
 }
 
 @derive(Copy)
@@ -57,6 +68,12 @@ pub struct ContextConfig {
     recent_commands: u64 = 5
     other_pane_lines: u64 = 6
     max_other_panes: u64 = 12
+    /// Earlier commands of every terminal, one line each without output,
+    /// beyond the recent ones of the watched pane (0 = none).
+    trail_commands: u64 = 20
+    /// Full-screen views (vim, less...) given to the model, newest first
+    /// (0 = none).
+    screen_views: u64 = 3
 }
 
 pub struct UserPattern {
@@ -112,6 +129,10 @@ pub struct BrainConfig {
     /// this (0 = never skip; useful with a local model).
     max_load: f64 = 0.0
     max_tokens: u64 = 8000
+    /// How much of the session a learning rereads, in characters: commands
+    /// with a piece of their output, focus changes, full-screen views
+    /// (0 = the command lines only).
+    replay_chars: u64 = 12000
 }
 
 /// Skills (see src/skills.blood): guides added to the model's instructions.
@@ -344,6 +365,9 @@ priv fn read_state(mut c: StateConfig, kv: toml.Entry) fails { ConfigError } {
     else if k == "max_commands" { c.max_commands = want_u64("state", kv)? }
     else if k == "command_output_lines" { c.command_output_lines = want_u64("state", kv)? }
     else if k == "prompt_regex" { c.prompt_regex = want_str("state", kv)? }
+    else if k == "screen_capture" { c.screen_capture = want_bool("state", kv)? }
+    else if k == "screen_capture_secs" { c.screen_capture_secs = want_f64("state", kv)? }
+    else if k == "screen_programs" { c.screen_programs = want_strs("state", kv)? }
     else { fail unknown("state", kv) }
 }
 
@@ -375,6 +399,8 @@ priv fn read_context(mut c: ContextConfig, kv: toml.Entry) fails { ConfigError }
     else if k == "recent_commands" { c.recent_commands = want_u64("context", kv)? }
     else if k == "other_pane_lines" { c.other_pane_lines = want_u64("context", kv)? }
     else if k == "max_other_panes" { c.max_other_panes = want_u64("context", kv)? }
+    else if k == "trail_commands" { c.trail_commands = want_u64("context", kv)? }
+    else if k == "screen_views" { c.screen_views = want_u64("context", kv)? }
     else { fail unknown("context", kv) }
 }
 
@@ -448,6 +474,7 @@ priv fn read_brain(mut c: BrainConfig, kv: toml.Entry) fails { ConfigError } {
     else if k == "introspect_every_minutes" { c.introspect_every_minutes = want_f64("brain", kv)? }
     else if k == "max_load" { c.max_load = want_f64("brain", kv)? }
     else if k == "max_tokens" { c.max_tokens = want_u64("brain", kv)? }
+    else if k == "replay_chars" { c.replay_chars = want_u64("brain", kv)? }
     else { fail unknown("brain", kv) }
 }
 

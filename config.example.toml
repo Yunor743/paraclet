@@ -29,6 +29,11 @@ command_output_lines = 200    # output lines kept per command (start + end)
 # Fallback when the shell does not emit OSC 133. The `cmd` group captures the
 # command. An empty string means no fallback.
 prompt_regex = '^(?:\S+@\S+?)?[^\s$#❯➜»]{0,40}[$#❯➜»]\s(?P<cmd>.*)$'
+# Full-screen programs (vim, less, man...) leave nothing in the scrollback:
+# their screen is captured while they run, when it changes, and kept.
+screen_capture = true
+screen_capture_secs = 3.0
+# screen_programs = ["vim", "nvim", "nano", "less", "man", ...]   # by process name; htop would be noise
 
 [focus]
 poll_secs = 2.0               # list-clients polling, on top of notifications
@@ -51,6 +56,9 @@ history_size = 5              # previous analyses sent back to the model
 recent_commands = 5
 other_pane_lines = 6
 max_other_panes = 12
+trail_commands = 20           # earlier commands of every terminal, one line each (0 = none)
+screen_views = 3              # full-screen views (vim, less...) given to the model (0 = none)
+# With a slow local model, lower token_budget and set these two to 0.
 
 [redact]
 enabled = true                # --no-redact for CTFs only
@@ -106,6 +114,7 @@ learn_every_minutes = 30.0
 introspect_every_minutes = 60.0
 max_load = 0.0                # skip when the 1-minute load per CPU is above (0 = never)
 max_tokens = 8000                 # room for the notes; a model that reasons first needs more (grown up to 32000 when it runs out)
+replay_chars = 12000          # the session a learning rereads (commands and outputs, focus, full-screen views); 0 = command lines only
 
 [skills]
 # Guides given to the model, one per situation (skills/*.md in the

@@ -74,3 +74,9 @@ test "an introspection closes findings only with a proof" {
     assert t.closes[0].finding == 2 && t.closes[0].proof.starts_with("curl showed")
     assert t.lookups.len() == 1
 }
+
+test "a learning may report what the analyses missed" {
+    let t = parse_thinking("Done.\n```brain\n{\"summary\": \"s\", \"notes\": [], \"findings\": [{\"title\": \"DB password in config.php\", \"severity\": \"high\", \"target\": \"10.10.10.7:3306\", \"evidence\": \"DB_PASS=<SECRET_1>\"}]}\n```")
+    assert t.ok && t.findings.len() == 1
+    assert t.findings[0].title == "DB password in config.php" && t.findings[0].target == "10.10.10.7:3306"
+}

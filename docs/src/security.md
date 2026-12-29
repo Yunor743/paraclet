@@ -26,8 +26,9 @@ OSC 52 sequence (clipboard write) cannot drive your terminal.
 ## What is sent to the model
 
 Only on a call: the system prompt, then the engagement, the watched pane's
-screen, recent commands and output, your recent path, a few lines from other
-panes, previous analyses, findings with your verdicts and notes, and the
+screen, recent commands and output, your recent path, the earlier commands of
+every terminal (one line each), a few lines from other panes, what
+full-screen programs (vim, less) last showed, previous analyses, findings with your verdicts and notes, and the
 brain's notes and the answers to vulnerability lookups
 ([details](how-it-works.md#building-the-context)).
 
@@ -36,6 +37,10 @@ brain's notes and the answers to vulnerability lookups
 - `--journal` keeps a redacted copy next to each answer.
 
 With a local model (Ollama, llama.cpp, vLLM), nothing leaves your machine.
+
+A file you open in vim or less is captured while it is on screen, and goes
+through redaction like the rest. Turn it off with `[state] screen_capture =
+false`, or keep it from the model with `[context] screen_views = 0`.
 
 ## Secret redaction
 

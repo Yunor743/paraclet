@@ -65,6 +65,17 @@ apply, progress bars collapse. Finished lines are archived (5,000 per pane),
 except what the alternate screen (vim, htop) draws. At startup,
 `capture-pane` (2,000 lines) seeds the archive.
 
+Every pane is watched all the time, the one you look at or not: tmux pushes
+what each pane prints as it prints it, so text that scrolls away fast, or
+runs in a window you are not on, is not lost.
+
+**Full-screen programs** (vim, less, man...) draw on the alternate screen,
+which leaves nothing in the scrollback. While a pane is on it and runs one
+of `[state] screen_programs`, Paraclet captures its screen every
+`screen_capture_secs`, keeps it when it changed, and writes the last one to
+the run's journal when the program exits: a file you opened in vim and
+closed again is still known.
+
 ## Finding the commands
 
 With [OSC 133 marks](shell.md), a command runs from the `C` mark to the `D`
@@ -90,7 +101,10 @@ The trigger engine is pure logic, tested with a simulated clock. By priority:
 
 One call at a time, at most one every `min_interval_secs` (manual excepted):
 what comes in meanwhile is **merged** ("+2 merged"), and a call whose context
-hash didn't change is skipped.
+hash didn't change is skipped. Nothing queues up: the next call is built from
+the state at the moment it leaves, so it never works on a backlog. Typing
+without pause delays `command_finished` (it waits for `idle_secs` of quiet),
+not the heartbeat.
 
 ## Building the context
 
@@ -99,13 +113,14 @@ hash didn't change is skipped.
 | Trigger | (short) |
 | 1. Engagement | 18% |
 | 2. Terminal the human is watching: screen, running command, recent commands and output | 40% |
-| 3. What the human did over the last 15 minutes | 8% |
+| 3. What the human did over the last 15 minutes, and the earlier commands of every terminal | 8% (13% with them) |
 | 4. Other terminals: last command and last lines | 14% |
 | 5. Previous analyses (not to be repeated) | 12% |
 | 6. Known findings, with your verdicts and notes | 8% |
 | 7. Earlier runs (only after a tmux restart) | 10% |
 | 8. The brain: vault index and the notes about what is on screen | 10% |
 | 9. Vulnerability intel: the lookups asked for and their CVEs | 8% |
+| 10. Full-screen views: what vim, less... showed, gone from the scrollback | 10% |
 
 The system prompt also carries the [skills](skills.md).
 

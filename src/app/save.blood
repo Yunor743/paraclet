@@ -382,6 +382,13 @@ pub fn replay_events(text: str, run: u64) -> Replay {
                     }
                 }
             }
+            if v.get_view("caught") is .Some(cs) {
+                for k in 0..cs.len() {
+                    if cs.at_view(k) is .Some(c) {
+                        t.caught.push(c.as_u64() ?? 0)
+                    }
+                }
+            }
             r.last_ms = std.num.max(r.last_ms, t.at_ms)
             r.thoughts.push(t)
         }
@@ -795,6 +802,7 @@ priv fn App.prepare_folders(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 pub fn App.close_store(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    a.close_views()
     a.flush_events()
     a.write_engagement()
     a.run.ended_ms = wall_ms()

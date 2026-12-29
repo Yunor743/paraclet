@@ -171,6 +171,14 @@ pub fn parse_report(text: str) -> Report {
         }
     }
     report.lookups = paraclet.intel.parse_lookups(v)
+    report.findings = parse_findings(v)
+    report
+}
+
+/// The "findings" array of a data block (an analysis, or a learning that
+/// caught what the analyses missed).
+pub fn parse_findings(v: std.json.Value) -> Vec<Reported> {
+    let out: Vec<Reported> = []
     let key = if v.get_view("findings") is .Some(_) { "findings" } else { "constats" }
     if v.get_view(key) is .Some(items) {
         for i in 0..items.len() {
@@ -179,7 +187,7 @@ pub fn parse_report(text: str) -> Report {
                 if title.trim().is_empty() {
                     continue
                 }
-                report.findings.push(Reported {
+                out.push(Reported {
                     title: paraclet.util.clip(title.trim(), 200),
                     severity: parse_severity(field(item, ["severity", "gravite", "gravité"])),
                     target: paraclet.util.clip(field(item, ["target", "cible"]).trim(), 200),
@@ -189,7 +197,7 @@ pub fn parse_report(text: str) -> Report {
             }
         }
     }
-    report
+    out
 }
 
 /// First text field found among `names`.
