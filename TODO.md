@@ -204,6 +204,58 @@ there costs a lot: read only, and later.
 
 ## Ideas and potential features
 
+### Variants: forensic (DFIR) and OSINT
+
+Paraclet is made for pentesters; the same project could serve other trades
+of security. The docs and the slides already say the variants are planned.
+
+#### One engine, profiles, not forks
+
+What changes from one trade to another is mostly data, not code:
+
+| | Pentest | Forensic (DFIR) | OSINT |
+|---|---|---|---|
+| Phases | recon, enum, exploit, post, report | identification, collection, examination, analysis, report | planning, collection, processing, analysis, dissemination |
+| A finding | a vulnerability, with a severity | an IOC, a timeline event, an artifact | an entity, a link between entities, a source, with a confidence |
+| Engagement file | scope, targets, what is forbidden | the case: evidence items, mandate, chain of custody | the subject, the legal and ethical limits |
+| Central invariant | never touch a target out of scope | **never modify evidence** | **stay passive**: never interact with the subject |
+| Lookups | CVEs by product and version | hash reputation (careful: sending a hash to VirusTotal can tip off the attacker) | almost none: every request leaves a trace |
+| Map view | targets, services, findings | a **timeline** (supertimeline) | an **entity graph** |
+| Built-in skills | nmap, nxc, web... | volatility, plaso, Zimmerman's tools, sleuthkit, tshark | sherlock, theHarvester, DNS and WHOIS... |
+
+A profile is: the prompts, the skills, the phases, the shape of a finding,
+extra redaction patterns, the web UI's main view and a few invariants.
+Everything else is shared: watching tmux, triggers, the brain, the
+catch-up, the git history, the web UI, the security.
+
+#### Order
+
+1. Make the engine take a profile, with nothing changed for pentest: the
+   prompts, the phases and the shape of a finding become data.
+2. Forensic first: it fits well. The work happens in a terminal
+   (volatility, grep through logs, tshark, plaso), and the git history and
+   the proof of what was done (hash chain included, see below) answer the
+   chain of custody directly.
+3. OSINT last, once there is a browser source (the HAR import or a proxy,
+   see the HTTP proxies): most OSINT happens in a browser, and Paraclet
+   would see little of it through tmux. It also handles **personal data**
+   about real people, in the vault and sent to the model: redaction and a
+   local model become central, with GDPR in the background.
+
+#### Binaries and the flake
+
+- Flake apps `pentest`, `forensic` and `osint` (`pentest` the default):
+  the same package with a different default profile.
+- Releases: either one binary with `--profile forensic` and symlinks
+  `paraclet-forensic`, `paraclet-osint` (the profile read from the name it
+  was called by), or a build matrix in CI for three independent archives
+  (three times the build and the tests).
+- Keep `paraclet-<version>-x86_64-linux.tar.gz` for pentest: renaming it
+  `paraclet-pentest-...` would break the install links already out. Only
+  add `paraclet-forensic-...` and `paraclet-osint-...`.
+- Each profile needs its own end-to-end scenario with fake tool output:
+  that is the real maintenance cost, more than the build.
+
 ### Sensei mode: learning with a writeup
 
 `paraclet -w <file or URL>` (`--writeup`): Paraclet has the full solution
