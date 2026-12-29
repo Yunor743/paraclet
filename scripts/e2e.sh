@@ -183,7 +183,9 @@ grep -q '"title":"vsftpd 3.0.3 exposed"' "$save/engagement.json" || fail "findin
 grep -rq hunter2 "$save" && fail "a secret was written to the engagement folder"
 grep -q 'DB_PASSWORD=<SECRET_1>' "$events" || fail "the command is missing from the run's journal"
 grep -q '"type":"analysis"' "$events" || fail "the analyses are missing from the run's journal"
-pass "engagement folder written as it goes, private, without secrets"
+[[ -d "$save/brain" ]] || fail "no brain/ folder in the engagement folder"
+[[ -s "$save/skills/README.md" ]] || fail "no skills/ folder, or no README in it"
+pass "engagement folder written as it goes, private, without secrets, brain/ and skills/ ready"
 
 # Same tmux server: the run goes on. A second Paraclet on the folder stops.
 "$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$save" >"$work/out2.txt" 2>"$work/err2.txt" &
@@ -365,6 +367,8 @@ for _ in $(seq 100); do
 done
 curl -s "http://127.0.0.1:$web_port/api/state" >"$work/state4.json"
 grep -q '"name":"lantern-rules"' "$work/state4.json" || fail "the engagement's own skill was not loaded"
+grep -q 'README.md skipped' "$work/err4.txt" && fail "the skills README was taken for a skill"
+grep -q '"name":"README"' "$work/state4.json" && fail "the skills README is listed as a skill"
 grep -q 'No brute force on 10.10.11.43' "$work/state4.json" || fail "the skills are served without their guide"
 grep -q '"save":"[^"]*paraclet.save"' "$work/state4.json" || fail "the state does not say where the engagement folder is"
 curl -s -X POST -H 'X-Paraclet: analyze' "http://127.0.0.1:$web_port/api/analyze" >/dev/null

@@ -62,7 +62,7 @@ priv fn read_skill_dir(dir: str) -> Vec<paraclet.skills.Skill> needs { std.sys.F
     }
     let entries = std.sys.Fs.list(dir) ?? []
     for e in entries {
-        if e.kind != std.sys.FileKind.File || !e.name.lower().ends_with(".md") || e.name.starts_with(".") {
+        if e.kind != std.sys.FileKind.File || !e.name.lower().ends_with(".md") || e.name.starts_with(".") || e.name.lower() == "readme.md" {
             continue
         }
         let path = "$dir/${e.name}"

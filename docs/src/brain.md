@@ -12,7 +12,10 @@ engagement over.
 ## The vault
 
 `paraclet.save/brain/` holds markdown notes with a small front matter and
-`[[wikilinks]]`: open the folder in Obsidian and it reads as a vault.
+`[[wikilinks]]`: open the folder in Obsidian and it reads as a vault. The
+folder is there from the start, empty until the first learning or
+introspection writes a note (after `idle_minutes` of quiet, or **think now**
+in the Introspection tab). The Workspace tab of the web UI shows it too.
 
 ```text
 brain/

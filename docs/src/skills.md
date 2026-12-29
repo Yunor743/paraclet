@@ -26,7 +26,8 @@ introspection (`paraclet prompt` shows them).
 - **Your own** go in `~/.config/paraclet/skills/` (or `[skills] dir`). A file
   with the name of a built-in skill replaces it; a file without a
   description is skipped with a warning.
-- **This engagement's own** go in `paraclet.save/skills/`, read when
+- **This engagement's own** go in `paraclet.save/skills/` (created with a
+  README that shows the format, and is not itself a skill), read when
   Paraclet starts. They replace yours and the built-in ones of the same
   name: the rules of one client, the quirks of one network.
 - `[skills] disabled = ["vulnerability-lookup"]` leaves skills out, and
