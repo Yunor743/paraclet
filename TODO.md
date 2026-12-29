@@ -112,6 +112,96 @@ a token per agent, a pause switch, a record of the calls). Its tools and how
 active the project stays are not known yet: watch it, don't integrate it
 now.
 
+### Active Directory
+
+BloodHound fits Paraclet better than a proxy: it holds an analysis already
+made (the attack paths in the domain), not traffic, and reading it touches
+no target. Paraclet knows from the terminal what was just obtained;
+together they give "you just got `svc_sql`: here is its shortest path to
+Domain Admins".
+
+Order: AD redaction, the ledger of what was obtained, BloodHound CE, then
+the files the human already writes. The first two help on every AD box with
+nothing to install; BloodHound moves up if most engagements are AD.
+
+#### AD redaction, first
+
+What already passes through the terminal, before any integration. The
+redactor already masks NTLM pairs, NetNTLMv1/v2 and `-hashes`; add:
+
+- Kerberos hashes: `$krb5tgs$`, `$krb5asrep$`, `$krb5pa$`;
+- tickets in base64 (`.kirbi`, `.ccache` as Rubeus or impacket print them);
+- a lone NT hash where the context says it is one (secretsdump lines,
+  `nxc --ntds`, `-H` already done);
+- the `description` and `info` attributes of AD objects, where passwords
+  are often written in clear.
+
+#### A ledger of what was obtained
+
+Paraclet's own list of compromised accounts, hashes, tickets and machines,
+each with its proof (the command, the pane, the time), filled from the
+terminal: `nxc` answering `[+] DOM\user:pass` or `(Pwn3d!)`, `secretsdump`
+output, a `getTGT` that worked, a hash cracked. No integration needed. It
+feeds the BloodHound queries, the report and the Engagement tab (an account
+that leads to a machine). Kept in the engagement folder, redacted like the
+rest: the ledger says which secret, the secret stays masked.
+
+#### BloodHound CE
+
+[BloodHound CE](https://github.com/SpecterOps/BloodHound) listens on
+`127.0.0.1:8080` by default; its REST API runs Cypher
+(`POST /api/v2/graphs/cypher`) and lists attack path findings (to verify).
+Auth: a JWT that expires after 8 hours, or a token id and key that do not
+expire, every request signed with HMAC-SHA256 (method and URI, the date cut
+to the hour, the body). The API does not restrict Cypher to reads.
+
+- **Not through an MCP server.** [MorDavid/BloodHound-MCP-AI](https://github.com/MorDavid/BloodHound-MCP-AI)
+  talks to Neo4j (legacy BloodHound) and
+  [mwnickerson/bloodhound_mcp](https://github.com/mwnickerson/bloodhound_mcp)
+  to the CE API, but both run any Cypher, writes included, and the second
+  also uploads files and creates nodes. Paraclet calls the API itself.
+- **No Cypher from the model.** Paraclet's own fixed queries, with
+  parameters (a principal, a domain): shortest path from X to tier zero,
+  what X controls directly, kerberoastable and AS-REP roastable accounts,
+  delegations, vulnerable ADCS templates (ESC1 to ESC8). MorDavid's fixed
+  queries are a good start. Nothing is checked for being read-only: only
+  ours are sent. A token with a read-only role is recommended on top.
+- **Triggered by the terminal**: when a new principal falls (see the
+  ledger), its queries run and the answer goes with the next analysis. A
+  brain tool, `bloodhound_paths(from)`, limited to the same queries.
+- **Owned stays in Paraclet.** Marking a node owned in BloodHound is a
+  write, and the human's call: Paraclet keeps it in its ledger and may
+  suggest marking it.
+- **Signing**: check whether Blood's standard library has HMAC-SHA256;
+  otherwise `openssl` as a subprocess, like curl and git.
+- **Confidentiality**: an AD export is the client's whole directory. Off by
+  default, a clear warning when the model is not local, and only the paths
+  and the names that matter are sent, never a dump.
+
+#### Files the human already writes
+
+No network, no token: read what the tools leave on disk.
+
+- the hashcat or john potfile: a hash cracked, what to do with it (and the
+  ledger);
+- `nmap -oX`: exact services, better than reading the screen;
+- `certipy find` JSON: ADCS weaknesses without BloodHound;
+- a SharpHound or bloodhound-python zip gives plain facts without
+  BloodHound running, but not the paths: computing the graph in Blood would
+  redo what BloodHound does.
+
+### Reporting tools
+
+Export the findings, with verdicts and proof, to SysReptor, Ghostwriter or
+PwnDoc. It writes, but to the human's own tool, never to a target, and
+only when the human asks.
+
+### C2 sessions, later
+
+Read the open sessions of Sliver, Havoc or the Metasploit database: an open
+session is a compromised machine, for the ledger. Useful, but a mistake
+there costs a lot: read only, and later.
+
 ## Ideas and potential features
 
 ### Proof of what was done, at any time
