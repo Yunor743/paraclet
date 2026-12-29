@@ -305,3 +305,26 @@ blockquote {
 /* No previous / next arrows: the left rail is the only navigation.
    The keyboard arrows still turn the pages. */
 .nav-wrapper, .nav-wide-wrapper { display: none; }
+
+/* --- a terminal, coloured by hand (the first page) --------------------------- */
+pre.term {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: var(--code-font-size);
+  line-height: 1.6;
+  color: var(--quiet-bone);
+  overflow-x: auto;
+  white-space: pre;
+}
+.term .t-prompt { color: var(--red); user-select: none; }
+.term .t-cmd { color: var(--bone); font-weight: 600; }
+.term .t-arg { color: #e7b9a0; }
+.term .t-flag { color: var(--muted); }
+.term .t-comment { color: var(--muted); font-style: italic; }
+.term .t-info { color: var(--muted); }
+.term .t-url { color: var(--bone); text-decoration: underline; text-decoration-color: var(--rule); }
+.term .t-head { color: var(--red-fill); }
+.term .t-label { color: var(--bone); font-weight: 600; }
+.term .t-code { color: var(--bone); background: #1d1a1a; padding: 0 0.3em; }
+.term .t-warn { color: var(--red); font-weight: 600; }
+.term .t-find { color: var(--red-fill); font-weight: 600; }
+.term .t-sev { color: #e7a04a; }

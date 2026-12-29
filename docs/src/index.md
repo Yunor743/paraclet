@@ -15,20 +15,22 @@ are allowed, checked by the code.
 
 ## In one minute
 
-```console
-$ nix run github:Yunor743/paraclet -- -e engagement.md
-paraclet 0.1.1: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at http://127.0.0.1:6660
-paraclet: watching session audit ($0)
+<pre class="term" aria-label="A terminal: install, configure, then Paraclet watching and advising"><span class="t-prompt">$</span> <span class="t-cmd">nix run</span> <span class="t-arg">github:Yunor743/paraclet</span> <span class="t-flag">--</span> <span class="t-cmd">init</span> <span class="t-flag">-c</span> <span class="t-arg">paraclet.toml</span>
+<span class="t-prompt">$</span> <span class="t-cmd">nvim</span> <span class="t-arg">paraclet.toml</span> <span class="t-comment"># configure paraclet</span>
+<span class="t-prompt">$</span> <span class="t-cmd">nvim</span> <span class="t-arg">engagement.md</span> <span class="t-comment"># specify the scope and rules of the pentest</span>
 
-[14:02:13] paraclet · command_finished · %3 (audit:recon)
-CONTEXT: nmap scan finished on 10.10.11.42.
-HYPOTHESIS: vsftpd 3.0.3 may accept anonymous login.
-NEXT STEPS:
-1. Try anonymous login: `ftp anonymous@10.10.11.42`
-WARNING: 10.10.12.7 is out of scope.
+<span class="t-prompt">$</span> <span class="t-cmd">nix run</span> <span class="t-arg">github:Yunor743/paraclet</span> <span class="t-flag">--</span> <span class="t-flag">-c</span> <span class="t-arg">paraclet.toml</span> <span class="t-flag">-e</span> <span class="t-arg">engagement.md</span>
+<span class="t-info">paraclet 0.1.1: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at <span class="t-url">http://127.0.0.1:6660</span></span>
+<span class="t-info">paraclet: watching session audit ($0)</span>
 
-  + [medium] vsftpd 3.0.3 exposed · 10.10.11.42:21
-```
+<span class="t-head">[14:02:13] paraclet · command_finished · %3 (audit:recon)</span>
+<span class="t-label">CONTEXT:</span> nmap scan finished on 10.10.11.42.
+<span class="t-label">HYPOTHESIS:</span> vsftpd 3.0.3 may accept anonymous login.
+<span class="t-label">NEXT STEPS:</span>
+1. Try anonymous login: <span class="t-code">ftp anonymous@10.10.11.42</span>
+<span class="t-warn">WARNING:</span> 10.10.12.7 is out of scope.
+
+  <span class="t-find">+</span> <span class="t-sev">[medium]</span> vsftpd 3.0.3 exposed <span class="t-info">· 10.10.11.42:21</span></pre>
 
 ## What it does
 
