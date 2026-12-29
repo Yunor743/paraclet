@@ -634,8 +634,19 @@ a:hover { color: #ff6a6a; }
 
 /* --- the model is not reviewing: offline, or down ------------------------------ */
 .health-banner { margin: 20px 0 0; padding: 10px 14px; border: 1px solid var(--blood); color: var(--bone); background: var(--soot); }
+/* A change of scope, proposed for a review: Paraclet asks, so the edge is red. */
+.scope-banner { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--line-strong); color: var(--bone); background: var(--soot); }
+.scope-banner p { margin: 0; }
+.scope-banner .verdict-buttons { margin: 10px 0 0; }
+.scope-banner:has(.act) { border-color: var(--blood); }
+.scope-read { margin: 0 0 14px; }
+.scope-meta { font-size: 13px; }
+/* An archived note: out of the model's context, kept for the human. */
+.archived-note { color: var(--ash); border-left: 2px solid var(--line-strong); padding: 2px 0 2px 10px; }
+.archive-row { display: flex; gap: 8px; margin: 12px 0; }
+.archive-row .field { flex: 1; min-width: 0; }
 /* A read-only view (paraclet webview-only): nothing to press. */
-.read-only #think, .read-only #analyze, .read-only #rail-analyze, .read-only .verdict, .read-only .notes .field, .read-only .notes .actions, .read-only .questions textarea, .read-only .questions .verdict-buttons { display: none; }
+.read-only #think, .read-only #analyze, .read-only #rail-analyze, .read-only .verdict, .read-only .notes .field, .read-only .notes .actions, .read-only .questions textarea, .read-only .questions .verdict-buttons, .read-only .archive-row { display: none; }
 .read-only .severity-pick { pointer-events: none; }
 .read-only .severity-pick .sev-choice:not([aria-pressed="true"]) { display: none; }
 

@@ -202,7 +202,7 @@ Both run on their own worker: an analysis never waits behind them.
 | For | Tools |
 |---|---|
 | Memory | `session_search` `read_note` `read_finding` `backlinks` |
-| The vault | `edit_note` `append_note` |
+| The vault | `edit_note` `append_note` `archive_note` |
 | Findings | `update_finding` `merge_findings`, with a reason you read |
 | You | `ask_human`: a question in the web UI, answered for the next passes |
 | Intel | `cve_lookup`, `skill`, `read` `glob` `grep` |
@@ -220,6 +220,8 @@ Everything is recorded, model or not: every command and its output, what vim sho
 
 The model was down for a week, misconfigured, or you ran `--offline` on site? The **catch-up** rereads what nobody reviewed, oldest first, and catches the findings it held.
 
+Every state of the findings and the notes is in the folder's own git history, committed by Paraclet, never pushed.
+
 ::right::
 
 <pre class="term" style="margin-top: 104px"><span class="t-prompt">$</span> <span class="t-cmd">paraclet</span> <span class="t-flag">--offline</span> <span class="t-flag">-e</span> <span class="t-arg">engagement.md</span>
@@ -232,6 +234,27 @@ The model was down for a week, misconfigured, or you ran `--offline` on site? Th
 
 <span class="t-prompt">$</span> <span class="t-cmd">paraclet webview-only</span> <span class="t-flag">--save</span> <span class="t-arg">paraclet.save</span>
 <span class="t-comment"># read only: no tmux, no model, nothing written</span></pre>
+
+---
+layout: two-cols
+---
+
+# When the scope moves
+
+The box was reset, two names turn out to be one machine, new targets come in: say it in the engagement file.
+
+A small edit changes nothing. A change of scope is proposed; once you agree, a **scope review** moves the findings to the right machine, archives the notes it made wrong, and rereads the whole engagement if the scope grew.
+
+::right::
+
+<pre class="term" style="margin-top: 104px"><span class="t-comment">## Scope</span>
+- Target: cap.htb = 10.129.12.218
+- 10.129.12.180 -> 10.129.12.218
+- Out of scope: 10.129.12.7
+- VPN: tun0, 10.10.14.7
+
+<span class="t-head">The scope changed: 10.129.12.180 moved</span>
+<span class="t-head">to 10.129.12.218. Review the engagement?</span></pre>
 
 ---
 layout: section

@@ -71,6 +71,12 @@ pub struct EngagementState {
     /// Everything recorded up to this time was reviewed by the model (-1:
     /// a file from before the catch-up existed).
     reviewed_ms: i64 = -1
+    /// The scope last reviewed (.None: a file from before it was kept), the
+    /// one before a review still waiting for the model, and a reread of the
+    /// whole engagement under way (see scope.blood).
+    scope: Option<paraclet.scope.Scope> = .None
+    review_before: Option<paraclet.scope.Scope> = .None
+    review_replay: bool = false
 }
 
 /// A run rebuilt from its events.
@@ -169,7 +175,14 @@ pub fn encode_engagement(e: EngagementState) -> str {
         if i > 0 { o.push_str(",") }
         o.push_str("{\"id\":${q.id},\"thought\":${q.thought},\"run\":${q.run},\"at_ms\":${q.at_ms},\"text\":${js(q.text)},\"why\":${js(q.why)},\"answer\":${js(q.answer)},\"answered_ms\":${q.answered_ms}}")
     }
-    o.push_str("],\"reviewed_ms\":${e.reviewed_ms}}\n")
+    o.push_str("],\"reviewed_ms\":${e.reviewed_ms}")
+    if e.scope is .Some(sc) {
+        o.push_str(",\"scope\":${paraclet.scope.encode(sc)}")
+    }
+    if e.review_before is .Some(b) {
+        o.push_str(",\"review_before\":${paraclet.scope.encode(b)}")
+    }
+    o.push_str(",\"review_replay\":${if e.review_replay { "true" } else { "false" }}}\n")
     o.to_str() ?? ""
 }
 
@@ -230,6 +243,13 @@ pub fn parse_engagement(text: str) -> EngagementState fails { SaveError } {
     if v.get_view("reviewed_ms") is .Some(r) {
         e.reviewed_ms = r.as_i64() ?? -1
     }
+    if v.get_view("scope") is .Some(sc) {
+        e.scope = .Some(paraclet.scope.decode(sc))
+    }
+    if v.get_view("review_before") is .Some(b) {
+        e.review_before = .Some(paraclet.scope.decode(b))
+    }
+    e.review_replay = bool_of(v, "review_replay")
     if v.get_view("questions") is .Some(qs) {
         for i in 0..qs.len() {
             if qs.at_view(i) is .Some(q) {
@@ -429,6 +449,13 @@ pub fn replay_events(text: str, run: u64) -> Replay {
             t.updated = ids_of(v, "updated")
             t.merged = ids_of(v, "merged")
             t.asked = ids_of(v, "asked")
+            if v.get_view("archived") is .Some(xs) {
+                for k in 0..xs.len() {
+                    if xs.at_view(k) is .Some(x) {
+                        t.archived.push(x.as_str() ?? "")
+                    }
+                }
+            }
             r.last_ms = std.num.max(r.last_ms, t.at_ms)
             r.thoughts.push(t)
         }
@@ -630,7 +657,8 @@ pub fn App.engagement_mark(a: App) -> str {
 
 pub fn App.write_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
     let path = "${a.opts.save}/engagement.json"
-    let e = EngagementState { created_ms: a.created_ms, phase: a.phase, next_analysis: a.next_id, findings: a.findings.clone(), questions: a.questions.clone(), reviewed_ms: a.reviewed_ms }
+    let pending = a.review.state == "accepted" || a.review.state == "reviewing"
+    let e = EngagementState { created_ms: a.created_ms, phase: a.phase, next_analysis: a.next_id, findings: a.findings.clone(), questions: a.questions.clone(), reviewed_ms: a.reviewed_ms, scope: if a.scope_known { .Some(a.scope_base.clone()) } else { .None }, review_before: if pending { .Some(a.review.before.clone()) } else { .None }, review_replay: a.review_replay }
     if (try write_private(path, encode_engagement(e))) is .Err(_) {
         a.store_warn(path)
     }
@@ -677,6 +705,18 @@ pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, 
         a.reviewed_ms = e.reviewed_ms
         a.phase = e.phase
         a.next_id = std.num.max(a.next_id, e.next_analysis)
+        // The scope last reviewed: an edit made while Paraclet was stopped
+        // is weighed like any other.
+        if e.scope is .Some(sc) {
+            a.scope_base = sc.clone()
+            a.scope_known = true
+            a.weigh_scope(now)
+        }
+        // A review accepted and never answered waits for the model again.
+        if e.review_before is .Some(b) {
+            a.review = ScopeReview { state: "accepted", before: b.clone(), change: paraclet.scope.diff(b, a.scope_base) }
+        }
+        a.review_replay = e.review_replay
     }
     let ids = list_runs(dir) catch {
         std.sys.IoError { kind, .. } => {
@@ -954,7 +994,7 @@ pub fn App.ai_mark(a: App) -> str {
             answered += 1
         }
     }
-    "$notes|${a.questions.len()}|$answered|${a.reviewed_ms}"
+    "$notes|${a.questions.len()}|$answered|${a.reviewed_ms}|${paraclet.util.fnv1a_hex(paraclet.scope.encode(a.scope_base))}|${a.review.state}|${a.review_replay}"
 }
 
 /// A list of ids in a journal line (`"updated": [3, 5]`).

@@ -6,10 +6,12 @@ startup line gives the address.
 
 ## Layout
 
-- **Banner**: when Paraclet runs `--offline`, or the model has not answered
+- **Banners**: when Paraclet runs `--offline`, or the model has not answered
   for a while, a banner above the views says so, since when and why.
   Everything is still recorded: the [catch-up](brain.md#the-catch-up)
-  reviews it later.
+  reviews it later. When you [change the scope](engagement.md#changing-it-while-paraclet-runs),
+  another one says what changed and asks: **review the engagement**, or
+  **keep it as it is**; it then follows the review and the reread.
 - **Right column**: **I suggest** (the latest next steps, seen from every
   tab), **analyze now**, the **audit phase** as the model sees it, and the
   model, tmux and redaction status. Drag its left edge to make it wider
@@ -31,7 +33,9 @@ startup line gives the address.
     what to try if it fails), written on the background worker meanwhile.
     **I suggest** links to it too.
   - **Brain**: notes, findings and runs as an Obsidian-like graph. Scroll to
-    zoom, drag to pan or move a node, click to read. Names show by level of
+    zoom, drag to pan or move a node, click to read; a note has an
+    **archive** button, and the archived ones are listed apart, with why
+    and a **restore** button. Names show by level of
     detail: the most linked nodes (and serious findings) keep theirs from
     afar, the others appear as you zoom in or bring the pointer near, and a
     name that would cover another waits. `/#brain:hosts/10.10.11.42`
@@ -52,7 +56,9 @@ startup line gives the address.
     - **Terminals**: each pane, its running command, its last commands with
       exit code and output, and the detection mode (`osc133` or `regex`).
     - **Timeline**: where your focus went, and for how long.
-    - **Engagement**: the engagement file as Paraclet reads it.
+    - **Engagement**: the engagement file, the scope as Paraclet read it
+      (in scope, out of scope, one machine, moved: check it reads what you
+      meant), and the folder's history (how many commits, the last one).
     - **Logs**: what happened, newest first: verdicts, lookups, AI closes,
       questions, a line per analysis, warnings (out of scope...) in red.
 - **Status bar**: sessions, the pane you are on, counts, model status.
@@ -76,7 +82,9 @@ analysis. Everything is built in, so it works offline.
   with its phase ring, recon to report.
 - **The ring** holds the **targets**, the hosts of the scope included, so
   those nobody looked at yet stand out, and out of scope ones are dashed
-  in red. Switch to **kind** to group by recon, network services, web,
+  in red. One machine is one target: names joined with `=` in the
+  engagement file share a sector (`cap.htb · 10.129.12.218`), and what was
+  found on an address the machine left (`old -> new`) goes with it. Switch to **kind** to group by recon, network services, web,
   vulnerabilities, credentials, Active Directory, privilege escalation,
   lateral movement and objectives; an empty kind stays dimmed, which shows
   what is left to cover.
@@ -141,7 +149,7 @@ or to show it to someone without risking a change.
 
 | Method and path | Answer |
 |---|---|
-| `GET /api/state` | JSON snapshot: sessions, watched pane, findings, analyses, logs, terminals, timeline, engagement, runs, brain state, thoughts, lookups, skills. |
+| `GET /api/state` | JSON snapshot: sessions, watched pane, findings, analyses, logs, terminals, timeline, engagement and its scope as read, a change of scope under way, the history, runs, brain state, thoughts, lookups, skills. |
 | `GET /api/state?since=N` | `{"rev": N, "unchanged": true}` when nothing changed since revision `N`. |
 | `GET /api/brain` | The brain's notes, links resolved; `?since=N` works the same way. |
 | `POST /api/analyze` | Asks for an analysis. Requires `X-Paraclet: analyze`. Answers `202`. |
@@ -150,6 +158,9 @@ or to show it to someone without risking a change.
 | `POST /api/findings/ID/notes` | Body `{"text": "markdown"}`. |
 | `POST /api/findings/ID/severity` | Body `{"severity": "hypothesis" \| "info" \| ... \| "critical"}`. |
 | `POST /api/questions/ID/answer` | Body `{"text": "..."}`: answers a question the AI asked. |
+| `POST /api/scope` | Body `{"review": true \| false}`: after a change of scope, review the engagement, or keep the new scope as it is. |
+| `POST /api/brain/archive` | Body `{"id": "hosts/10.10.11.42", "reason": "..."}`: archives a note. |
+| `POST /api/brain/restore` | Body `{"id": "..."}`: brings an archived note back. |
 
 Every `POST` requires an `X-Paraclet` header.
 

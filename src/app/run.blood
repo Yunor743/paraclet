@@ -160,6 +160,9 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
         release_lock(move lock)
         return 1
     }
+    if lock is .Some(_) {
+        a.open_history()
+    }
     // `port` is the one actually opened, which may be after the configured one.
     let (listener, port) = open_listener(cfg.web, opts.web && opts.mode == Mode.Attach)
     let web_on = listener is .Some(_)
@@ -423,8 +426,12 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             if !a.busy && !a.opts.offline && a.recap_job == 0 && !a.recap_queue.is_empty() {
                 a.fire_recap(jobs)
             }
-            // Learning and introspection, when they are due and the load allows.
+            // A change of scope that settled, then learning, introspection
+            // and reviews, when they are due and the load allows.
+            a.scope_tick()
             a.brain_tick(bg_jobs)
+            // The folder's history, when something new is known.
+            a.history_tick()
         }
         a.intel_tick(intel_jobs)
         a.detail_tick(bg_jobs)
@@ -433,6 +440,8 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
     }
     if saving {
         a.close_store()
+        a.checkpoints.push("Run ${a.run.id}: Paraclet stops")
+        a.history_tick()
     }
     // Closing at the very end: a failure here no longer matters.
     let _ = try std.sys.Signals.close(move signals)

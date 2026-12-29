@@ -34,6 +34,15 @@ paths stay inside the vault, files are markdown, text goes through the
 same redaction as everything else, files are readable by you only, and
 nothing is ever deleted.
 
+**Archived notes.** A note that turned out wrong or obsolete (a host note
+for an address the machine left, a "dead end" that was only one because of
+the old scope) would keep misleading every pass. The model archives it
+instead, with the reason: the file stays where it is, with `archived` and
+`archived_why` in its front matter, out of the model's context (the index,
+the notes about your screen, the vault it rereads) and out of the Brain
+graph. The model never writes it again; you can read it in the Brain tab,
+and **restore** it, or archive a note yourself there.
+
 ## Learning and introspection
 
 Two heavier jobs run on a second worker, so an analysis never waits behind
@@ -74,12 +83,13 @@ local models are poor at it.
 | `backlinks` | Lists the notes and findings that link to a note or a finding. | both |
 | `edit_note` | Changes a note in place: a piece of text, found exactly once, replaced. Cheaper than rewriting the note. | both |
 | `append_note` | Adds to a note, or creates it: `leads.md` grows this way. | both |
+| `archive_note` | Archives a note that is wrong or obsolete, with the reason (see above). | both |
 | `ask_human` | Asks you a question in the web UI (see below). | both |
 | `cve_lookup` | Looks up a version's CVEs on securitycontext.com and waits for the answer. | both |
 | `skill` | Loads a skill's guide when its situation comes up (the prompt then lists the skills instead of holding them all). | both |
 | `read`, `glob`, `grep` | Reads, finds and searches the files of the engagement folder, and of the folders you list in `[tools] roots` (your loot, your scans). | both |
-| `update_finding` | Changes a finding's severity, evidence or next step, with a reason. | introspection |
-| `merge_findings` | Closes a duplicate into another finding. | introspection |
+| `update_finding` | Changes a finding's severity, evidence, next step or target, with a reason. | introspection, scope review |
+| `merge_findings` | Closes a duplicate into another finding. | introspection, scope review |
 | `websearch` | Searches the web through a search provider. **Off by default.** | introspection |
 | `webfetch` | Reads one public page, as text. **Off by default.** | introspection |
 | `subagent` | Hands a side question to a fresh model with the read-only tools; it answers in a few paragraphs. | introspection |
@@ -91,7 +101,7 @@ oldest results are dropped (the model may call again). A model or a server
 without function calling gets the pass without tools.
 
 **Changes wait for the end of the pass.** `edit_note`, `append_note`,
-`update_finding`, `merge_findings` and `ask_human` write nothing while the
+`archive_note`, `update_finding`, `merge_findings` and `ask_human` write nothing while the
 pass runs: they stage their change, and Paraclet applies it once the pass is
 done, with the same checks as the brain block (notes stay inside the vault
 and are redacted, nothing is deleted). A pass that fails applies nothing. A
@@ -208,6 +218,35 @@ time and tokens. A command's output is recorded up to `[state]
 command_output_lines` lines (200): raise it before an engagement if you
 want the catch-up to see longer outputs.
 
+## Scope review
+
+When you change the scope in the [engagement file](engagement.md#changing-it-while-paraclet-runs)
+(a target added or excluded, a machine that changed address, two names of
+one machine) and accept the review the web UI proposes, a **scope review**
+runs before any other pass of the brain. The model gets the scope before
+and after, as Paraclet read it, what changed, every finding and the whole
+vault, and the tools of an introspection. It:
+
+- moves the findings on an address the machine left, or on another of its
+  names, to the name it goes by now (`update_finding` with a target, or
+  `retarget` in its block), with the reason;
+- fixes the notes the change made wrong, and archives those that no longer
+  hold;
+- leaves a finding on a target now out of scope as it is, says so, and
+  suggests nothing against it;
+- decides whether the whole recorded engagement must be reread with the new
+  scope (`replay`): yes when the scope grew or it cannot tell, no when only
+  names or addresses changed. When it does not say, Paraclet rereads if the
+  scope grew.
+
+If so, the catch-up's cursor goes back to the start and the catch-up
+rereads everything recorded, oldest first, with the new scope (the log says
+when it is done). The folder's history gets a checkpoint before the review,
+after it, and once the reread is over. A review that fails, or an answer
+that can't be read, changes nothing and comes back once the model answers.
+The rules of the findings hold: it never closes one, never touches one you
+took back, never one you ruled a false positive.
+
 ## Findings closed by the AI
 
 During introspection the model may close a finding **still awaiting your
@@ -228,10 +267,13 @@ finding you already ruled on is never closed by the AI.
   zoom, drag to pan or move a node, hover to see its neighbours, click to
   read it with its links and backlinks. `#brain:hosts/10.10.11.42` opens on
   a node.
+- **Brain**, beside the graph: the archived notes, each one readable with
+  the reason it was archived and a **restore** button; a live note has an
+  **archive** button.
 - **Introspection**: the brain's state, the think now button, and every
-  learning and introspection with its summary, the notes it wrote, the
-  hypotheses it found, the findings it closed, updated or merged, and the
-  tools it called; above them, the questions waiting for your answer;
+  learning, introspection, catch-up and scope review with its summary, the
+  notes it wrote or archived, the hypotheses it found, the findings it
+  closed, updated or merged, and the tools it called; above them, the questions waiting for your answer;
   beside them, the [vulnerability lookups](skills.md), the tools that are
   on and the skills in use.
 - **Findings**: a finding the AI changed says so ("changed by the AI"),

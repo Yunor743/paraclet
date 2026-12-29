@@ -508,9 +508,10 @@ function graphData() {
       vx: 0, vy: 0, deg: 0,
     }, extra));
   };
-  // Journal notes stay out of the graph: the Introspection tab shows them.
+  // Journal notes stay out of the graph (the Introspection tab shows them),
+  // and so do archived ones (listed apart, see renderBrainDetail).
   for (const n of brain.notes) {
-    if (n.kind !== "journal") add(`n:${n.id}`, n.kind === "lesson" ? "lesson" : "note", n.title || n.id, { note: n });
+    if (n.kind !== "journal" && !n.archived) add(`n:${n.id}`, n.kind === "lesson" ? "lesson" : "note", n.title || n.id, { note: n });
   }
   for (const f of s.findings || []) add(`f:${f.id}`, f.severity === "hypothesis" ? "hypothesis" : "finding", f.title, { finding: f });
   for (const r of s.runs || []) add(`r:${r.id}`, "run", `run ${r.id}`, { run: r });
@@ -839,16 +840,48 @@ function nodeLinks(n) {
   return [...out, ...back];
 }
 
+// An archived note, out of the graph: shown in the detail panel alone.
+function archivedNode(id) {
+  const n = brain.notes.find((x) => x.id === id);
+  if (!n) return null;
+  if (!n.archived) return graph.byId.get(`n:${id}`) || null;
+  return { id: `a:${id}`, type: "note", label: n.title || n.id, note: n };
+}
+
+function openArchived(id) {
+  if (ui.view !== "brain") show("brain");
+  graph.selected = archivedNode(id);
+  renderBrainDetail();
+  draw();
+}
+
+// Archive a note (it leaves the model's context, kept here) or restore it.
+function archiveControls(note) {
+  if (ui.state && ui.state.read_only) return null;
+  if (note.archived) {
+    return h("div", { class: "verdict-buttons" },
+      h("button", { type: "button", class: "filter", onclick: () => send("/api/brain/restore", { id: note.id }) }, "restore"));
+  }
+  const why = h("input", { class: "field", type: "text", placeholder: "why archive it (optional)", "aria-label": "Why archive this note" });
+  return h("div", { class: "archive-row" }, why,
+    h("button", { type: "button", class: "filter", onclick: () => send("/api/brain/archive", { id: note.id, reason: why.value.trim() }) }, "archive"));
+}
+
 function renderBrainDetail() {
   const n = graph.selected;
   const box = $("brain-detail");
   if (!n) {
+    const archived = brain.notes.filter((x) => x.archived);
     fill(box,
       h("h3", null, "Paraclet's brain"),
       h("p", { class: "muted" }, brain.notes.length
         ? "Its notes on this engagement, with the findings and runs they link to. Click a node to read it; scroll to zoom, drag to move."
         : "No notes yet. Paraclet writes them when it learns, in the background (see the Introspection tab)."),
-      h("p", { class: "muted small" }, "The vault is in paraclet.save/brain/: open it in Obsidian if you like."));
+      h("p", { class: "muted small" }, "The vault is in paraclet.save/brain/: open it in Obsidian if you like."),
+      archived.length ? [h("p", { class: "muted" }, `Archived (${archived.length}): out of the model's context, kept for you`),
+        h("ul", { class: "related" }, archived.map((x) => h("li", null,
+          h("button", { type: "button", class: "wikilink", onclick: () => openArchived(x.id) }, x.title || x.id),
+          h("span", { class: "muted small" }, ` ${x.archived}`))))] : null);
     return;
   }
   const related = nodeLinks(n);
@@ -862,7 +895,9 @@ function renderBrainDetail() {
     fill(box,
       h("h3", null, note.title),
       h("p", { class: "muted small" }, `${note.kind}${note.tags.length ? ` · ${note.tags.join(", ")}` : ""}${note.updated ? ` · ${note.updated}` : ""} · ${note.id}.md`),
+      note.archived ? h("p", { class: "archived-note" }, `Archived ${note.archived}: ${note.archived_why || "no reason given"}. The model no longer reads it.`) : null,
       markdown(note.body),
+      archiveControls(note),
       h("p", { class: "muted" }, "Links"), list);
   } else if (n.finding) {
     const f = n.finding;
@@ -885,8 +920,9 @@ function renderBrainDetail() {
 }
 
 function renderBrain(s) {
-  $("graph-count").textContent = `${brain.notes.filter((n) => n.kind !== "journal").length} note(s) · ${(s.findings || []).length} finding(s) · ${(s.runs || []).length} run(s)`;
-  if (graph.selected) graph.selected = graph.byId.get(graph.selected.id) || null;
+  const archived = brain.notes.filter((n) => n.archived).length;
+  $("graph-count").textContent = `${brain.notes.filter((n) => n.kind !== "journal" && !n.archived).length} note(s)${archived ? ` (${archived} archived)` : ""} · ${(s.findings || []).length} finding(s) · ${(s.runs || []).length} run(s)`;
+  if (graph.selected) graph.selected = graph.selected.id.startsWith("a:") ? archivedNode(graph.selected.note.id) : graph.byId.get(graph.selected.id) || null;
   renderBrainDetail();
   resizeGraph();
   wake();
@@ -894,13 +930,15 @@ function renderBrain(s) {
 
 // --- introspection: what Paraclet thought about, in the background -----------------
 
+const KIND_NAMES = { learn: "learning", introspect: "introspection", catchup: "catch-up", review: "scope review" };
+
 function renderIntrospection(s) {
   const b = s.brain || {};
   const idle = b.idle_secs >= 60 ? `${Math.floor(b.idle_secs / 60)} min` : `${b.idle_secs || 0} s`;
   $("brain-status").textContent = !b.on
     ? "The brain is off (no engagement folder, or [brain] enabled = false)."
     : [
-      b.thinking ? `thinking (${b.thinking === "learn" ? "learning" : "introspection"})…` : "resting",
+      b.thinking ? `thinking (${KIND_NAMES[b.thinking] || b.thinking})…` : "resting",
       `mode ${b.mode}${b.mode === "idle" ? ` (after ${b.idle_minutes} min idle; idle for ${idle})` : ""}`,
       `${b.notes} note(s)`,
       b.last_learn ? `last learning ${b.last_learn}` : "never learned yet",
@@ -918,9 +956,9 @@ function renderIntrospection(s) {
   const byId = new Map((s.findings || []).map((f) => [f.id, f]));
   fill($("thoughts-list"), list.map((t) => h("li", { class: `thought ${t.status}` },
     h("div", { class: "analysis-head" },
-      h("strong", null, t.kind === "learn" ? "learning" : t.kind === "catchup" ? "catch-up" : "introspection"),
+      h("strong", null, KIND_NAMES[t.kind] || t.kind),
       h("span", null, t.at),
-      h("span", null, t.reason === "asked" ? "asked by you" : t.reason === "idle" ? "while you were idle" : "scheduled"),
+      h("span", null, t.reason === "asked" ? "asked by you" : t.reason === "idle" ? "while you were idle" : t.reason === "scope" ? "the scope changed" : t.reason === "behind" ? "what nobody reviewed" : "scheduled"),
       h("span", null, t.status === "thinking" ? "thinking…" : t.status === "nothing" ? "nothing new" : t.status === "error" ? "failed" : ""),
       t.run ? h("span", null, `run ${t.run}`) : null),
     t.summary ? markdown(t.summary) : null,
@@ -944,6 +982,8 @@ function renderIntrospection(s) {
     (t.closed || []).length ? [h("p", { class: "muted" }, "Closed as false positives (autoclose by AI)"),
       h("ul", { class: "related" }, t.closed.map((id) => h("li", null,
         h("button", { type: "button", class: "wikilink", onclick: () => { ui.selected = id; ui.status.add("ai"); show("findings"); } }, (byId.get(id) || { title: `finding ${id}` }).title))))] : null,
+    (t.archived || []).length ? [h("p", { class: "muted" }, "Notes archived"),
+      h("p", { class: "note-links" }, t.archived.map((n) => h("button", { type: "button", class: "wikilink", onclick: () => openArchived(n) }, n)))] : null,
     (t.notes || []).length ? [h("p", { class: "muted" }, "Notes written"),
       h("p", { class: "note-links" }, t.notes.filter((n) => !n.startsWith("journal/")).map((n) => h("button", { type: "button", class: "wikilink", onclick: () => openLink(n) }, n)))] : null)));
 }
@@ -1045,6 +1085,46 @@ function renderEngagement(s) {
   const e = s.engagement || {};
   $("engagement-path").textContent = e.path ? e.path : "No engagement file: the scope is unknown.";
   $("engagement-text").textContent = e.text || "";
+  // The scope as Paraclet reads it: what the Mission view and a change of
+  // scope go by. Check here that it reads what you meant.
+  const sc = s.scope || {};
+  const rows = [];
+  const line = (label, value) => rows.push(h("dt", null, label), h("dd", null, value));
+  if ((sc.inside || []).length) line("in scope", sc.inside.join(", "));
+  if ((sc.outside || []).length) line("out of scope", sc.outside.join(", "));
+  for (const g of sc.aliases || []) line("one machine", g.join(" = "));
+  for (const m of sc.moved || []) line("moved", `${m[0]} → ${m[1]}`);
+  fill($("scope-read"), rows.length
+    ? h("dl", { class: "meta scope-meta" }, rows)
+    : h("p", { class: "muted small" }, "No host, domain or range read in it."));
+  const hi = s.history || {};
+  $("history-line").textContent = hi.on
+    ? `History: ${hi.commits} commit(s)${hi.last ? `, the last on ${hi.last}` : ""}. git -C ${s.save} log -p shows what changed.`
+    : "";
+}
+
+// A change of scope: weighed once the file stays still, then proposed for a
+// review (you decide), reviewed by the model, and maybe reread whole.
+function renderScope(s) {
+  const r = s.scope_review || {};
+  const grew = r.kind === "extend" || r.kind === "mixed";
+  let text = "";
+  let ask = false;
+  if (r.state === "settling") text = `The scope changed: ${r.summary}. Paraclet weighs it once the file stays still (${r.settle_secs} s).`;
+  else if (r.state === "proposed") {
+    text = `The scope changed: ${r.summary}. Review the engagement with it? Findings go to the right target and notes it made wrong are archived${grew ? "; the scope grew, so everything recorded is likely to be reread" : ""}.`;
+    ask = !s.read_only;
+  } else if (r.state === "accepted") text = `Scope review: waiting for the model (${r.summary}).`;
+  else if (r.state === "reviewing") text = `Scope review under way: ${r.summary}.`;
+  else if (r.replaying) text = "After the scope review, the catch-up rereads everything recorded with the new scope.";
+  const key = JSON.stringify([text, ask]);
+  if (key === ui.scopeKey) return;
+  ui.scopeKey = key;
+  const box = $("scope-banner");
+  box.hidden = !text;
+  fill(box, text ? h("p", null, text) : null, ask ? h("div", { class: "verdict-buttons" },
+    h("button", { type: "button", class: "act", onclick: () => send("/api/scope", { review: true }) }, "review the engagement"),
+    h("button", { type: "button", class: "filter", onclick: () => send("/api/scope", { review: false }) }, "keep it as it is")) : null);
 }
 
 function renderSide(s) {
@@ -1085,6 +1165,7 @@ function renderSide(s) {
   $("status-mid").textContent = `${(s.findings || []).length} finding(s) · ${(s.analyses || []).length} advice`;
   $("status-right").textContent = s.read_only ? "read-only view" : busy ? "analysis running" : s.offline ? "offline: recording only" : s.dry_run ? "dry run: no model calls" : "watching";
   renderHealth(s);
+  renderScope(s);
 }
 
 // The banner: Paraclet records but nobody reviews (offline, or the model

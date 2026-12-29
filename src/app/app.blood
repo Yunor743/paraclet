@@ -96,6 +96,27 @@ pub struct App {
     model_warned_ms: i64 = 0
     /// The replay given to the last learning held everything since then.
     replay_complete: bool = false
+    /// The scope (see scope.blood): as the engagement file says it now, as
+    /// it was last reviewed, a change being weighed or reviewed, and a
+    /// reread of the whole engagement under way after a review.
+    scope: paraclet.scope.Scope = paraclet.scope.Scope {}
+    scope_base: paraclet.scope.Scope = paraclet.scope.Scope {}
+    scope_known: bool = false
+    review: ScopeReview = ScopeReview {}
+    review_replay: bool = false
+    /// Events the last catch-up pass left for the next ones, and the
+    /// reread after a review reached its end.
+    catchup_rest: u64 = 0
+    replay_done: bool = false
+    /// The engagement folder's history (see history.blood): on, the mark of
+    /// the last commit, when, how many, and the checkpoints asked for.
+    git_on: bool = false
+    git_mark: str = ""
+    git_last_ms: i64 = 0
+    git_last: str = ""
+    git_commits: u64 = 0
+    git_failed: bool = false
+    checkpoints: Vec<str> = []
 }
 
 /// Monotonic clock in milliseconds.
@@ -431,6 +452,8 @@ pub fn App.reload_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio, std.
             a.info("engagement file reloaded ($path)")
             a.push_log("Engagement file reloaded.", false)
         }
+        // A small edit stops here; a change of scope is weighed.
+        a.weigh_scope(wall_ms())
     }
 }
 
@@ -951,8 +974,9 @@ pub fn App.retry_due(a: App, now: u64) -> bool {
     false
 }
 
-/// What the pentester did in the web UI: a verdict or a note on a finding.
-pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys.Clock } {
+/// What the pentester did in the web UI: a verdict or a note on a finding,
+/// an answer, a call on a change of scope, a note archived or restored.
+pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let now = wall_ms()
     a.last_activity_ms = now
     match action {
@@ -998,6 +1022,15 @@ pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys
             a.push_log("Introspection asked: Paraclet thinks it over as soon as the model is free.", false)
         },
         .Answer { id, text } => a.answer_question(id, text, now),
+        .Scope { review } => if review { a.accept_review() } else { a.ignore_review() },
+        .Archive { id, reason } => {
+            let why = a.archive_note(id, if reason.is_empty() { "archived by the human" } else { reason.clone() }, now)
+            a.push_log(if why.is_empty() { "You archived [[$id]]." } else { "[[$id]] not archived: $why" }, !why.is_empty())
+        },
+        .Restore { id } => {
+            let why = a.restore_note(id)
+            a.push_log(if why.is_empty() { "You restored [[$id]]: it is back in the brain." } else { "[[$id]] not restored: $why" }, !why.is_empty())
+        },
         _ => {},
     }
     a.dirty = true

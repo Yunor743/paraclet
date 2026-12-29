@@ -32,6 +32,12 @@ pub fn App.open_readonly(mut a: App) -> bool needs { std.sys.Fs, std.sys.Stdio }
     a.questions = e.questions.clone()
     a.phase = e.phase
     a.reviewed_ms = e.reviewed_ms
+    // The scope last reviewed: the Mission view draws its targets from it.
+    if e.scope is .Some(sc) {
+        a.scope = sc.clone()
+        a.scope_base = sc.clone()
+        a.scope_known = true
+    }
     let ids = list_runs(dir) ?? []
     let runs: Vec<RunInfo> = []
     let replays: Vec<Replay> = []

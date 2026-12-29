@@ -209,6 +209,29 @@ pub struct CatchupConfig {
     max_per_hour: u64 = 30
 }
 
+/// Changes of scope (see src/app/scope.blood): when the engagement file
+/// changes what is in scope, the engagement is reviewed with the new one.
+pub struct ScopeConfig {
+    /// "ask" (the web UI proposes the review), "auto" (it starts on its own)
+    /// or "off" (the new scope is taken as it is).
+    review: str = "ask"
+    /// The file must stay still this long before its change is weighed: an
+    /// editor saves several times.
+    settle_secs: u64 = 30
+}
+
+/// The engagement folder's history (see src/app/history.blood): a local
+/// git repository, committed when something new is known, and always
+/// before and after a heavy change. Never pushed anywhere.
+pub struct SaveConfig {
+    git: bool = true
+    /// The git program.
+    git_program: str = "git"
+    /// At most one ordinary commit this often; a checkpoint before and after
+    /// a heavy change, and at the end, comes whatever the time.
+    commit_every_minutes: f64 = 15.0
+}
+
 /// Tools the learning and the introspection may call (see src/tools/):
 /// never the live analyses, where a round trip would make the advice late.
 pub struct ToolsConfig {
@@ -234,6 +257,9 @@ pub struct ToolsConfig {
     /// pass ends, like its brain block.
     edit_note: bool = true
     append_note: bool = true
+    /// Archive a note that turned out wrong or obsolete: out of the
+    /// model's context, kept on disk for the human, who may restore it.
+    archive_note: bool = true
     /// What links to a note or a finding.
     backlinks: bool = true
     /// Introspection only: change a finding (severity, evidence, next step)
@@ -285,6 +311,8 @@ pub struct Config {
     tools: ToolsConfig = ToolsConfig {}
     nested: NestedConfig = NestedConfig {}
     catchup: CatchupConfig = CatchupConfig {}
+    scope: ScopeConfig = ScopeConfig {}
+    save: SaveConfig = SaveConfig {}
 }
 
 /// Configuration error, with a message ready to print.
@@ -342,6 +370,10 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
             for kv in entries { read_nested(mut cfg.nested, kv)? }
         } else if section == "catchup" {
             for kv in entries { read_catchup(mut cfg.catchup, kv)? }
+        } else if section == "scope" {
+            for kv in entries { read_scope(mut cfg.scope, kv)? }
+        } else if section == "save" {
+            for kv in entries { read_save(mut cfg.save, kv)? }
         } else {
             fail bad("unknown section [$section]")
         }
@@ -384,6 +416,12 @@ pub fn validate(cfg: Config) fails { ConfigError } {
     }
     if cfg.brain.mode != "idle" && cfg.brain.mode != "scheduled" && cfg.brain.mode != "off" {
         fail bad("[brain] mode must be \"idle\", \"scheduled\" or \"off\"")
+    }
+    if cfg.scope.review != "ask" && cfg.scope.review != "auto" && cfg.scope.review != "off" {
+        fail bad("[scope] review must be \"ask\", \"auto\" or \"off\"")
+    }
+    if cfg.save.git && cfg.save.git_program.trim().is_empty() {
+        fail bad("[save] git_program is empty")
     }
     if !cfg.intel.base_url.starts_with("http://") && !cfg.intel.base_url.starts_with("https://") {
         fail bad("[intel] base_url must start with http:// or https://")
@@ -652,6 +690,7 @@ priv fn read_tools(mut c: ToolsConfig, kv: toml.Entry) fails { ConfigError } {
     else if k == "skill" { c.skill = want_bool("tools", kv)? }
     else if k == "edit_note" { c.edit_note = want_bool("tools", kv)? }
     else if k == "append_note" { c.append_note = want_bool("tools", kv)? }
+    else if k == "archive_note" { c.archive_note = want_bool("tools", kv)? }
     else if k == "backlinks" { c.backlinks = want_bool("tools", kv)? }
     else if k == "update_finding" { c.update_finding = want_bool("tools", kv)? }
     else if k == "merge_findings" { c.merge_findings = want_bool("tools", kv)? }
@@ -689,4 +728,19 @@ priv fn read_catchup(mut c: CatchupConfig, kv: toml.Entry) fails { ConfigError }
     else if k == "output_lines" { c.output_lines = want_u64("catchup", kv)? }
     else if k == "max_per_hour" { c.max_per_hour = want_u64("catchup", kv)? }
     else { fail unknown("catchup", kv) }
+}
+
+priv fn read_scope(mut c: ScopeConfig, kv: toml.Entry) fails { ConfigError } {
+    let k = kv.key.clone()
+    if k == "review" { c.review = want_str("scope", kv)? }
+    else if k == "settle_secs" { c.settle_secs = want_u64("scope", kv)? }
+    else { fail unknown("scope", kv) }
+}
+
+priv fn read_save(mut c: SaveConfig, kv: toml.Entry) fails { ConfigError } {
+    let k = kv.key.clone()
+    if k == "git" { c.git = want_bool("save", kv)? }
+    else if k == "git_program" { c.git_program = want_str("save", kv)? }
+    else if k == "commit_every_minutes" { c.commit_every_minutes = want_f64("save", kv)? }
+    else { fail unknown("save", kv) }
 }

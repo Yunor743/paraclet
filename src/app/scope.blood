@@ -1,0 +1,151 @@
+/// Changes of scope: the engagement file is read again every two seconds
+/// (App.reload_engagement), and its scope (see src/scope.blood) weighed
+/// against the one last reviewed.
+///
+/// - a small edit (prose, a note, the same hosts): nothing to do, the new
+///   text simply reaches the next passes;
+/// - a change of scope (targets added, gone or excluded, a machine that
+///   changed address, names of one machine): once the file has stayed still
+///   for `[scope] settle_secs`, the web UI proposes a review (`[scope]
+///   review = "ask"`), or it starts on its own ("auto"), or the new scope is
+///   taken as it is ("off").
+///
+/// The review is a pass of the brain: the model rereads the findings and the
+/// vault against the new scope, moves findings to the name their machine
+/// goes by now, fixes or archives the notes the change made wrong, and says
+/// whether the whole recorded engagement must be reread. If so, the
+/// catch-up's cursor goes back to the start and it rereads everything with
+/// the new scope. The history (history.blood) gets a checkpoint before and
+/// after. A failed review moves nothing: it comes back once the model
+/// answers.
+namespace paraclet.app
+
+/// A change of scope being weighed, proposed or reviewed.
+pub struct ScopeReview {
+    /// "" (none), "settling" (the file just changed), "proposed" (the
+    /// human decides), "accepted" (waiting for the model) or "reviewing".
+    state: str = ""
+    change: paraclet.scope.Change = paraclet.scope.Change {}
+    /// The scope before the change.
+    before: paraclet.scope.Scope = paraclet.scope.Scope {}
+    /// When the file last changed.
+    edited_ms: i64 = 0
+}
+
+/// The engagement file was read: its scope, weighed against the one last
+/// reviewed.
+pub fn App.weigh_scope(mut a: App, now_ms: i64) needs { std.sys.Clock } {
+    a.scope = paraclet.scope.parse(a.engagement)
+    if !a.scope_known {
+        a.scope_base = a.scope.clone()
+        a.scope_known = true
+        return
+    }
+    // A review under way finishes first: the file is weighed again after it.
+    if a.review.state == "accepted" || a.review.state == "reviewing" {
+        return
+    }
+    let c = paraclet.scope.diff(a.scope_base, a.scope)
+    if c.kind == "none" {
+        if a.review.state != "" {
+            a.review = ScopeReview {}
+            a.push_log("The scope is back as it was: nothing to review.", false)
+        }
+        return
+    }
+    if a.review.state == "" {
+        a.push_log("The scope changed (${c.summary()}): Paraclet weighs it once the file stays still.", false)
+    }
+    a.review = ScopeReview { state: "settling", change: c, before: a.scope_base.clone(), edited_ms: now_ms }
+    a.dirty = true
+}
+
+/// On every turn of the main loop: a change that settled is proposed (or
+/// reviewed, or taken), and the end of a reread is noted.
+pub fn App.scope_tick(mut a: App) needs { std.sys.Clock, std.sys.Stdio } {
+    let now = wall_ms()
+    let settle = (a.cfg.scope.settle_secs * 1000).to_i64()
+    if a.review.state == "settling" && now - a.review.edited_ms >= settle {
+        let what = a.review.change.summary()
+        if a.cfg.scope.review == "off" || !a.brain_on() {
+            a.scope_base = a.scope.clone()
+            a.review = ScopeReview {}
+            a.push_log("The scope changed ($what): taken as it is, nothing reviewed (${if a.brain_on() { "[scope] review = \"off\"" } else { "the brain is off" }}).", false)
+        } else if a.cfg.scope.review == "auto" {
+            a.accept_review()
+        } else {
+            a.review.state = "proposed"
+            emit(a.printer.note("The scope changed: $what. Review the engagement with the new scope? Answer in the web UI."))
+            a.push_log("The scope changed: $what. Review the engagement with it? Answer in the web UI.", true)
+        }
+        a.dirty = true
+    }
+    if a.review_replay && a.replay_done {
+        a.review_replay = false
+        a.replay_done = false
+        a.checkpoints.push("The catch-up reread the whole engagement with the new scope")
+        a.push_log("The catch-up reread everything recorded with the new scope.", false)
+        a.dirty = true
+    }
+}
+
+/// The human (or `[scope] review = "auto"`) wants the review: the new scope
+/// becomes the reviewed one, and the pass waits for the model.
+pub fn App.accept_review(mut a: App) needs { std.sys.Clock } {
+    if a.review.state != "proposed" && a.review.state != "settling" {
+        return
+    }
+    a.review.before = a.scope_base.clone()
+    a.scope_base = a.scope.clone()
+    a.review.change = paraclet.scope.diff(a.review.before, a.scope)
+    a.review.state = "accepted"
+    a.checkpoints.push("Before the scope review: ${a.review.change.summary()}")
+    a.push_log("Scope review: Paraclet reviews the engagement with the new scope as soon as the model is free.", false)
+    a.dirty = true
+}
+
+/// The human keeps the new scope without a review.
+pub fn App.ignore_review(mut a: App) needs { std.sys.Clock } {
+    if a.review.state != "proposed" && a.review.state != "settling" {
+        return
+    }
+    a.scope_base = a.scope.clone()
+    a.review = ScopeReview {}
+    a.push_log("Scope change kept without a review.", false)
+    a.dirty = true
+}
+
+/// What a scope review gets: the scope before and after, then everything.
+pub fn App.review_message(mut a: App) -> str {
+    let r = a.review.clone()
+    let text = "# Engagement, as it is now\n${a.redactor.redact(a.engagement).trim()}\n\n# The scope before\n${r.before.text()}\n# The scope now\n${a.scope.text()}\n# What changed\n${r.change.summary()}\n\n# Findings, with the human's verdicts and notes\n${a.findings_text(true)}\n# Your vault\n${a.vault_text(40000, "")}\n# Your questions to the human\n${a.questions_text()}"
+    paraclet.context.truncate_chars(text, 80000)
+}
+
+/// A scope review answered: the whole engagement reread if the model says
+/// so (or, when it did not say, if the scope grew), and a checkpoint.
+pub fn App.review_done(mut a: App, t: Thought, replay: Option<bool>, why: str) needs { std.sys.Clock } {
+    if t.status == "error" {
+        // An unreadable answer moves nothing: the review comes back later.
+        a.review.state = "accepted"
+        a.last_error_ms = wall_ms()
+        return
+    }
+    let grew = a.review.change.kind == "extend" || a.review.change.kind == "mixed"
+    let again = replay ?? grew
+    let summary = a.review.change.summary()
+    a.review = ScopeReview {}
+    a.checkpoints.push("After the scope review: $summary")
+    if again && a.cfg.catchup.enabled {
+        a.reviewed_ms = 0
+        a.catchup_next_ms = 0
+        a.review_replay = true
+        a.replay_done = false
+        a.push_log("Scope review done: the catch-up now rereads the whole engagement with the new scope${if why.is_empty() { "" } else { " ($why)" }}.", false)
+    } else {
+        a.push_log("Scope review done${if why.is_empty() { "" } else { ": $why" }}.", false)
+    }
+    // The file may have changed again meanwhile.
+    a.weigh_scope(wall_ms())
+    a.dirty = true
+}

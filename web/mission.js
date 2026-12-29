@@ -70,36 +70,48 @@ function inCidr(ip, cidr) {
   return Math.floor(ipNum(ip) / size) === Math.floor(ipNum(net) / size);
 }
 
-// The scope as the engagement file states it: hosts and ranges, in or out.
-function readScope(text) {
-  const scope = { inside: [], outside: [] };
-  for (const raw of String(text || "").split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    const out = /out[ -]of[ -]scope|exclud|not in scope|forbidden|do not (touch|test|attack)|off[- ]limits/i.test(line);
-    const listy = /scope|target|host|domain|range|network|^[-*+]\s|^\d+[.)]\s/i.test(line);
-    const found = [...line.matchAll(IPV4)].map((m) => m[0]);
-    if (listy) {
-      for (const m of line.matchAll(DOMAIN)) {
-        const d = m[0].toLowerCase();
-        if (/^\d/.test(d) || NOT_TLDS.has(d.split(".").pop())) continue;
-        found.push(d);
-      }
-    }
-    for (const f of found) {
-      const list = out ? scope.outside : scope.inside;
-      if (!list.includes(f)) list.push(f);
-    }
-  }
-  return scope;
+// The scope comes read by Paraclet (src/scope.blood): hosts and ranges in or
+// out, the names of one machine (cap.htb = 10.129.12.218), and the addresses
+// a machine left (10.129.12.180 -> 10.129.12.218).
+function scopeFrom(s) {
+  const sc = s.scope || {};
+  return { inside: sc.inside || [], outside: sc.outside || [], aliases: sc.aliases || [], moved: sc.moved || [] };
 }
 
-function scopeOf(host, scope) {
-  if (!host) return "none";
-  const match = (list) => list.some((x) => (x.includes("/") ? inCidr(host, x) : x === host || host.endsWith(`.${x}`)));
+// The name a machine goes by: an address it left gives the one it has now,
+// then the first of its names. One machine, one sector.
+function canonical(host, scope) {
+  let h = String(host || "").toLowerCase();
+  for (let i = 0; i < 4; i++) {
+    const m = scope.moved.find((x) => x[0] === h);
+    if (!m) break;
+    h = m[1];
+  }
+  const g = scope.aliases.find((x) => x.includes(h));
+  return g ? g[0] : h;
+}
+
+// Every name of a machine, the one it goes by first.
+function namesOf(key, scope) {
+  const out = [key];
+  for (const g of scope.aliases) if (g.includes(key)) for (const n of g) if (!out.includes(n)) out.push(n);
+  for (const m of scope.moved) if (canonical(m[0], scope) === key && !out.includes(m[0])) out.push(m[0]);
+  return out;
+}
+
+function scopeOf(key, scope) {
+  if (!key) return "none";
+  const names = namesOf(key, scope);
+  const match = (list) => list.some((x) => names.some((host) => (x.includes("/") ? inCidr(host, x) : x === host || host.endsWith(`.${x}`))));
   if (match(scope.outside)) return "out";
   if (match(scope.inside)) return "in";
   return scope.inside.length ? "unlisted" : "none";
+}
+
+// A sector's name: the machine's current names (not the addresses it left).
+function machineLabel(key, scope) {
+  const g = scope.aliases.find((x) => x.includes(key));
+  return g ? g.join(" · ") : key;
 }
 
 // Where a finding is: its host, and the service on it.
@@ -194,7 +206,7 @@ function visible(f) {
 
 // Sectors, strips and dots for the current grouping.
 function buildModel(s) {
-  const scope = readScope((s.engagement || {}).text);
+  const scope = scopeFrom(s);
   const findings = (s.findings || []).filter(visible).map((f) => ({ f, place: placeOf(f), kind: kindOf(f) }));
   const sectors = [];
   const byKey = new Map();
@@ -215,10 +227,14 @@ function buildModel(s) {
     return sec.byStrip.get(key);
   };
   if (mission.group === "targets") {
-    for (const h of scope.inside) if (!h.includes("/")) sector(h, h, { scope: "in" });
+    for (const h of scope.inside) {
+      if (h.includes("/")) continue;
+      const key = canonical(h, scope);
+      sector(key, machineLabel(key, scope), { scope: "in" });
+    }
     for (const x of findings) {
-      const host = x.place.host;
-      const sec = sector(host || "~general", host || "no host", { scope: scopeOf(host, scope) });
+      const host = x.place.host ? canonical(x.place.host, scope) : "";
+      const sec = sector(host || "~general", host ? machineLabel(host, scope) : "no host", { scope: scopeOf(host, scope) });
       strip(sec, x.place.service, x.place.service).dots.push(x);
     }
     for (const sec of sectors) {
@@ -275,7 +291,7 @@ function buildModel(s) {
   if (mission.group === "kinds") {
     const byTarget = new Map();
     for (const d of dotOf.values()) {
-      const t = d.place.host ? `${d.place.host}|${d.place.service}` : "";
+      const t = d.place.host ? `${canonical(d.place.host, scope)}|${d.place.service}` : "";
       if (!t) continue;
       if (!byTarget.has(t)) byTarget.set(t, []);
       byTarget.get(t).push(d);
@@ -1127,8 +1143,9 @@ function missionSummary(m) {
   const hyps = all.filter((f) => statusOf(f) === "review" && f.severity === "hypothesis");
   const aiClosed = all.filter((f) => statusOf(f) === "ai");
   const scope = m.scope;
-  const hosts = new Set(all.map((f) => placeOf(f).host).filter(Boolean));
-  const untouched = scope.inside.filter((x) => !x.includes("/") && !hosts.has(x));
+  // Machines, by the name they go by: one with two names counts once.
+  const hosts = new Set(all.map((f) => placeOf(f).host).filter(Boolean).map((x) => canonical(x, scope)));
+  const untouched = [...new Set(scope.inside.filter((x) => !x.includes("/")).map((x) => canonical(x, scope)))].filter((x) => !hosts.has(x));
   const outside = [...hosts].filter((x) => scopeOf(x, scope) === "out");
   const kinds = new Set(open.map((f) => kindOf(f)[0]));
   const blank = KINDS.filter((k) => !kinds.has(k[0])).map((k) => k[1]);
@@ -1146,7 +1163,7 @@ function missionSummary(m) {
     review.length ? [h("p", { class: "muted" }, "Waiting for your verdict"), h("ul", { class: "related" }, review.slice(0, 8).map(pickF))] : null,
     aiClosed.length ? [h("p", { class: "muted" }, "Closed by the AI, to check"), h("ul", { class: "related" }, aiClosed.map(pickF))] : null,
     hyps.length ? [h("p", { class: "muted" }, "Hypotheses to explore"), h("ul", { class: "related" }, hyps.slice(0, 6).map(pickF))] : null,
-    untouched.length ? [h("p", { class: "muted" }, "In scope, nothing found yet"), h("p", { class: "note-links" }, untouched.map((x) => h("button", { type: "button", class: "wikilink", onclick: () => { if (mission.group !== "targets") { mission.group = "targets"; mission.key = ""; renderMission(ui.state); } openSector(x); } }, x)))] : null,
+    untouched.length ? [h("p", { class: "muted" }, "In scope, nothing found yet"), h("p", { class: "note-links" }, untouched.map((x) => h("button", { type: "button", class: "wikilink", onclick: () => { if (mission.group !== "targets") { mission.group = "targets"; mission.key = ""; renderMission(ui.state); } openSector(x); } }, machineLabel(x, scope))))] : null,
     blank.length && all.length ? [h("p", { class: "muted" }, "Kinds with nothing yet"), h("p", { class: "small" }, blank.join(" · "))] : null,
     h("p", { class: "muted small" }, "Click a sector to open it, a strip or a dot to read it, the centre to come back. Double click a dot to open the finding."),
   ];

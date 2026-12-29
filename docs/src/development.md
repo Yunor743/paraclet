@@ -43,7 +43,10 @@ src/
   context.blood         message sent to the model, budget, hash
   llm/                  prompts, curl client, SSE, retries, worker
   findings.blood        answer format, findings, severities, verdicts, phases
-  brain.blood           the vault: notes, links, safe paths, the model's block
+  brain.blood           the vault: notes, links, safe paths, archives, the
+                        model's block
+  scope.blood           the scope read from the engagement file: in, out,
+                        one machine's names, moved addresses, what changed
   skills.blood          skills: parsing, merging, triggers and passes, the
                         system prompt section
   intel.blood           vulnerability lookups: cleaning, API answers, findings
@@ -61,6 +64,8 @@ src/
   app/screens.blood     full-screen views (vim, less) captured
   app/nested.blood      shells nested on the alternate screen ([nested])
   app/catchup.blood     the catch-up, model health, paraclet catchup
+  app/scope.blood       a change of scope: weighed, proposed, reviewed, reread
+  app/history.blood     the engagement folder's history (local git commits)
   app/view.blood        paraclet webview-only, read only
   tools/                the brain's tools: memory, vault and findings writes,
                         files, web (search, fetch, guards), the tool loop

@@ -100,8 +100,9 @@ from, written as you go: stop any time, even by a crash, and nothing is lost.
 
 ```text
 paraclet.save/
-├── engagement.json        what is known: findings, phase
+├── engagement.json        what is known: findings, phase, scope reviewed
 ├── brain/                 Paraclet's own notes (a vault)
+├── .git/                  its history, committed by Paraclet, never pushed
 └── runs/
     ├── 001/                one run per tmux server
     │   ├── run.json        when, which server, recap
@@ -123,7 +124,10 @@ paraclet: paraclet.save: run 2 starts (tmux was restarted), 4 finding(s), 17 ana
 ```
 
 One folder per engagement (`--save DIR`, or `--no-save`). One Paraclet per
-folder at a time, and a folder it can't read is never overwritten.
+folder at a time, and a folder it can't read is never overwritten. The
+folder is also a local git repository: `git -C paraclet.save log -p` shows
+how the findings and the notes changed (see
+[Security](security.md#the-engagement-folders-history)).
 
 Nothing depends on the model to be recorded: if it is down, misconfigured or
 unreachable for a week, or if you ran `--offline` on site, every command and

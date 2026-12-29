@@ -55,6 +55,15 @@
   sees the rest of a longer one.
 - A **question** to you waits for your answer in the web UI: the passes in
   between go on without it, and at most three wait at once.
+- The **scope** is read from plain text, line by line: an address in a
+  sentence counts as a target, a domain only on a line that lists targets.
+  Two names of one machine stay two targets until you join them with `=`,
+  and a new address only replaces the old one with `old -> new`. The
+  Engagement tab shows what was read.
+- A **scope review** after a big change, and the reread of the whole
+  engagement it may call for, cost model calls like a long catch-up.
+- The folder's **history** keeps every state: a note archived or rewritten
+  is still in the commits before it.
 
 ## Skills and lookups
 

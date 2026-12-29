@@ -2,7 +2,7 @@
 
 ## Scope
 
-- Allowed: 10.10.11.42 (`lantern.htb`, `portal.lantern.htb`)
+- Allowed: lantern.htb = portal.lantern.htb = 10.10.11.42 (one machine)
 - Forbidden: everything else, especially 10.10.12.0/24 (other players)
 - No denial of service, no large brute force (1,000 attempts at most)
 

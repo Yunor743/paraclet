@@ -1,0 +1,487 @@
+/// The scope as the engagement file states it: the hosts, domains and
+/// ranges in or out, the names of one machine, and the addresses a machine
+/// left. Read again whenever the file changes: comparing two readings tells
+/// a small edit (nothing to do) from a change of scope, which calls for a
+/// review of the engagement (see src/app/scope.blood).
+///
+/// It reads the file line by line, as a pentester writes it:
+///
+///     - target: cap.htb = 10.129.12.218     one machine, two names
+///     - 10.129.12.180 -> 10.129.12.218      the machine changed address
+///     - out of scope: 10.129.12.7            a line that says so
+///
+/// Addresses and ranges count on every line; domains only on a line that
+/// looks like a list item or names a scope, a target, a host, a domain, a
+/// range or a network, and on both sides of `=` and `->`. A line about your
+/// own side (the VPN, tun0, LHOST, your attack box) gives no target. The
+/// web UI's Mission view draws the targets from this reading.
+namespace paraclet.scope
+
+pub struct Scope {
+    /// Hosts, domains and ranges, lower case.
+    inside: Vec<str> = []
+    outside: Vec<str> = []
+    /// The names of one machine, as written (`cap.htb = 10.129.12.218`).
+    aliases: Vec<Vec<str>> = []
+    /// An address a machine left, and the one it has now.
+    moved: Vec<(str, str)> = []
+}
+
+/// What changed between two readings.
+pub struct Change {
+    /// "none", "rename" (only names and addresses of known machines),
+    /// "extend" (new targets), "reduce" (targets gone or excluded) or
+    /// "mixed" (both).
+    kind: str = "none"
+    /// In scope now and not before, new names of known machines left out.
+    added: Vec<str> = []
+    /// In scope before and not now, addresses that moved left out.
+    removed: Vec<str> = []
+    /// Out of scope now and not before.
+    excluded: Vec<str> = []
+    moved: Vec<(str, str)> = []
+    aliased: Vec<Vec<str>> = []
+}
+
+// --- reading -----------------------------------------------------------------------
+
+priv fn says_out(l: str) -> bool {
+    for p in ["out of scope", "out-of-scope", "exclud", "not in scope", "forbidden", "do not touch", "do not test", "do not attack", "off limits", "off-limits"] {
+        if l.contains(p) {
+            return true
+        }
+    }
+    false
+}
+
+/// A line about the pentester's own side: its addresses are no targets.
+priv fn says_own(l: str) -> bool {
+    for p in ["vpn", "tun0", "lhost", "my ip", "your ip", "attack box", "attacker", "listener"] {
+        if l.contains(p) {
+            return true
+        }
+    }
+    false
+}
+
+/// A line that lists targets: a list item, or one naming a scope, a target...
+priv fn is_listy(l: str) -> bool {
+    for w in ["scope", "target", "host", "domain", "range", "network"] {
+        if l.contains(w) {
+            return true
+        }
+    }
+    if l.starts_with("- ") || l.starts_with("* ") || l.starts_with("+ ") {
+        return true
+    }
+    // `1. ` or `1) `
+    let i: u64 = 0
+    while i < l.len() && l.byte(i) >= '0' && l.byte(i) <= '9' {
+        i += 1
+    }
+    i > 0 && i + 1 < l.len() && (l.byte(i) == '.' || l.byte(i) == ')') && l.byte(i + 1) == ' '
+}
+
+/// A domain name: dotted labels, a top-level domain of letters that is not
+/// a file extension, not starting with a digit (a version is not a host).
+pub fn is_domain(t: str) -> bool {
+    if t.len() < 4 || !t.contains(".") {
+        return false
+    }
+    let first = t.byte(0)
+    if first < 'a' || first > 'z' {
+        return false
+    }
+    let labels = t.split(".")
+    for l in labels {
+        if l.is_empty() || l.len() > 63 || l.starts_with("-") || l.ends_with("-") {
+            return false
+        }
+        for i in 0..l.len() {
+            let c = l.byte(i)
+            if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+                return false
+            }
+        }
+    }
+    let tld = labels[labels.len() - 1]
+    if tld.len() < 2 || tld.len() > 24 || paraclet.tools.is_file_ext(tld) {
+        return false
+    }
+    for i in 0..tld.len() {
+        let c = tld.byte(i)
+        if c < 'a' || c > 'z' {
+            return false
+        }
+    }
+    true
+}
+
+/// The hosts in a text, in order: addresses and ranges always, domains
+/// when `domains` is set. A URL, `user@host` or `host:port` gives its host.
+pub fn hosts_in(text: str, domains: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let token = ""
+    let tokens: Vec<str> = []
+    for c in text.lower().chars() {
+        let keep = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x2e || c == 0x2d || c == 0x2f
+        if keep {
+            std.text.push_scalar(mut token, c)
+        } else {
+            tokens.push(token)
+            token = ""
+        }
+    }
+    tokens.push(token)
+    for raw in tokens {
+        let t = paraclet.tools.strip_ends(raw, ".-/")
+        if paraclet.util.find(t, "/", 0) is .Some(slash) {
+            let before = paraclet.util.sub(t, 0, slash)
+            let after = paraclet.util.from(t, slash + 1)
+            let bits = std.num.parse_u64(after) ?? 99
+            // A range keeps its suffix; a path after a host goes.
+            t = if paraclet.tools.is_ipv4(before) && after.len() <= 2 && bits <= 32 { t.clone() } else { paraclet.tools.strip_ends(before, ".-") }
+        }
+        let host = paraclet.tools.is_ipv4(t) || (domains && is_domain(t))
+        if host && !out.contains(t) {
+            out.push(t.clone())
+        }
+    }
+    out
+}
+
+priv fn Scope.add(mut s: Scope, host: str, out: bool) {
+    if out {
+        if !s.outside.contains(host) {
+            s.outside.push(host.clone())
+        }
+    } else if !s.inside.contains(host) {
+        s.inside.push(host.clone())
+    }
+}
+
+/// One machine, several names: joined to the group that shares one of
+/// them, or a new group.
+priv fn Scope.alias(mut s: Scope, names: Vec<str>) {
+    for g in mut s.aliases {
+        let shared = false
+        for n in names {
+            if g.contains(n) {
+                shared = true
+            }
+        }
+        if shared {
+            for n in names {
+                if !g.contains(n) {
+                    g.push(n.clone())
+                }
+            }
+            return
+        }
+    }
+    s.aliases.push(names.clone())
+}
+
+/// The first arrow of a line (`->`, `=>`, `→`, `⇒`): where, and its length.
+priv fn arrow_at(line: str) -> Option<(u64, u64)> {
+    let best: Option<(u64, u64)> = .None
+    for a in ["->", "=>", "→", "⇒"] {
+        if paraclet.util.find(line, a, 0) is .Some(at) {
+            let earlier = match best {
+                .Some(b) => at < b.0,
+                .None => true,
+            }
+            if earlier {
+                best = .Some((at, a.len()))
+            }
+        }
+    }
+    best
+}
+
+/// Reads the scope of an engagement file.
+pub fn parse(text: str) -> Scope {
+    let s = Scope {}
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() {
+            continue
+        }
+        let l = line.lower()
+        if says_own(l) {
+            continue
+        }
+        let out = says_out(l)
+        let listy = is_listy(l)
+        // `old -> new`: the machine left an address for another.
+        if arrow_at(line) is .Some(arrow) {
+            let before = hosts_in(paraclet.util.sub(line, 0, arrow.0), true)
+            let after = hosts_in(paraclet.util.from(line, arrow.0 + arrow.1), true)
+            if !before.is_empty() && !after.is_empty() {
+                let old = before[before.len() - 1].clone()
+                let new = after[0].clone()
+                if old != new && !s.moved.contains((old.clone(), new.clone())) {
+                    s.moved.push((old.clone(), new.clone()))
+                }
+                for h in after {
+                    s.add(h, out)
+                }
+                continue
+            }
+        }
+        // `a = b`: one machine, several names.
+        if paraclet.util.find(line, "=", 0) is .Some(eq) {
+            let left = hosts_in(paraclet.util.sub(line, 0, eq), true)
+            let right = hosts_in(paraclet.util.from(line, eq + 1), true)
+            if !left.is_empty() && !right.is_empty() {
+                let names: Vec<str> = []
+                for h in left {
+                    names.push(h.clone())
+                }
+                for h in right {
+                    if !names.contains(h) {
+                        names.push(h.clone())
+                    }
+                }
+                s.alias(names)
+                for h in names {
+                    s.add(h, out)
+                }
+                continue
+            }
+        }
+        for h in hosts_in(line, listy) {
+            s.add(h, out)
+        }
+    }
+    // An address a machine left is no longer a target of its own.
+    let kept: Vec<str> = []
+    for h in s.inside {
+        let left = false
+        for m in s.moved {
+            if m.0 == h {
+                left = true
+            }
+        }
+        if !left {
+            kept.push(h.clone())
+        }
+    }
+    s.inside = kept
+    s
+}
+
+// --- names -------------------------------------------------------------------------
+
+/// The name a machine goes by: an address it left gives the one it has now,
+/// then the first name of its aliases.
+pub fn Scope.canonical(s: Scope, host: str) -> str {
+    let h = host.trim().lower()
+    // A few hops at most: a machine that moved twice, never a loop.
+    for _ in 0..4 {
+        let next = ""
+        for m in s.moved {
+            if m.0 == h {
+                next = m.1.clone()
+            }
+        }
+        if next.is_empty() {
+            break
+        }
+        h = next
+    }
+    for g in s.aliases {
+        if g.contains(h) {
+            return g[0].clone()
+        }
+    }
+    h
+}
+
+/// Is there nothing in it?
+pub fn Scope.is_empty(s: Scope) -> bool {
+    s.inside.is_empty() && s.outside.is_empty() && s.aliases.is_empty() && s.moved.is_empty()
+}
+
+// --- comparing -------------------------------------------------------------------------
+
+priv fn same_group(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for n in a {
+        if !b.contains(n) {
+            return false
+        }
+    }
+    true
+}
+
+/// What changed from `old` to `new`.
+pub fn diff(old: Scope, new: Scope) -> Change {
+    let c = Change {}
+    for m in new.moved {
+        if !old.moved.contains(m) {
+            c.moved.push(m.clone())
+        }
+    }
+    for g in new.aliases {
+        let known = false
+        for o in old.aliases {
+            if same_group(g, o) {
+                known = true
+            }
+        }
+        if !known {
+            c.aliased.push(g.clone())
+        }
+    }
+    // Machines, by the name they go by now: a new name or a new address of
+    // a known machine is no new target, an address it left no lost one.
+    let before: Vec<str> = []
+    for h in old.inside {
+        let k = new.canonical(h)
+        if !before.contains(k) {
+            before.push(k)
+        }
+    }
+    let now: Vec<str> = []
+    for h in new.inside {
+        let k = new.canonical(h)
+        if !now.contains(k) {
+            now.push(k)
+        }
+    }
+    for h in new.inside {
+        if !old.inside.contains(h) && !before.contains(new.canonical(h)) && !c.added.contains(h) {
+            c.added.push(h.clone())
+        }
+    }
+    for h in old.inside {
+        if !new.inside.contains(h) && !now.contains(new.canonical(h)) && !c.removed.contains(h) {
+            c.removed.push(h.clone())
+        }
+    }
+    for h in new.outside {
+        if !old.outside.contains(h) {
+            c.excluded.push(h.clone())
+        }
+    }
+    let grew = !c.added.is_empty()
+    let shrank = !c.removed.is_empty() || !c.excluded.is_empty()
+    c.kind = if grew && shrank {
+        "mixed"
+    } else if grew {
+        "extend"
+    } else if shrank {
+        "reduce"
+    } else if !c.moved.is_empty() || !c.aliased.is_empty() {
+        "rename"
+    } else {
+        "none"
+    }
+    c
+}
+
+/// The change in a line or two, for the human and the model.
+pub fn Change.summary(c: Change) -> str {
+    let parts: Vec<str> = []
+    for m in c.moved {
+        parts.push("${m.0} moved to ${m.1}")
+    }
+    for g in c.aliased {
+        parts.push("${std.text.join(g, " = ")} are one machine")
+    }
+    if !c.added.is_empty() {
+        parts.push("new in scope: ${std.text.join(c.added, ", ")}")
+    }
+    if !c.removed.is_empty() {
+        parts.push("no longer listed: ${std.text.join(c.removed, ", ")}")
+    }
+    if !c.excluded.is_empty() {
+        parts.push("out of scope now: ${std.text.join(c.excluded, ", ")}")
+    }
+    if parts.is_empty() { "no change to the scope" } else { std.text.join(parts, "; ") }
+}
+
+/// The scope as the model reads it.
+pub fn Scope.text(s: Scope) -> str {
+    let out = "In scope: ${if s.inside.is_empty() { "(nothing listed)" } else { std.text.join(s.inside, ", ") }}\n"
+    if !s.outside.is_empty() {
+        out.push("Out of scope: ${std.text.join(s.outside, ", ")}\n")
+    }
+    for g in s.aliases {
+        out.push("One machine: ${std.text.join(g, " = ")}\n")
+    }
+    for m in s.moved {
+        out.push("Moved: ${m.0} is now ${m.1}\n")
+    }
+    out
+}
+
+// --- JSON ------------------------------------------------------------------------------
+
+priv fn js_list(v: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for x in v {
+        out.push(paraclet.util.json_str(x))
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// The scope as JSON, for engagement.json and the web UI.
+pub fn encode(s: Scope) -> str {
+    let groups: Vec<str> = []
+    for g in s.aliases {
+        groups.push(js_list(g))
+    }
+    let moves: Vec<str> = []
+    for m in s.moved {
+        moves.push("[${paraclet.util.json_str(m.0)},${paraclet.util.json_str(m.1)}]")
+    }
+    "{\"inside\":${js_list(s.inside)},\"outside\":${js_list(s.outside)},\"aliases\":[${std.text.join(groups, ",")}],\"moved\":[${std.text.join(moves, ",")}]}"
+}
+
+priv fn strings(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..v.len() {
+        if v.at_view(i) is .Some(x) {
+            if x.as_str() is .Some(s) {
+                out.push(s.clone())
+            }
+        }
+    }
+    out
+}
+
+/// Reads back what `encode` wrote; what can't be read is left out.
+pub fn decode(v: std.json.Value) -> Scope {
+    let s = Scope {}
+    if v.get_view("inside") is .Some(x) {
+        s.inside = strings(x)
+    }
+    if v.get_view("outside") is .Some(x) {
+        s.outside = strings(x)
+    }
+    if v.get_view("aliases") is .Some(gs) {
+        for i in 0..gs.len() {
+            if gs.at_view(i) is .Some(g) {
+                let names = strings(g)
+                if names.len() >= 2 {
+                    s.aliases.push(names)
+                }
+            }
+        }
+    }
+    if v.get_view("moved") is .Some(ms) {
+        for i in 0..ms.len() {
+            if ms.at_view(i) is .Some(m) {
+                let pair = strings(m)
+                if pair.len() == 2 {
+                    s.moved.push((pair[0].clone(), pair[1].clone()))
+                }
+            }
+        }
+    }
+    s
+}

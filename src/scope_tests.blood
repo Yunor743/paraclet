@@ -1,0 +1,74 @@
+namespace paraclet.scope
+
+test "addresses always count, domains on lines that list targets" {
+    let s = parse("# Cap\ntarget : 10.129.12.180\ndomain cap.htb\nRead the notes.md first, version 3.0.3\n- 10.10.10.0/24\n")
+    assert s.inside == ["10.129.12.180", "cap.htb", "10.10.10.0/24"]
+    assert s.outside.is_empty()
+}
+
+test "the pentester's own addresses are no targets" {
+    let s = parse("- Allowed: 10.10.11.42\n- VPN: tun0, address 10.10.14.7.\n- LHOST 10.10.14.7\n")
+    assert s.inside == ["10.10.11.42"]
+}
+
+test "a line that says so puts its hosts out of scope" {
+    let s = parse("- in scope: corp.example.com\n- out of scope: 10.10.12.7, mail.corp.example.com\n")
+    assert s.inside == ["corp.example.com"]
+    assert s.outside == ["10.10.12.7", "mail.corp.example.com"]
+}
+
+test "a URL, user@host and host:port give their host" {
+    assert hosts_in("http://cap.htb/login and admin@10.0.0.5:22, see report.pdf", true) == ["cap.htb", "10.0.0.5"]
+    assert hosts_in("cap.htb", false).is_empty()
+}
+
+test "one machine with two names" {
+    let s = parse("- target: cap.htb = 10.129.12.218\n")
+    assert s.inside == ["cap.htb", "10.129.12.218"]
+    assert s.aliases.len() == 1
+    assert s.canonical("10.129.12.218") == "cap.htb"
+}
+
+test "an address a machine left points to the new one" {
+    let s = parse("- cap.htb = 10.129.12.218\n- 10.129.12.180 -> 10.129.12.218\n")
+    assert !s.inside.contains("10.129.12.180")
+    assert s.moved == [("10.129.12.180", "10.129.12.218")]
+    assert s.canonical("10.129.12.180") == "cap.htb"
+    assert s.canonical("10.129.12.218") == "cap.htb" && s.canonical("CAP.htb") == "cap.htb"
+}
+
+test "a new address for a known machine is a rename" {
+    let old = parse("target : 10.129.12.180\ndomain cap.htb\n")
+    let new = parse("target: cap.htb = 10.129.12.218\n10.129.12.180 -> 10.129.12.218\n")
+    let c = diff(old, new)
+    assert c.kind == "rename"
+    assert c.added.is_empty() && c.removed.is_empty()
+    assert c.summary().contains("10.129.12.180 moved to 10.129.12.218")
+}
+
+test "new targets extend the scope, excluded ones reduce it" {
+    let old = parse("- 10.10.11.42\n")
+    assert diff(old, parse("- 10.10.11.42\n- 10.10.11.43\n")).kind == "extend"
+    assert diff(old, parse("- 10.10.11.42\n- out of scope: 10.10.11.50\n")).kind == "reduce"
+    assert diff(old, parse("- 10.10.11.43\n")).kind == "mixed"
+}
+
+test "prose around the same hosts changes nothing" {
+    let old = parse("target: 10.10.11.42\n")
+    let c = diff(old, parse("# Box\n\ntarget: 10.10.11.42\n\nNo brute force on SSH, please.\n"))
+    assert c.kind == "none"
+    assert c.summary() == "no change to the scope"
+}
+
+test "the scope survives its JSON" {
+    let s = parse("- cap.htb = 10.129.12.218\n- 10.129.12.180 -> 10.129.12.218\n- out of scope: 10.10.12.7\n")
+    let v = std.json.Value.parse(encode(s)) catch {
+        std.json.Bad { .. } => {
+            assert false
+            return
+        },
+    }
+    let back = decode(v)
+    assert back.inside == s.inside && back.outside == s.outside && back.moved == s.moved
+    assert back.aliases.len() == 1 && back.canonical("10.129.12.180") == "cap.htb"
+}

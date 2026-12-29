@@ -30,7 +30,7 @@ test "the tool specs are valid JSON" {
     b.cfg.websearch = true
     b.cfg.webfetch = true
     let v = std.json.Value.parse(b.specs())?
-    assert v.len() == 16
+    assert v.len() == 17
     let learn = b.clone()
     learn.pass = "learn"
     assert !learn.has("update_finding") && !learn.has("websearch") && !learn.has("subagent") && learn.has("edit_note") && learn.has("ask_human")
@@ -241,6 +241,8 @@ test "finding changes are checked before they are staged" {
     b.findings.push(FindingDoc { id: 4, line: "F4", text: "" })
     let ok = stage_update(b, std.json.Value.parse("{\"id\":\"F1\",\"severity\":\"high\",\"reason\":\"anonymous login works\"}")?)
     assert ok.1.contains("\"op\":\"update\"") && ok.1.contains("\"finding\":1") && ok.2 == "F1 to high"
+    let moved = stage_update(b, std.json.Value.parse("{\"id\":\"F1\",\"target\":\"cap.htb:21\",\"reason\":\"the box moved\"}")?)
+    assert moved.1.contains("\"target\":\"cap.htb:21\"") && moved.2 == "F1 on cap.htb:21"
     assert stage_update(b, std.json.Value.parse("{\"id\":\"F2\",\"severity\":\"high\",\"reason\":\"x\"}")?).1.is_empty()
     assert stage_update(b, std.json.Value.parse("{\"id\":\"F3\",\"severity\":\"high\",\"reason\":\"x\"}")?).1.is_empty()
     assert stage_update(b, std.json.Value.parse("{\"id\":\"F1\",\"severity\":\"huge\",\"reason\":\"x\"}")?).1.is_empty()
@@ -286,5 +288,27 @@ test "notes are edited and added to, and read back as the pass leaves them" {
         assert links.contains("[[index]]") && links.contains("[[F1]] (finding)")
         assert backlinks(b, st, "F1").contains("[[hosts/10.10.11.42]]")
         assert backlinks(b, st, "F9").starts_with("Nothing links")
+    }
+}
+
+test "a note is archived with a reason, and is then left alone" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("paraclet-archive")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let save = dir.path()
+        std.sys.Fs.make_dir_all("$save/brain/dead-ends")?
+        std.sys.Fs.write("$save/brain/dead-ends/10.129.12.218.md", std.bytes.of_str("---\ntitle: 10.129.12.218\nkind: note\n---\nOut of scope, do not scan.\n"))?
+        std.sys.Fs.write("$save/brain/dead-ends/old.md", std.bytes.of_str("---\ntitle: old\nkind: note\narchived: 2026-12-29 17:00\narchived_why: wrong\n---\nOld.\n"))?
+        let b = box_for(save)
+        let st = Staging {}
+        assert archive_note(b, mut st, "dead-ends/10.129.12.218", "").1.is_empty()
+        assert archive_note(b, mut st, "dead-ends/nope", "x").1.is_empty()
+        assert archive_note(b, mut st, "journal/2026-12-29-1700-learn-21", "x").1.is_empty()
+        assert archive_note(b, mut st, "dead-ends/old", "x").0.contains("already archived")
+        let ok = archive_note(b, mut st, "[[dead-ends/10.129.12.218]]", "the box moved to this address: it is the target")
+        assert ok.1.contains("\"op\":\"archive\"") && ok.1.contains("dead-ends/10.129.12.218")
+        // Archived in this pass or on disk: never edited again by the model.
+        assert edit_note(b, mut st, "dead-ends/10.129.12.218", "Out of scope", "In scope").1.is_empty()
+        assert append_note(b, mut st, paraclet.brain.NoteEdit { path: "dead-ends/old", body: "more" }).0.contains("archived")
     }
 }

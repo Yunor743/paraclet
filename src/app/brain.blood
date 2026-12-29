@@ -37,6 +37,8 @@ pub struct Thought {
     updated: Vec<u64> = []
     merged: Vec<u64> = []
     asked: Vec<u64> = []
+    /// Notes it archived, by id.
+    archived: Vec<str> = []
     /// What its tools staged, applied when it is done (never saved).
     staged: Vec<str> = []
     /// The recorded session is reviewed up to this time once it succeeds
@@ -66,7 +68,15 @@ pub fn thought_event(t: Thought) -> str {
     for s in t.tools {
         tools.push(js(s))
     }
-    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"updated\":[${ids_json(t.updated)}],\"merged\":[${ids_json(t.merged)}],\"asked\":[${ids_json(t.asked)}],\"error\":${js(t.error)}}\n"
+    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"updated\":[${ids_json(t.updated)}],\"merged\":[${ids_json(t.merged)}],\"asked\":[${ids_json(t.asked)}],\"archived\":[${strs_json(t.archived)}],\"error\":${js(t.error)}}\n"
+}
+
+pub fn strs_json(v: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for x in v {
+        out.push(js(x))
+    }
+    std.text.join(out, ",")
 }
 
 /// The brain is on: enabled, and there is an engagement folder to keep it.
@@ -113,6 +123,12 @@ pub fn App.write_note(mut a: App, e: paraclet.brain.NoteEdit, now_ms: i64) -> Op
     let body = a.redactor.mask_known(a.redactor.redact(e.body))
     let note = paraclet.brain.Note { id: id.clone(), title: paraclet.brain.base_name(id), body }
     for old in a.brain {
+        // An archived note stays as it was: only the human restores it.
+        if old.id == id && !old.live() {
+            return .None
+        }
+    }
+    for old in a.brain {
         if old.id == id {
             note.title = old.title.clone()
             note.kind = old.kind.clone()
@@ -151,6 +167,56 @@ pub fn App.write_note(mut a: App, e: paraclet.brain.NoteEdit, now_ms: i64) -> Op
     a.brain = kept
     a.brain_rev += 1
     .Some(id)
+}
+
+/// Archives a note (`archive_note`, or the human in the web UI): it stays
+/// on disk, out of the model's context. Returns "" when done, otherwise why
+/// not.
+pub fn App.archive_note(mut a: App, path: str, why: str, now_ms: i64) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(id) = paraclet.brain.safe_path(path) else { return "not a note path" }
+    if id.starts_with("journal/") || id == "index" {
+        return "the journal and the index are never archived"
+    }
+    let reason = a.redactor.mask_known(a.redactor.redact(why.trim()))
+    if reason.is_empty() {
+        return "a reason is required"
+    }
+    a.set_archived(id, date_time(now_ms, a.tz_offset), paraclet.util.clip(reason, 400))
+}
+
+/// Brings an archived note back into the vault (the human, in the web UI).
+pub fn App.restore_note(mut a: App, path: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(id) = paraclet.brain.safe_path(path) else { return "not a note path" }
+    a.set_archived(id, "", "")
+}
+
+priv fn App.set_archived(mut a: App, id: str, at: str, why: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let found: Option<paraclet.brain.Note> = .None
+    for n in a.brain {
+        if n.id == id {
+            found = .Some(n.clone())
+        }
+    }
+    let .Some(note) = found else { return "there is no note $id" }
+    if note.live() == at.is_empty() {
+        return if at.is_empty() { "$id is not archived" } else { "$id is already archived" }
+    }
+    note.archived = at.clone()
+    note.archived_why = why.clone()
+    let path = "${a.brain_dir()}/$id.md"
+    if (try write_private(path, paraclet.brain.render_note(note))) is .Err(_) {
+        a.store_warn(path)
+        return "cannot write $path"
+    }
+    for n in mut a.brain {
+        if n.id == id {
+            n.archived = at.clone()
+            n.archived_why = why.clone()
+        }
+    }
+    a.brain_rev += 1
+    a.dirty = true
+    ""
 }
 
 // --- when to think ------------------------------------------------------------------------
@@ -231,7 +297,7 @@ pub fn App.learn_mark(a: App) -> str {
 pub fn App.introspect_mark(a: App) -> str {
     let vault: u64 = 0
     for n in a.brain {
-        if n.kind != "journal" {
+        if n.kind != "journal" && n.live() {
             vault += n.body.len()
         }
     }
@@ -264,9 +330,17 @@ pub fn App.brain_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) need
         let _ = a.fire_thought("introspect", "asked", jobs)
         return
     }
-    // The catch-up first: what was recorded and never reviewed, oldest
-    // first, once the model answers (after a failure, the usual pause).
     let resting = a.last_error_ms > 0 && now - a.last_error_ms < 300_000
+    // A scope review before anything else: what was built on the old scope
+    // misleads every other pass.
+    if a.review.state == "accepted" {
+        if !resting {
+            let _ = a.fire_thought("review", "scope", jobs)
+        }
+        return
+    }
+    // Then the catch-up: what was recorded and never reviewed, oldest
+    // first, once the model answers (after a failure, the usual pause).
     if !resting && a.catchup_due(now) && a.fire_thought("catchup", "behind", jobs) {
         a.catchup_sent_ms.push(now)
         return
@@ -399,20 +473,20 @@ priv fn verdict_text(f: paraclet.findings.Finding) -> str {
     "awaiting the human's review"
 }
 
-/// Builds a learning, an introspection or a catch-up and makes it the
+/// Builds a learning, an introspection, a catch-up or a scope review and makes it the
 /// running thought. `.None` when there is nothing to do (a catch-up with no
 /// backlog). The job goes to the background worker (`fire_thought`), or is
 /// run in place by `paraclet catchup`.
 pub fn App.start_thought(mut a: App, kind: str, reason: str) -> Option<paraclet.llm.Job> needs { std.sys.Clock, std.sys.Fs } {
     let now = wall_ms()
-    let tools = a.toolbox(if kind == "introspect" { "introspect" } else { "learn" })
+    let tools = a.toolbox(if kind == "introspect" || kind == "review" { "introspect" } else { "learn" })
     // With the skill tool, the guides are loaded when needed: only their
     // names and situations go in the prompt.
     let skills = match tools {
         .Some(b) => if b.has("skill") { paraclet.skills.list_section(paraclet.skills.for_pass(a.skills, "introspect")) } else { paraclet.skills.prompt_section(paraclet.skills.for_pass(a.skills, "introspect")) },
         .None => paraclet.skills.prompt_section(paraclet.skills.for_pass(a.skills, "introspect")),
     }
-    let system = if kind == "learn" { paraclet.llm.LEARN_SYSTEM_PROMPT } else if kind == "catchup" { paraclet.llm.CATCHUP_SYSTEM_PROMPT } else { "${paraclet.llm.INTROSPECT_SYSTEM_PROMPT}$skills" }
+    let system = if kind == "learn" { paraclet.llm.LEARN_SYSTEM_PROMPT } else if kind == "catchup" { paraclet.llm.CATCHUP_SYSTEM_PROMPT } else if kind == "review" { paraclet.llm.REVIEW_SYSTEM_PROMPT } else { "${paraclet.llm.INTROSPECT_SYSTEM_PROMPT}$skills" }
     if tools is .Some(b) {
         system.push(b.prompt_section())
     }
@@ -430,11 +504,19 @@ pub fn App.start_thought(mut a: App, kind: str, reason: str) -> Option<paraclet.
     } else if kind == "catchup" {
         let chunk = a.catchup_chunk(a.catchup_until(now))
         a.catchup_pending = chunk.pending + chunk.events
+        a.catchup_rest = chunk.pending
         if chunk.events == 0 {
+            // Nothing (left) to reread.
+            if a.review_replay {
+                a.replay_done = true
+            }
             return .None
         }
         message = a.catchup_message(chunk)
         cover = chunk.end_ms
+    } else if kind == "review" {
+        message = a.review_message()
+        a.review.state = "reviewing"
     } else {
         message = a.introspect_message()
     }
@@ -513,7 +595,7 @@ pub fn App.vault_text(a: App, budget: u64, haystack: str) -> str {
     // The index note first, then the notes about what is going on, then the rest.
     let order: Vec<paraclet.brain.Note> = []
     for n in a.brain {
-        if n.id == "index" {
+        if n.id == "index" && n.live() {
             order.push(n.clone())
         }
     }
@@ -521,7 +603,7 @@ pub fn App.vault_text(a: App, budget: u64, haystack: str) -> str {
         order.push(n.clone())
     }
     for n in a.brain {
-        if n.kind != "journal" && n.id != "index" {
+        if n.kind != "journal" && n.id != "index" && n.live() {
             order.push(n.clone())
         }
     }
@@ -767,11 +849,16 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
     let now = wall_ms()
     let idx = a.thoughts.len() - 1
     let t = a.thoughts[idx].clone()
+    // A scope review's call on rereading everything.
+    let replay: Option<bool> = .None
+    let replay_why = ""
     match o {
         .Done { text, .. } => {
             // What the tools staged first: the brain block comes after it.
             a.apply_staged(mut t, now)
             let thinking = paraclet.brain.parse_thinking(text)
+            replay = thinking.replay
+            replay_why = a.redactor.mask_known(thinking.replay_why)
             for e in thinking.notes {
                 if a.write_note(e, now) is .Some(nid) {
                     t.notes.push(nid)
@@ -789,6 +876,21 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
                     }
                 }
             }
+            for ar in thinking.archives {
+                if a.archive_note(ar.path, ar.reason, now).is_empty() {
+                    if paraclet.brain.safe_path(ar.path) is .Some(aid) {
+                        t.archived.push(aid)
+                    }
+                }
+            }
+            if t.kind == "introspect" || t.kind == "review" {
+                for r in thinking.retargets {
+                    let u = paraclet.findings.AiUpdate { finding: r.finding, target: a.redactor.mask_known(r.target), reason: a.redactor.mask_known(a.redactor.redact(r.reason)) }
+                    if a.findings.ai_update(u, now).is_empty() {
+                        t.updated.push(r.finding)
+                    }
+                }
+            }
             if t.kind == "learn" || t.kind == "catchup" {
                 for r in thinking.findings {
                     if a.caught_finding(r, id, now, if t.kind == "catchup" { "catch-up" } else { "learning" }) is .Some(fid) {
@@ -798,7 +900,7 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
             }
             a.ask_lookups(thinking.lookups)
             t.summary = a.redactor.mask_known(thinking.summary)
-            let acted = !t.notes.is_empty() || !t.hypotheses.is_empty() || !t.closed.is_empty() || !t.caught.is_empty() || !t.updated.is_empty() || !t.merged.is_empty() || !t.asked.is_empty()
+            let acted = !t.notes.is_empty() || !t.hypotheses.is_empty() || !t.closed.is_empty() || !t.caught.is_empty() || !t.updated.is_empty() || !t.merged.is_empty() || !t.asked.is_empty() || !t.archived.is_empty()
             // A pass that did its work with tools may skip the block.
             let block_ok = thinking.ok || acted
             t.status = if !block_ok { "error" } else if !acted { "nothing" } else { "done" }
@@ -834,10 +936,17 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
         if t.cover_ms > a.reviewed_ms {
             a.reviewed_ms = t.cover_ms
         }
+        // The last part of a reread after a scope review.
+        if t.kind == "catchup" && a.review_replay && a.catchup_rest == 0 {
+            a.replay_done = true
+        }
     }
     a.write_journal_note(t, now)
     a.thoughts[idx] = t.clone()
     a.record(thought_event(t))
+    if t.kind == "review" {
+        a.review_done(t, replay, replay_why)
+    }
     if t.kind == "introspect" && !t.hypotheses.is_empty() {
         a.push_log("Introspection: ${t.hypotheses.len()} new hypothesis(es), see the findings.", false)
     }
@@ -905,6 +1014,12 @@ priv fn App.write_journal_note(mut a: App, t: Thought, now_ms: i64) needs { std.
             body.push("- [[F$m]]\n")
         }
     }
+    if !t.archived.is_empty() {
+        body.push("\n## Notes archived\n")
+        for n in t.archived {
+            body.push("- [[$n]]\n")
+        }
+    }
     if !t.asked.is_empty() {
         body.push("\n## Questions to the human\n")
         for q in a.questions {
@@ -924,6 +1039,7 @@ priv fn App.write_journal_note(mut a: App, t: Thought, now_ms: i64) needs { std.
         }
     }
     let stamp = date_time(now_ms, a.tz_offset).replace(" ", "-").replace(":", "")
-    let e = paraclet.brain.NoteEdit { path: "journal/$stamp-${t.kind}-${t.id}", title: "${if t.kind == "learn" { "Learning" } else { "Introspection" }} ${date_time(now_ms, a.tz_offset)}", kind: "journal", body }
+    let name = if t.kind == "learn" { "Learning" } else if t.kind == "catchup" { "Catch-up" } else if t.kind == "review" { "Scope review" } else { "Introspection" }
+    let e = paraclet.brain.NoteEdit { path: "journal/$stamp-${t.kind}-${t.id}", title: "$name ${date_time(now_ms, a.tz_offset)}", kind: "journal", body }
     let _ = a.write_note(e, now_ms)
 }

@@ -126,7 +126,8 @@ pub fn scope_terms(text: str) -> Vec<str> {
     out
 }
 
-priv fn is_file_ext(s: str) -> bool {
+/// A file extension, never a top-level domain (`notes.md`, `scan.xml`).
+pub fn is_file_ext(s: str) -> bool {
     let exts: Vec<str> = ["md", "txt", "xml", "json", "toml", "yaml", "yml", "csv", "log", "nmap", "gnmap", "html", "htm", "php", "asp", "aspx", "jsp", "js", "py", "sh", "rb", "pl", "go", "c", "h", "rs", "zip", "gz", "tgz", "tar", "7z", "rar", "pdf", "doc", "docx", "xls", "xlsx", "png", "jpg", "jpeg", "gif", "svg", "exe", "dll", "so", "bin", "conf", "cfg", "ini", "bak", "old", "key", "pem", "crt", "pcap", "db", "sqlite", "kdbx", "ps1", "bat", "vbs", "jar", "war", "class", "lock", "save"]
     exts.contains(s)
 }

@@ -55,6 +55,12 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         .None => o.push_str(",\"focus\":null"),
     }
     o.push_str(",\"engagement\":{\"path\":${js(a.cfg.context.engagement_path)},\"text\":${js(a.engagement)}}")
+    // The scope as Paraclet reads it, a change being weighed or reviewed,
+    // and the folder's history.
+    let settle = (a.cfg.scope.settle_secs * 1000).to_i64()
+    let left: i64 = if a.review.state == "settling" { std.num.max(0, (a.review.edited_ms + settle - now_wall) / 1000) } else { 0 }
+    o.push_str(",\"scope\":${paraclet.scope.encode(a.scope)},\"scope_review\":{\"state\":${js(a.review.state)},\"kind\":${js(a.review.change.kind)},\"summary\":${js(a.review.change.summary())},\"settle_secs\":$left,\"replaying\":${jb(a.review_replay)},\"mode\":${js(a.cfg.scope.review)}}")
+    o.push_str(",\"history\":{\"on\":${jb(a.git_on)},\"commits\":${a.git_commits},\"last\":${js(a.git_last)}}")
     let c = a.findings.counts()
     o.push_str(",\"counts\":[${c[0]},${c[1]},${c[2]},${c[3]},${c[4]},${c[5]}]")
 
@@ -169,7 +175,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         for s in t.tools {
             tools.push(js(s))
         }
-        o.push_str("{\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at\":${js(date_time(t.at_ms, a.tz_offset))},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"updated\":[${ids_json(t.updated)}],\"merged\":[${ids_json(t.merged)}],\"asked\":[${ids_json(t.asked)}],\"error\":${js(t.error)}}")
+        o.push_str("{\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at\":${js(date_time(t.at_ms, a.tz_offset))},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"updated\":[${ids_json(t.updated)}],\"merged\":[${ids_json(t.merged)}],\"asked\":[${ids_json(t.asked)}],\"archived\":[${strs_json(t.archived)}],\"error\":${js(t.error)}}")
     }
     o.push_str("]")
     // Vulnerability lookups, newest first, and the skills in use.
@@ -232,7 +238,7 @@ pub fn App.brain_json(a: App) -> str {
             }
             links.push("{\"text\":${js(l)},\"kind\":${js(kind)},\"id\":${js(id)}}")
         }
-        o.push_str("{\"id\":${js(n.id)},\"title\":${js(n.title)},\"kind\":${js(n.kind)},\"tags\":[${std.text.join(tags, ",")}],\"updated\":${js(n.updated)},\"body\":${js(n.body)},\"links\":[${std.text.join(links, ",")}]}")
+        o.push_str("{\"id\":${js(n.id)},\"title\":${js(n.title)},\"kind\":${js(n.kind)},\"tags\":[${std.text.join(tags, ",")}],\"updated\":${js(n.updated)},\"archived\":${js(n.archived)},\"archived_why\":${js(n.archived_why)},\"body\":${js(n.body)},\"links\":[${std.text.join(links, ",")}]}")
     }
     o.push_str("]}")
     o.to_str() ?? "{\"rev\":0,\"notes\":[]}"

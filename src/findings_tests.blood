@@ -148,6 +148,13 @@ test "the AI updates a finding, never past the human" {
     assert s.ai_update(AiUpdate { finding: 3, evidence: "x", reason: "x" }, 99).contains("false positive")
 }
 
+test "a scope review moves a finding to the name its machine goes by now" {
+    let s = store3()
+    let before = s.get(1) ?? s.findings[0].clone()
+    assert s.ai_update(AiUpdate { finding: 1, target: "cap.htb:21", reason: "10.10.11.42 is cap.htb" }, 99) == ""
+    assert s.get(1) is .Some(f) && f.target == "cap.htb:21" && f.ai_note.contains("target ${before.target} to cap.htb:21")
+}
+
 test "a duplicate merged into another is closed, and its traces kept" {
     let s = store3()
     s.findings[1].notes.push(Note { at_ms: 5, text: "seen by hand" })

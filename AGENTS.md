@@ -29,8 +29,8 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
 4. **Web UI.** No `innerHTML` with data (it comes from the audited targets),
    no outside resources (CSP `default-src 'none'`), `Host` header check,
    `X-Paraclet` header on every POST. The server reads snapshots and queues
-   actions (analyze, verdict, note, severity, think) for the main loop; none
-   of them reaches tmux. With a password (`-p`, `[web] password_env`),
+   actions (analyze, verdict, note, severity, think, answer, scope review,
+   note archived or restored) for the main loop; none of them reaches tmux. With a password (`-p`, `[web] password_env`),
    nothing but the login page answers without a session (`login_gate`),
    and only the password's SHA-256 is kept.
 5. **What reaches the disk is redacted and private.** The engagement folder
@@ -38,7 +38,9 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    hold redacted text, mode 600, written through a temporary file and a
    rename (or appended, for the journals). The model writes the vault only
    through the checked `brain` block: `paraclet.brain.safe_path` keeps paths
-   inside it, nothing is deleted.
+   inside it, nothing is deleted; a wrong note is archived (front matter
+   `archived`), and an archived note is never written by the model again
+   and never reaches its context.
 6. **Background work never starves the analyses**, and its "something new?"
    marks (`learn_mark`, `introspect_mark`) only count knowledge, never a
    counter a thought moves on, or learning and introspection set each other
@@ -57,7 +59,7 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    advice feeds back into new analyses.
 11. **The brain's tools never act on their own.** `src/tools/` never
    writes and never touches tmux or a target. The tools that change
-   something (`edit_note`, `append_note`, `update_finding`,
+   something (`edit_note`, `append_note`, `archive_note`, `update_finding`,
    `merge_findings`, `ask_human`) only stage the change; the main loop
    applies it after the pass (`App.apply_staged`) with the checks of the
    brain block and of invariant 8 (`Store.ai_update`, `Store.ai_merge`).
@@ -73,7 +75,20 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    something (`read_only_refusal`). The e2e scenario checks both.
 13. **A failed model call moves nothing forward.** A learning, an
    introspection or a catch-up that failed leaves its interval, its marks
-   and the review cursor (`reviewed_ms`) where they were.
+   and the review cursor (`reviewed_ms`) where they were; a scope review
+   that failed (or answered nothing readable) stays accepted and runs
+   again.
+14. **The history stays local, and Paraclet writes it, never the model.**
+   `paraclet.save` is a git repository (`src/app/history.blood`): created
+   private (`--shared=0600`, no template, `COMMIT_EDITMSG` made mode 600
+   first), the runs' journals ignored, committed as Paraclet without the
+   user's hooks or signing key. Never a remote, never a push, never a git
+   command that talks to a network. `webview-only` never commits.
+15. **A change of scope is the human's call.** A small edit of the
+   engagement file never starts anything; a change of scope is proposed
+   (`[scope] review = "ask"`), and the review only runs once accepted (or
+   with `"auto"`, which the human chose). The scope is read in one place,
+   `src/scope.blood`; the web UI draws from what it read.
 
 ## Commands
 

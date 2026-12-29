@@ -216,8 +216,9 @@ Tools the learning and the introspection may call, see
 | `skill` | `true` | Load a skill's guide when it is needed (the prompt then only lists the skills). |
 | `backlinks` | `true` | What links to a note or a finding. |
 | `edit_note`, `append_note` | `true` | Change a note in place, add to one (or create it). Applied when the pass ends. |
-| `update_finding` | `true` | Introspection: change a finding's severity, evidence or next step, with a reason shown on the finding. |
-| `merge_findings` | `true` | Introspection: close a duplicate (still awaiting your review) into another finding. |
+| `archive_note` | `true` | Archive a note that turned out wrong or obsolete: out of the model's context, kept for you to restore. |
+| `update_finding` | `true` | Introspection and scope review: change a finding's severity, evidence, next step or target, with a reason shown on the finding. |
+| `merge_findings` | `true` | Introspection and scope review: close a duplicate (still awaiting your review) into another finding. |
 | `ask_human` | `true` | Ask you a question in the web UI; your answer goes to the next passes. At most three wait at once. |
 | `cve_lookup` | `true` | Look up a version's CVEs and wait for the answer (`[intel]` must be on). |
 | `context_chars` | `40000` | Characters of tool results kept in one pass; past it, the oldest results are dropped. |
@@ -259,3 +260,25 @@ What the model did not review when it happened is reread later, see
 | `chunk_chars` | `16000` | Characters of recorded session per pass. |
 | `output_lines` | `40` | Lines kept from each command's output (its start and its end). |
 | `max_per_hour` | `30` | Most catch-up passes an hour. |
+
+## `[scope]`
+
+When the engagement file changes what is in scope, see
+[Engagement file](engagement.md#changing-it-while-paraclet-runs).
+
+| Key | Default | Role |
+|---|---|---|
+| `review` | `"ask"` | After a change of scope: `ask` (the web UI proposes a review of the engagement), `auto` (it starts on its own) or `off` (the new scope is taken as it is). A small edit never asks. |
+| `settle_secs` | `30` | How long the file must stay still before its change is weighed. |
+
+## `[save]`
+
+The engagement folder's history, see
+[Security](security.md#the-engagement-folders-history).
+
+| Key | Default | Role |
+|---|---|---|
+| `git` | `true` | Keep `paraclet.save` as a local git repository, committed by Paraclet. Without git, one warning and no history. |
+| `git_program` | `"git"` | The git program. |
+| `commit_every_minutes` | `15.0` | At most one ordinary commit this often, and only when something new is known; checkpoints (before and after a scope review, at the start and at the end) come whatever the time. |
+

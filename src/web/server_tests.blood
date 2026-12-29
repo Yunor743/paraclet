@@ -216,3 +216,27 @@ test "a read-only view refuses every change" {
     assert read_only_refusal(post, false) is .None
     assert read_only_refusal(req("GET", "/api/state", "127.0.0.1:6660", ""), true) is .None
 }
+
+test "the pentester answers a change of scope, archives and restores notes" {
+    let (ok, a) = post("/api/scope", "{\"review\":true}", true)
+    assert ok.status == 202 && a is .Scope { review } && review
+    let (no, b) = post("/api/scope", "{\"review\":false}", true)
+    assert no.status == 202 && b is .Scope { review } && !review
+    assert post("/api/scope", "{\"review\":\"yes\"}", true).0.status == 400
+    assert post("/api/scope", "{\"review\":true}", false).0.status == 403
+    let (arch, c) = post("/api/brain/archive", "{\"id\":\"dead-ends/10.129.12.218\",\"reason\":\"it is the target\"}", true)
+    assert arch.status == 202
+    match c {
+        .Archive { id, reason } => assert id == "dead-ends/10.129.12.218" && reason == "it is the target",
+        _ => assert false,
+    }
+    let (back, d) = post("/api/brain/restore", "{\"id\":\"dead-ends/10.129.12.218\"}", true)
+    assert back.status == 202
+    match d {
+        .Restore { id } => assert id == "dead-ends/10.129.12.218",
+        _ => assert false,
+    }
+    assert post("/api/brain/archive", "{\"id\":\"../../etc/passwd\"}", true).0.status == 202
+    assert post("/api/brain/archive", "{\"id\":\"\"}", true).0.status == 400
+    assert read_only_refusal(req("POST", "/api/scope", "127.0.0.1:6660", ""), true) is .Some(_)
+}

@@ -91,3 +91,12 @@ test "the web UI's password comes from a variable's name" {
     assert cfg.web.password_env == "PARACLET_WEB_PASSWORD"
     assert (try parse("[web]\npassword_env = \"hunter2 is my pass\"\n", "", "/home/me")) is .Err(_)
 }
+
+test "changes of scope and the folder's history in the config" {
+    let d = parse("", "", "/home/me")?
+    assert d.scope.review == "ask" && d.scope.settle_secs == 30 && d.save.git && d.save.git_program == "git" && d.save.commit_every_minutes == 15.0 && d.tools.archive_note
+    let cfg = parse("[scope]\nreview = \"auto\"\nsettle_secs = 5\n[save]\ngit = false\ncommit_every_minutes = 1\n[tools]\narchive_note = false\n", "", "/home/me")?
+    assert cfg.scope.review == "auto" && cfg.scope.settle_secs == 5 && !cfg.save.git && cfg.save.commit_every_minutes == 1.0 && !cfg.tools.archive_note
+    assert (try parse("[scope]\nreview = \"sometimes\"\n", "", "/home/me")) is .Err(_)
+    assert (try parse("[save]\ngit_program = \"\"\n", "", "/home/me")) is .Err(_)
+}

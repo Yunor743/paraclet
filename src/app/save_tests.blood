@@ -101,6 +101,18 @@ test "only fresh advice with something to say gets a detailed version" {
     assert !needs_detail(started, 1_000_500)
 }
 
+test "the scope last reviewed and a review waiting survive the round trip" {
+    let e = sample_engagement()
+    assert parse_engagement(encode_engagement(e))?.scope is .None
+    e.scope = .Some(paraclet.scope.parse("- cap.htb = 10.129.12.218\n- 10.129.12.180 -> 10.129.12.218\n"))
+    e.review_before = .Some(paraclet.scope.parse("target: 10.129.12.180\ndomain cap.htb\n"))
+    e.review_replay = true
+    let back = parse_engagement(encode_engagement(e))?
+    assert back.scope is .Some(s) && s.canonical("10.129.12.180") == "cap.htb"
+    assert back.review_before is .Some(b) && b.inside == ["10.129.12.180", "cap.htb"]
+    assert back.review_replay
+}
+
 test "questions and the AI's changes survive the round trip" {
     let e = sample_engagement()
     e.findings.findings[0].ai_note = "Updated by the AI (severity medium to high): anonymous login works"

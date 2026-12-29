@@ -1,5 +1,6 @@
-/// The tools that change something: notes of the vault, findings,
-/// questions to the human. None of them writes: each one checks what it
+/// The tools that change something: notes of the vault (edited, added to,
+/// archived), findings, questions to the human. None of them writes: each
+/// one checks what it
 /// can, then stages the change as one JSON line, which the main loop
 /// applies when the pass ends (`App.apply_staged`), with the checks of the
 /// brain block. Also `backlinks` and `cve_lookup`, which need the staging
@@ -34,6 +35,9 @@ pub fn edit_note(b: Toolbox, mut st: Staging, path: str, old: str, new: str) -> 
     if old.is_empty() {
         return ("Error: old_text is empty; append_note adds text.", "")
     }
+    if st.is_archived(b, id) {
+        return ("Refused: [[$id]] is archived; only the human restores it. Write a new note instead.", "")
+    }
     let .Some(body) = st.body(b, id) else { return ("Error: there is no note $id; append_note creates one.", "") }
     let n = count_upto2(body, old)
     if n == 0 {
@@ -61,6 +65,9 @@ pub fn append_note(b: Toolbox, mut st: Staging, add: paraclet.brain.NoteEdit) ->
     if text.trim().is_empty() {
         return ("Error: the text is empty.", "")
     }
+    if st.is_archived(b, id) {
+        return ("Refused: [[$id]] is archived; only the human restores it. Write a new note instead.", "")
+    }
     let old = st.body(b, id)
     let next = match old {
         .Some(body) => if body.trim().is_empty() { text.trim() } else { "${body.trim_end()}\n${text.trim_end()}" },
@@ -72,6 +79,28 @@ pub fn append_note(b: Toolbox, mut st: Staging, add: paraclet.brain.NoteEdit) ->
     let created = old is .None
     st.put(id, next)
     (if created { "Created [[$id]]; it is written when your pass ends." } else { "Added to [[$id]]; the change is applied when your pass ends." }, note_stage(paraclet.brain.NoteEdit { path: id.clone(), body: next.clone(), title: if created { add.title.trim() } else { "" }, kind: if created { add.kind.trim() } else { "" } }))
+}
+
+/// `archive_note`: a note that is wrong or obsolete leaves the model's
+/// context; it stays on disk, with why, for the human to read or restore.
+/// (text for the model, staged line or "").
+pub fn archive_note(b: Toolbox, mut st: Staging, path: str, reason: str) -> (str, str) needs { std.sys.Fs } {
+    let .Some(id) = paraclet.brain.safe_path(path.replace("[[", "").replace("]]", "")) else { return ("Error: not a note path: $path", "") }
+    let why = paraclet.util.clip(reason.trim(), 400)
+    if why.is_empty() {
+        return ("Error: give the reason the human will read.", "")
+    }
+    if id.starts_with("journal/") || id == "index" {
+        return ("Refused: the journal and the index are never archived.", "")
+    }
+    if st.is_archived(b, id) {
+        return ("[[$id]] is already archived.", "")
+    }
+    if st.body(b, id) is .None {
+        return ("Error: there is no note $id.", "")
+    }
+    st.archived.push(id.clone())
+    ("[[$id]] will be archived when your pass ends: out of your context, kept for the human.", "{\"op\":\"archive\",\"path\":${js(id)},\"reason\":${js(why)}}")
 }
 
 /// `backlinks`: the notes and findings that link to `target`.
@@ -150,8 +179,9 @@ pub fn stage_update(b: Toolbox, args: std.json.Value) -> (str, str, str) {
     if !severity.is_empty() && paraclet.findings.severity_of_label(severity) is .None {
         return ("Error: severity is info, low, medium, high or critical.", "", line)
     }
-    let staged = "{\"op\":\"update\",\"finding\":$id,\"severity\":${js(severity)},\"evidence\":${js(arg_str(args, "evidence"))},\"action\":${js(arg_str(args, "action"))},\"reason\":${js(reason)}}"
-    ("F$id will be updated when your pass ends (unless the human set what you change).", staged, "F$id${if severity.is_empty() { "" } else { " to $severity" }}")
+    let target = paraclet.util.clip(arg_str(args, "target").trim(), 200)
+    let staged = "{\"op\":\"update\",\"finding\":$id,\"severity\":${js(severity)},\"evidence\":${js(arg_str(args, "evidence"))},\"action\":${js(arg_str(args, "action"))},\"target\":${js(target)},\"reason\":${js(reason)}}"
+    ("F$id will be updated when your pass ends (unless the human set what you change).", staged, "F$id${if severity.is_empty() { "" } else { " to $severity" }}${if target.is_empty() { "" } else { " on $target" }}")
 }
 
 /// `merge_findings`: (text for the model, staged line or "", trace line).

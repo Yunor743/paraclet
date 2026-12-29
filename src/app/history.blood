@@ -1,0 +1,154 @@
+/// The engagement folder's history: paraclet.save is a local git
+/// repository (`[save] git`), so every state of the findings and of the
+/// vault can be read back (`git log -p`) and restored by hand.
+///
+/// Paraclet commits itself, never the model:
+/// - when something new is known (a finding, a verdict, a note, a question
+///   answered, the scope), at most every `[save] commit_every_minutes`;
+///   counters and timestamps alone never make a commit;
+/// - at once for a checkpoint: before and after a heavy change (a scope
+///   review, a full reread), at the start and at the end; a checkpoint
+///   commits whatever the files hold, counters included (git makes no
+///   empty commit).
+///
+/// The repository is created private (`--shared=0600`), ignores the runs'
+/// journals (they only grow, and hold the raw session), and has no remote:
+/// nothing is ever pushed. What it holds was redacted before it reached the
+/// disk, like everything else; but a commit keeps what a later edit removes.
+namespace paraclet.app
+
+/// What the history leaves out.
+pub const GITIGNORE: str = "# Paraclet's history leaves these out: the runs' journals only grow\n# and hold the raw session; the rest is temporary.\nruns/\n*.tmp\n.engagement.lock\n"
+
+/// Runs git in the engagement folder, with Paraclet's identity and none of
+/// the user's hooks or signing. (it worked, its output or its error)
+priv fn App.git(a: App, args: Vec<str>) -> (bool, str) needs { std.sys.Process } {
+    let cmd = std.sys.command(a.cfg.save.git_program)
+    for x in ["-C", a.opts.save.clone(), "-c", "user.name=Paraclet", "-c", "user.email=paraclet@localhost", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] {
+        std.sys.arg(mut cmd, x)
+    }
+    for x in args {
+        std.sys.arg(mut cmd, x)
+    }
+    std.sys.timeout(mut cmd, 30_000_000_000)
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => return (false, "cannot start ${a.cfg.save.git_program}: $kind"),
+    }
+    if out.timed_out {
+        return (false, "git ${args[0]}: timed out")
+    }
+    if out.status is .Code { code } && code == 0 {
+        return (true, out.stdout.clone())
+    }
+    (false, "${out.stderr.trim()}${out.stdout.trim()}")
+}
+
+/// Opens the history, creating the repository the first time. Without git,
+/// one warning and no history.
+pub fn App.open_history(mut a: App) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    if !a.cfg.save.git || a.opts.save.is_empty() || a.opts.mode == Mode.View {
+        return
+    }
+    if !(std.sys.Fs.exists("${a.opts.save}/.git") ?? false) {
+        // Private, and bare of the sample hooks a template would copy.
+        let (ok, err) = a.git(["init", "-q", "--shared=0600", "--template="])
+        if !ok {
+            a.warn("no history for ${a.opts.save}: git init failed ($err); set [save] git = false to silence this")
+            return
+        }
+    }
+    // git writes the commit message there, keeping the file's rights: it
+    // holds what the passes found, so it starts private.
+    for (path, text) in [("${a.opts.save}/.gitignore", GITIGNORE), ("${a.opts.save}/.git/COMMIT_EDITMSG", "")] {
+        if !(std.sys.Fs.exists(path) ?? true) {
+            if (try write_private(path, text)) is .Err(_) {
+                a.store_warn(path)
+            }
+        }
+    }
+    let (ok, out) = a.git(["rev-list", "--count", "HEAD"])
+    a.git_commits = if ok { std.num.parse_u64(out.trim()) ?? 0 } else { 0 }
+    a.git_on = true
+    a.checkpoints.push(if a.opts.mode == Mode.Catchup { "paraclet catchup starts" } else { "Run ${a.run.id}: Paraclet starts" })
+}
+
+/// What the history counts as new: the knowledge, never a counter or a
+/// timestamp that every analysis moves.
+pub fn App.history_mark(a: App) -> str {
+    let o = std.bytes.Bytes.new()
+    for f in a.findings.findings {
+        o.push_str("F${f.id}|${f.severity.label()}|${f.title}|${f.target}|${f.verdict}|${f.verdict_comment}|${f.notes.len()}|${f.ai_tag}|${f.ai_note}|${f.severity_locked}|${f.links.len()}\n")
+    }
+    for q in a.questions {
+        o.push_str("Q${q.id}|${q.answered_ms}\n")
+    }
+    for n in a.brain {
+        if n.kind != "journal" {
+            o.push_str("N${n.id}|${n.updated}|${n.archived}\n")
+        }
+    }
+    let phase = match a.phase {
+        .Some(p) => p.label(),
+        .None => "",
+    }
+    o.push_str("$phase|${paraclet.scope.encode(a.scope_base)}|${a.review.state}")
+    paraclet.util.fnv1a_hex(o.to_str() ?? "")
+}
+
+/// The commit message: why, then the passes of the brain since the last one.
+pub fn App.commit_message(a: App, reasons: Vec<str>, since_ms: i64) -> (str, str) {
+    let body: Vec<str> = []
+    for i in 1..reasons.len() {
+        body.push(reasons[i].clone())
+    }
+    let passes: Vec<str> = []
+    for t in a.thoughts {
+        if t.at_ms > since_ms && t.status == "done" {
+            body.push("- ${t.kind} ${t.id}: ${paraclet.util.clip(t.summary.replace("\n", " "), 200)}")
+            passes.push("${t.kind} ${t.id}")
+        }
+    }
+    let state = "${a.findings.findings.len()} finding(s), ${a.brain.len()} note(s)"
+    let subject = if !reasons.is_empty() { reasons[0].clone() } else if !passes.is_empty() { "After ${std.text.join(passes, ", ")}: $state" } else { "Checkpoint: $state" }
+    (paraclet.util.clip(subject.replace("\n", " "), 120), std.text.join(body, "\n"))
+}
+
+/// Commits what is new, at most every `commit_every_minutes`, and whatever
+/// changed at once for a checkpoint.
+pub fn App.history_tick(mut a: App) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    if !a.git_on {
+        return
+    }
+    let now = wall_ms()
+    let forced = !a.checkpoints.is_empty()
+    let every = (a.cfg.save.commit_every_minutes * 60_000.0).to_i64()
+    if !forced && now - a.git_last_ms < every {
+        return
+    }
+    let mark = a.history_mark()
+    let reasons = std.mem.take(mut a.checkpoints)
+    if !forced && mark == a.git_mark {
+        // Looked again at the next interval.
+        a.git_last_ms = now
+        return
+    }
+    // What the files say must be what is known.
+    a.flush_events()
+    a.write_engagement()
+    let (subject, body) = a.commit_message(reasons, a.git_last_ms)
+    let (added, err) = a.git(["add", "-A"])
+    let (done, why) = if added { a.git(["commit", "-q", "-m", subject, "-m", if body.is_empty() { "(no pass of the brain since the last commit)" } else { body }]) } else { (false, err) }
+    a.git_last_ms = now
+    if done || why.contains("nothing to commit") {
+        a.git_mark = mark
+        if done {
+            a.git_commits += 1
+            a.git_last = date_time(now, a.tz_offset)
+            a.dirty = true
+        }
+        a.git_failed = false
+    } else if !a.git_failed {
+        a.git_failed = true
+        a.warn("cannot commit the history of ${a.opts.save}: ${paraclet.util.clip(why, 300)}")
+    }
+}

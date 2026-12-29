@@ -382,6 +382,8 @@ pub struct AiUpdate {
     severity: str = ""
     evidence: str = ""
     action: str = ""
+    /// Where it is, when its machine goes by another name or address now.
+    target: str = ""
     reason: str
 }
 
@@ -424,6 +426,10 @@ pub fn Store.ai_update(mut s: Store, u: AiUpdate, now_ms: i64) -> str {
         if !u.action.trim().is_empty() && u.action.trim() != f.action {
             f.action = u.action.trim()
             changes.push("next step")
+        }
+        if !u.target.trim().is_empty() && u.target.trim() != f.target {
+            changes.push("target ${if f.target.is_empty() { "(none)" } else { f.target.clone() }} to ${u.target.trim()}")
+            f.target = u.target.trim()
         }
         if changes.is_empty() {
             return "nothing to change on F${f.id}"

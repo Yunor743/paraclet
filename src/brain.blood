@@ -4,7 +4,9 @@
 /// Obsidian and it reads as a vault.
 ///
 /// Only the model writes it, through a JSON block that Paraclet checks:
-/// paths stay inside the vault, files are markdown, nothing is deleted.
+/// paths stay inside the vault, files are markdown, nothing is deleted. A
+/// note that turned out wrong or obsolete is archived instead: it stays on
+/// disk with why, out of the model's context, until the human restores it.
 /// This file holds the pure part: notes, links, paths, that block.
 namespace paraclet.brain
 
@@ -20,6 +22,14 @@ pub struct Note {
     body: str = ""
     /// Targets of the [[links]] in the body, as written.
     links: Vec<str> = []
+    /// When it was archived ("" while it is live), and why.
+    archived: str = ""
+    archived_why: str = ""
+}
+
+/// A live note: not archived. Only live notes reach the model.
+pub fn Note.live(n: Note) -> bool {
+    n.archived.is_empty()
 }
 
 /// A note the model writes or rewrites.
@@ -48,6 +58,19 @@ pub struct Close {
     proof: str
 }
 
+/// A note the model archives, and why.
+pub struct Archive {
+    path: str
+    reason: str
+}
+
+/// A finding a scope review moves to the name its machine goes by now.
+pub struct Retarget {
+    finding: u64
+    target: str
+    reason: str
+}
+
 pub struct Thinking {
     summary: str = ""
     notes: Vec<NoteEdit> = []
@@ -57,6 +80,12 @@ pub struct Thinking {
     lookups: Vec<paraclet.intel.Lookup> = []
     /// Findings a learning caught in the replay that no analysis reported.
     findings: Vec<paraclet.findings.Reported> = []
+    archives: Vec<Archive> = []
+    retargets: Vec<Retarget> = []
+    /// A scope review's call: reread the whole recorded engagement (.None:
+    /// it did not say), and why.
+    replay: Option<bool> = .None
+    replay_why: str = ""
     /// The answer had a readable block.
     ok: bool = false
 }
@@ -97,6 +126,10 @@ pub fn parse_note(id: str, text: str) -> Note {
                     n.updated = unquote(value)
                 } else if key == "tags" {
                     n.tags = parse_tags(value)
+                } else if key == "archived" {
+                    n.archived = unquote(value)
+                } else if key == "archived_why" {
+                    n.archived_why = unquote(value)
                 }
             }
             i += 1
@@ -118,7 +151,8 @@ pub fn render_note(n: Note) -> str {
     for t in n.tags {
         tags.push(t.clone())
     }
-    "---\ntitle: ${n.title}\nkind: ${n.kind}\ntags: [${std.text.join(tags, ", ")}]\nupdated: ${n.updated}\n---\n\n${n.body.trim()}\n"
+    let archived = if n.archived.is_empty() { "" } else { "archived: ${n.archived}\narchived_why: ${n.archived_why.replace("\n", " ")}\n" }
+    "---\ntitle: ${n.title}\nkind: ${n.kind}\ntags: [${std.text.join(tags, ", ")}]\nupdated: ${n.updated}\n$archived---\n\n${n.body.trim()}\n"
 }
 
 priv fn unquote(s: str) -> str {
@@ -271,7 +305,7 @@ pub fn index_text(notes: Vec<Note>, max: u64) -> str {
     let out = ""
     let n: u64 = 0
     for note in notes {
-        if note.kind == "journal" {
+        if note.kind == "journal" || !note.live() {
             continue
         }
         if n >= max {
@@ -289,7 +323,7 @@ pub fn index_text(notes: Vec<Note>, max: u64) -> str {
 pub fn relevant(notes: Vec<Note>, haystack: str, max: u64) -> Vec<Note> {
     let scored: Vec<(u64, Note)> = []
     for n in notes {
-        if n.kind == "journal" || n.kind == "index" {
+        if n.kind == "journal" || n.kind == "index" || !n.live() {
             continue
         }
         let score: u64 = 0
@@ -417,6 +451,40 @@ pub fn parse_thinking(text: str) -> Thinking {
                 }
             }
         }
+    }
+    if v.get_view("archive") is .Some(items) {
+        for i in 0..items.len() {
+            if t.archives.len() >= MAX_EDITS {
+                break
+            }
+            if items.at_view(i) is .Some(item) {
+                let path = text_of(item, "path").trim()
+                let reason = text_of(item, "reason").trim()
+                // No reason, no archiving.
+                if !path.is_empty() && !reason.is_empty() {
+                    t.archives.push(Archive { path, reason: paraclet.util.clip(reason, 400) })
+                }
+            }
+        }
+    }
+    if v.get_view("retarget") is .Some(items) {
+        for i in 0..items.len() {
+            if t.retargets.len() >= 40 {
+                break
+            }
+            if items.at_view(i) is .Some(item) {
+                let id = finding_number(item)
+                let target = text_of(item, "target").trim()
+                let reason = text_of(item, "reason").trim()
+                if id > 0 && !target.is_empty() && !reason.is_empty() {
+                    t.retargets.push(Retarget { finding: id, target: paraclet.util.clip(target, 200), reason: paraclet.util.clip(reason, 400) })
+                }
+            }
+        }
+    }
+    if v.get_view("replay") is .Some(r) {
+        t.replay = r.as_bool()
+        t.replay_why = paraclet.util.clip(text_of(v, "replay_why").trim(), 600)
     }
     if v.get_view("hypotheses") is .Some(items) {
         for i in 0..items.len() {

@@ -1,7 +1,8 @@
 /// What the tools of a learning or an introspection staged (see
 /// src/tools/writes.blood), applied once the pass is done, in the order
 /// the model called them, with the same checks as the brain block: notes
-/// through `write_note` (inside the vault, redacted), findings through
+/// through `write_note` (inside the vault, redacted) and `archive_note`,
+/// findings through
 /// `Store.ai_update` and `Store.ai_merge` (never one the human took back),
 /// questions within `MAX_OPEN_QUESTIONS`. A failed pass applies nothing.
 namespace paraclet.app
@@ -42,13 +43,24 @@ pub fn App.apply_staged(mut a: App, mut t: Thought, now_ms: i64) needs { std.sys
                     t.notes.push(nid)
                 }
             }
-        } else if op == "update" && t.kind == "introspect" {
+        } else if op == "archive" {
+            let path = staged_text(v, "path")
+            let why = a.archive_note(path, staged_text(v, "reason"), now_ms)
+            if why.is_empty() {
+                if paraclet.brain.safe_path(path) is .Some(id) {
+                    t.archived.push(id)
+                }
+            } else {
+                t.tools.push("archive_note $path not applied: $why")
+            }
+        } else if op == "update" && (t.kind == "introspect" || t.kind == "review") {
             let id = staged_u64(v, "finding")
             let u = paraclet.findings.AiUpdate {
                 finding: id,
                 severity: staged_text(v, "severity"),
                 evidence: a.redactor.mask_known(a.redactor.redact(staged_text(v, "evidence"))),
                 action: a.redactor.mask_known(staged_text(v, "action")),
+                target: a.redactor.mask_known(staged_text(v, "target")),
                 reason: a.redactor.mask_known(a.redactor.redact(staged_text(v, "reason"))),
             }
             let why = a.findings.ai_update(u, now_ms)
@@ -58,7 +70,7 @@ pub fn App.apply_staged(mut a: App, mut t: Thought, now_ms: i64) needs { std.sys
             } else {
                 t.tools.push("update_finding F$id not applied: $why")
             }
-        } else if op == "merge" && t.kind == "introspect" {
+        } else if op == "merge" && (t.kind == "introspect" || t.kind == "review") {
             let keep = staged_u64(v, "keep")
             let drop = staged_u64(v, "drop")
             let reason = a.redactor.mask_known(a.redactor.redact(staged_text(v, "reason")))

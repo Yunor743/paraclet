@@ -161,6 +161,7 @@ backlinks = true              # what links to a note or a finding
 # Changes, staged and applied when the pass ends, with the brain block's checks
 edit_note = true              # change a note in place
 append_note = true            # add to a note (leads.md, the small open leads)
+archive_note = true           # archive a note that turned out wrong (kept for you to restore)
 update_finding = true         # introspection: severity, evidence, next step, with a reason you read
 merge_findings = true         # introspection: close a duplicate into another finding
 ask_human = true              # a question for you in the web UI; the answer goes to the next passes
@@ -207,3 +208,20 @@ lag_minutes = 60.0            # the last hour is left to the learning
 chunk_chars = 16000           # recorded session per pass
 output_lines = 40             # lines kept from each command's output
 max_per_hour = 30
+
+[scope]
+# When the engagement file changes what is in scope (new targets, targets
+# gone, a machine that changed address), Paraclet weighs the change once the
+# file is still. A small edit does nothing; a change of scope calls for a
+# review of the engagement: findings moved to the right target, obsolete
+# notes archived, and, if the scope grew, everything recorded reread.
+review = "ask"                # "ask" (the web UI proposes it), "auto" or "off"
+settle_secs = 30              # how long the file must stay still first
+
+[save]
+# paraclet.save is a local git repository: a commit when something new is
+# known, at most every commit_every_minutes, and a checkpoint before and
+# after a heavy change. Never pushed anywhere. git log -p shows what changed.
+git = true
+git_program = "git"
+commit_every_minutes = 15.0

@@ -250,6 +250,7 @@ pub fn catchup(cfg: paraclet.config.Config, opts: Options, api_key: str, from_st
     if from_start {
         a.reviewed_ms = 0
     }
+    a.open_history()
     let stop = std.sync.Atomic.new(false)
     let web = paraclet.tools.WebState {}
     let before = a.findings.findings.len()
@@ -294,6 +295,8 @@ pub fn catchup(cfg: paraclet.config.Config, opts: Options, api_key: str, from_st
     }
     let found = a.findings.findings.len() - before
     std.sys.Stdio.eprintln("paraclet: catch-up: $passes pass(es), $found new finding(s), reviewed up to ${date_time(a.reviewed_ms, a.tz_offset)}${if a.catchup_pending > 0 && code == 0 && max > 0 { ", more left" } else { "" }}")
+    a.checkpoints.push("paraclet catchup: $passes pass(es), $found new finding(s)")
+    a.history_tick()
     std.sys.Fs.Lock.release(move lock)
     code
 }

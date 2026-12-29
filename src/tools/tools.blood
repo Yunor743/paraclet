@@ -4,7 +4,7 @@
 ///
 /// - Paraclet's memory: `session_search` (the runs' journals), `read_note`,
 ///   `read_finding`, `backlinks`;
-/// - the vault: `edit_note`, `append_note`;
+/// - the vault: `edit_note`, `append_note`, `archive_note`;
 /// - the findings (introspection only): `update_finding`, `merge_findings`;
 /// - `ask_human`: a question in the web UI, answered for the next passes;
 /// - `cve_lookup`: a version's CVEs, waited for;
@@ -91,12 +91,12 @@ pub fn Toolbox.has(b: Toolbox, name: str) -> bool {
 }
 
 /// The tools that change something: staged, never in a subagent.
-pub const WRITE_TOOLS: [str; 5] = ["edit_note", "append_note", "update_finding", "merge_findings", "ask_human"]
+pub const WRITE_TOOLS: [str; 6] = ["edit_note", "append_note", "archive_note", "update_finding", "merge_findings", "ask_human"]
 
 /// The tools an introspection gets and a learning does not.
 pub const INTROSPECT_TOOLS: [str; 5] = ["update_finding", "merge_findings", "websearch", "webfetch", "subagent"]
 
-priv fn listed(list: [str; 5], name: str) -> bool {
+priv fn listed(list: Vec<str>, name: str) -> bool {
     for n in list {
         if n == name {
             return true
@@ -110,10 +110,10 @@ pub fn tool_on(c: paraclet.config.ToolsConfig, name: str, s: Setting) -> bool {
     if !c.enabled {
         return false
     }
-    if s.depth > 0 && (listed(WRITE_TOOLS, name) || name == "subagent") {
+    if s.depth > 0 && (listed(WRITE_TOOLS.to_vec(), name) || name == "subagent") {
         return false
     }
-    if s.learn && listed(INTROSPECT_TOOLS, name) {
+    if s.learn && listed(INTROSPECT_TOOLS.to_vec(), name) {
         return false
     }
     if name == "read" { return c.read }
@@ -127,6 +127,7 @@ pub fn tool_on(c: paraclet.config.ToolsConfig, name: str, s: Setting) -> bool {
     if name == "read_note" { return c.read_note && s.has_save }
     if name == "edit_note" { return c.edit_note && s.has_save }
     if name == "append_note" { return c.append_note && s.has_save }
+    if name == "archive_note" { return c.archive_note && s.has_save }
     if name == "backlinks" { return c.backlinks && s.has_save }
     if name == "read_finding" { return c.read_finding }
     if name == "update_finding" { return c.update_finding }
@@ -136,7 +137,7 @@ pub fn tool_on(c: paraclet.config.ToolsConfig, name: str, s: Setting) -> bool {
     false
 }
 
-pub const ALL_TOOLS: [str; 17] = ["session_search", "read_note", "read_finding", "backlinks", "edit_note", "append_note", "update_finding", "merge_findings", "ask_human", "cve_lookup", "skill", "read", "glob", "grep", "websearch", "webfetch", "subagent"]
+pub const ALL_TOOLS: [str; 18] = ["session_search", "read_note", "read_finding", "backlinks", "edit_note", "append_note", "archive_note", "update_finding", "merge_findings", "ask_human", "cve_lookup", "skill", "read", "glob", "grep", "websearch", "webfetch", "subagent"]
 
 /// The tools that are on.
 pub fn Toolbox.names(b: Toolbox) -> Vec<str> {
@@ -190,8 +191,11 @@ priv fn spec_of(b: Toolbox, name: str) -> str {
     if name == "append_note" {
         return spec(name, "Add text at the end of a note, creating it if needed. Applied when your pass ends.", "${prop("path", "string", "the note's path")},${prop("text", "string", "markdown to add")},${prop("title", "string", "title, for a new note")},${prop("kind", "string", "host, service, account, technique, lesson or note, for a new note")}", ["path", "text"])
     }
+    if name == "archive_note" {
+        return spec(name, "Archive a note that is wrong or obsolete (a host that changed address, a dead end that is not one): it leaves your context, the human can still read and restore it. Applied when your pass ends.", "${prop("path", "string", "the note's path")},${prop("reason", "string", "why, in a line")}", ["path", "reason"])
+    }
     if name == "update_finding" {
-        return spec(name, "Change a finding awaiting or holding the human's confirmation: severity, evidence or next step, with the reason the human will read. Applied when your pass ends.", "${prop("id", "string", "F3")},${prop("severity", "string", "info, low, medium, high or critical")},${prop("evidence", "string", "the output line that proves it")},${prop("action", "string", "the next step")},${prop("reason", "string", "why, in a line")}", ["id", "reason"])
+        return spec(name, "Change a finding awaiting or holding the human's confirmation: severity, evidence, next step or target, with the reason the human will read. Applied when your pass ends.", "${prop("id", "string", "F3")},${prop("severity", "string", "info, low, medium, high or critical")},${prop("evidence", "string", "the output line that proves it")},${prop("action", "string", "the next step")},${prop("target", "string", "where it is, when its machine goes by another name or address now")},${prop("reason", "string", "why, in a line")}", ["id", "reason"])
     }
     if name == "merge_findings" {
         return spec(name, "Merge a duplicate into another finding: drop (still awaiting review) is closed as a duplicate, keep gets its evidence and notes. Applied when your pass ends.", "${prop("keep", "string", "F2")},${prop("drop", "string", "F5")},${prop("reason", "string", "why they are the same")}", ["keep", "drop", "reason"])
@@ -248,7 +252,7 @@ pub fn Toolbox.prompt_section(b: Toolbox) -> str {
         }
     }
     if writes {
-        out.push(" What edit_note, append_note, update_finding, merge_findings and ask_human change is applied when your pass ends, after the checks your brain block goes through; a change already made with them needs no repeating in the block.")
+        out.push(" What edit_note, append_note, archive_note, update_finding, merge_findings and ask_human change is applied when your pass ends, after the checks your brain block goes through; a change already made with them needs no repeating in the block.")
     }
     if b.has("websearch") || b.has("webfetch") {
         out.push(" What you send to the web leaves the engagement: never a target, an address, a domain, an account or the client's name, only products, versions, CVE ids and techniques.")
@@ -284,6 +288,8 @@ pub enum Event {
 /// the lookups made.
 pub struct Staging {
     notes: Vec<(str, str)> = []
+    /// Notes archived by this pass.
+    archived: Vec<str> = []
     asked: Vec<str> = []
     lookups: u64 = 0
 }
@@ -307,6 +313,21 @@ pub fn Staging.body(st: Staging, b: Toolbox, id: str) -> Option<str> needs { std
     match text {
         .Some(t) => .Some(paraclet.brain.parse_note(id, t).body),
         .None => .None,
+    }
+}
+
+/// Is the note `id` archived, on disk or by this pass?
+pub fn Staging.is_archived(st: Staging, b: Toolbox, id: str) -> bool needs { std.sys.Fs } {
+    if st.archived.contains(id) {
+        return true
+    }
+    if b.save.is_empty() {
+        return false
+    }
+    let text: Option<str> = try std.sys.Fs.read_text("${b.save}/brain/$id.md")
+    match text {
+        .Some(t) => !paraclet.brain.parse_note(id, t).live(),
+        .None => false,
     }
 }
 
@@ -447,6 +468,15 @@ priv fn dispatch(tc: paraclet.llm.ToolCall, b: Toolbox, mut red: paraclet.redact
         let p = arg_str(args, "path")
         let (out, staged) = if name == "edit_note" { edit_note(b, mut st, p, arg_str(args, "old_text"), arg_str(args, "new_text")) } else { append_note(b, mut st, paraclet.brain.NoteEdit { path: p.clone(), body: arg_str(args, "text"), title: arg_str(args, "title"), kind: arg_str(args, "kind") }) }
         on_event(Event.Step("$name: ${paraclet.util.clip(p, 120)}${if staged.is_empty() { " (refused)" } else { "" }}"))
+        if !staged.is_empty() {
+            on_event(Event.Stage(staged))
+        }
+        return out
+    }
+    if name == "archive_note" {
+        let p = arg_str(args, "path")
+        let (out, staged) = archive_note(b, mut st, p, arg_str(args, "reason"))
+        on_event(Event.Step("archive_note: ${paraclet.util.clip(p, 120)}${if staged.is_empty() { " (refused)" } else { "" }}"))
         if !staged.is_empty() {
             on_event(Event.Stage(staged))
         }

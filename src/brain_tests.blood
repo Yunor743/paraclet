@@ -87,3 +87,23 @@ test "a note holding a code block does not cut the brain block" {
     assert t.ok && t.summary == "Mapped the host."
     assert t.notes.len() == 1 && t.notes[0].body.contains("```bash") && t.notes[0].body.contains("Then } and {.")
 }
+
+test "an archived note keeps why, and stays out of what the model reads" {
+    let n = parse_note("dead-ends/10.129.12.218", "---\ntitle: 10.129.12.218\nkind: note\narchived: 2026-12-29 17:20\narchived_why: the box moved here: it is the target\n---\nDo not scan.\n")
+    assert !n.live() && n.archived == "2026-12-29 17:20" && n.archived_why.contains("it is the target")
+    let back = parse_note(n.id, render_note(n))
+    assert back.archived == n.archived && back.archived_why == n.archived_why && back.body == "Do not scan."
+    let live = parse_note("hosts/cap.htb", "---\ntitle: cap.htb\nkind: host\n---\nThe target, 10.129.12.218.\n")
+    assert live.live() && !render_note(live).contains("archived")
+    let notes: Vec<Note> = [n, live]
+    assert !index_text(notes, 10).contains("dead-ends") && index_text(notes, 10).contains("hosts/cap.htb")
+    assert relevant(notes, "ping 10.129.12.218 cap.htb", 5).len() == 1
+}
+
+test "a scope review answers with targets to move, notes to archive and its call on rereading" {
+    let t = parse_thinking("Done.\n```brain\n{\"summary\": \"F1 moved\", \"retarget\": [{\"finding\": \"F1\", \"target\": \"cap.htb\", \"reason\": \"the box moved\"}, {\"finding\": \"F2\", \"target\": \"cap.htb\"}], \"archive\": [{\"path\": \"dead-ends/10.129.12.218\", \"reason\": \"it is the target\"}, {\"path\": \"x\"}], \"replay\": false, \"replay_why\": \"only the address changed\"}\n```")
+    assert t.ok && t.retargets.len() == 1 && t.retargets[0].finding == 1 && t.retargets[0].target == "cap.htb"
+    assert t.archives.len() == 1 && t.archives[0].path == "dead-ends/10.129.12.218"
+    assert t.replay == .Some(false) && t.replay_why == "only the address changed"
+    assert parse_thinking("```brain\n{\"summary\": \"x\"}\n```").replay is .None
+}

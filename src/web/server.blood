@@ -1,10 +1,12 @@
 /// Local web server to browse the findings (127.0.0.1:6660 by default).
 ///
-/// It only reads, except for three POSTs that never reach tmux:
+/// It only reads, except for a few POSTs that never reach tmux:
 /// `/api/analyze` asks for an analysis of the focused pane, like a trigger;
-/// `/api/findings/<id>/verdict` and `/api/findings/<id>/notes` record the
-/// pentester's verdict and notes on a finding; `/api/questions/<id>/answer`
-/// answers a question the background work asked.
+/// `/api/think` for an introspection; `/api/findings/<id>/verdict`,
+/// `/notes` and `/severity` record the pentester's call on a finding;
+/// `/api/questions/<id>/answer` answers a question the background work
+/// asked; `/api/scope` answers a change of scope (review or keep);
+/// `/api/brain/archive` and `/api/brain/restore` archive or restore a note.
 /// Protections for a local service:
 /// - the `Host` header must name this machine (against DNS rebinding);
 /// - the POST needs the `X-Paraclet` header, which a third party page cannot
@@ -49,6 +51,12 @@ pub enum WebAction {
     Think
     /// Answers a question the background work asked (ask_human).
     Answer { id: u64, text: str }
+    /// The human's call on a change of scope: review the engagement with
+    /// it, or keep it as it is.
+    Scope { review: bool }
+    /// The human archives a note of the brain, or restores one.
+    Archive { id: str, reason: str }
+    Restore { id: str }
 }
 
 pub struct Request {
@@ -263,6 +271,48 @@ priv fn question_route(r: Request) -> (Response, WebAction) {
     (Response.json(202, "Accepted", "{\"ok\":true}"), .Answer { id, text })
 }
 
+/// `POST /api/scope`, JSON body `{"review": true|false}`.
+priv fn scope_route(r: Request) -> (Response, WebAction) {
+    if r.method != "POST" {
+        return (Response.text(405, "Method Not Allowed", "POST expected\n"), .Nothing)
+    }
+    if (r.header("x-paraclet") ?? "").is_empty() {
+        return (Response.text(403, "Forbidden", "missing X-Paraclet header\n"), .Nothing)
+    }
+    let v = std.json.Value.parse(r.body.trim()) catch {
+        std.json.Bad { .. } => return (Response.text(400, "Bad Request", "JSON body expected\n"), .Nothing),
+    }
+    let .Some(x) = v.get_view("review") else { return (Response.text(400, "Bad Request", "review: true or false\n"), .Nothing) }
+    let .Some(review) = x.as_bool() else { return (Response.text(400, "Bad Request", "review: true or false\n"), .Nothing) }
+    (Response.json(202, "Accepted", "{\"ok\":true}"), .Scope { review })
+}
+
+/// `POST /api/brain/archive` and `POST /api/brain/restore`, JSON bodies
+/// `{"id": "hosts/10.10.11.42", "reason": "..."}` and `{"id": "..."}`.
+priv fn note_route(r: Request) -> (Response, WebAction) {
+    if r.method != "POST" {
+        return (Response.text(405, "Method Not Allowed", "POST expected\n"), .Nothing)
+    }
+    if (r.header("x-paraclet") ?? "").is_empty() {
+        return (Response.text(403, "Forbidden", "missing X-Paraclet header\n"), .Nothing)
+    }
+    let v = std.json.Value.parse(r.body.trim()) catch {
+        std.json.Bad { .. } => return (Response.text(400, "Bad Request", "JSON body expected\n"), .Nothing),
+    }
+    let id = (json_text(v, "id") ?? "").trim()
+    if paraclet.brain.safe_path(id) is .None {
+        return (Response.text(400, "Bad Request", "id: a note's path\n"), .Nothing)
+    }
+    if r.path == "/api/brain/restore" {
+        return (Response.json(202, "Accepted", "{\"ok\":true}"), .Restore { id })
+    }
+    let reason = (json_text(v, "reason") ?? "").trim()
+    if reason.char_count() > MAX_NOTE {
+        return (Response.text(400, "Bad Request", "reason: at most $MAX_NOTE characters\n"), .Nothing)
+    }
+    (Response.json(202, "Accepted", "{\"ok\":true}"), .Archive { id, reason })
+}
+
 /// Response to a request (the brain's notes are served apart), and what it
 /// asks the main loop to do.
 pub fn route_full(r: Request, bind: str, port: u64, rev: u64, json: str, brain_rev: u64, brain_json: str) -> (Response, WebAction) {
@@ -284,6 +334,12 @@ pub fn route_full(r: Request, bind: str, port: u64, rev: u64, json: str, brain_r
     }
     if r.path.starts_with("/api/questions/") {
         return question_route(r)
+    }
+    if r.path == "/api/scope" {
+        return scope_route(r)
+    }
+    if r.path == "/api/brain/archive" || r.path == "/api/brain/restore" {
+        return note_route(r)
     }
     if r.path == "/api/think" {
         if r.method != "POST" {

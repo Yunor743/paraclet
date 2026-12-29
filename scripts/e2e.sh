@@ -377,6 +377,73 @@ pass "brain: notes learned in the vault from the session replayed, missed findin
 pass "autoclose by AI: proof required, human rulings untouched, AI Misclassification locks it"
 pass "tools of the brain: session, vault edits, finding updates and merges, a question answered, CVE lookups, web calls at targets refused"
 
+# A change of scope: a small edit does nothing; a real change is proposed
+# once the file is still, reviewed by the model when the human agrees
+# (findings moved to the machine's new name, a note archived), then the
+# whole engagement reread. The folder's history gets a checkpoint before
+# and after, and the human archives and restores a note.
+cp "$work/config.toml" "$work/scope.toml"
+printf '[scope]\nsettle_secs = 1\n[brain]\nmode = "off"\n[catchup]\nlag_minutes = 0\nchunk_chars = 1000000\n[save]\ncommit_every_minutes = 0\n' >>"$work/scope.toml"
+"$bin" -c "$work/scope.toml" -S "$sock" --save "$save" >"$work/out16.txt" 2>"$work/err16.txt" &
+scoper=$!
+pids+=("$scoper")
+for _ in $(seq 100); do
+  curl -sf "http://127.0.0.1:$web_port/api/state" >/dev/null 2>&1 && break
+  sleep 0.1
+done
+[[ -d "$save/.git" ]] || fail "the engagement folder is not a git repository"
+[[ -z "$(find "$save/.git" -type f -perm /077)" ]] || fail "the history is readable by others"
+git -C "$save" check-ignore -q runs/001/events.jsonl || fail "the history keeps the runs' journals"
+git -C "$save" remote | grep -q . && fail "the history has a remote"
+printf '\nNo brute force, please.\n' >>"$work/engagement.md"
+sleep 4
+state=$(curl -s "http://127.0.0.1:$web_port/api/state")
+grep -q '"scope_review":{"state":""' <<<"$state" || fail "a small edit was taken for a change of scope"
+grep -q 'Engagement file reloaded.' <<<"$state" || fail "the small edit was not read"
+printf -- '- lantern.htb = 10.10.11.42\n- 10.10.11.50\n' >>"$work/engagement.md"
+for _ in $(seq 100); do
+  curl -s "http://127.0.0.1:$web_port/api/state" >"$work/state16.json"
+  grep -q '"scope_review":{"state":"proposed"' "$work/state16.json" && break
+  sleep 0.1
+done
+grep -q '"scope_review":{"state":"proposed","kind":"extend"' "$work/state16.json" || { cat "$work/err16.txt" >&2; fail "the change of scope was not proposed for a review"; }
+grep -q '"aliases":\[\["lantern.htb","10.10.11.42"\]\]' "$work/state16.json" || fail "the scope's names of one machine are not read"
+grep -q 'The scope changed: .*new in scope: 10.10.11.50' "$work/out16.txt" || fail "the change of scope was not printed"
+[[ "$(api /api/scope '{"review":"maybe"}')" == 400 ]] || fail "a bad answer to the change of scope was accepted"
+[[ "$(api /api/scope '{"review":true}')" == 202 ]] || fail "the review was refused"
+for _ in $(seq 200); do
+  grep -q '"kind":"review"' "$save/runs/001/events.jsonl" && grep -q 'catch-up reread everything recorded with the new scope' "$save/runs/001/events.jsonl" && break
+  sleep 0.1
+done
+grep -q 'review: tools offered' "$work/mock.log" || fail "the scope review was not offered tools"
+grep -q 'review: scope read' "$work/mock.log" || fail "the scope review did not get the scope as read"
+grep -q 'review: archive staged' "$work/mock.log" || fail "archive_note gave the model nothing"
+grep -q '"kind":"review","run":1,[^}]*"reason":"scope"' "$save/runs/001/events.jsonl" || fail "the scope review is not in the journal"
+grep -q '"id":3,[^}]*"target":"lantern.htb:21"' "$save/engagement.json" || fail "the review did not move F3 to the machine's name"
+grep -q '"id":1,[^}]*"target":"10.10.11.42:21"' "$save/engagement.json" || fail "the review moved a finding the human ruled on"
+grep -q '^archived_why: lantern-archive-3' "$brain/lessons/ftp-first.md" || fail "the note was not archived"
+ls "$brain"/journal/*-review-*.md >/dev/null 2>&1 || fail "no journal note for the scope review"
+grep -q 'lantern-replay-8' "$save/runs/001/events.jsonl" || fail "the review's call on rereading was not told"
+grep -q 'catch-up reread everything recorded with the new scope' "$save/runs/001/events.jsonl" || fail "the whole engagement was not reread"
+grep -q '"scope":{"inside":\["10.10.11.42","lantern.htb","10.10.11.50"\]' "$save/engagement.json" || fail "the reviewed scope was not kept"
+# The human archives a note, then restores it.
+[[ "$(api /api/brain/archive '{"id":"hosts/10.10.11.42","reason":"lantern-human-4"}')" == 202 ]] || fail "archiving refused"
+for _ in $(seq 50); do grep -q '^archived_why: lantern-human-4' "$brain/hosts/10.10.11.42.md" && break; sleep 0.1; done
+grep -q '^archived_why: lantern-human-4' "$brain/hosts/10.10.11.42.md" || fail "the human could not archive a note"
+[[ "$(api /api/brain/restore '{"id":"hosts/10.10.11.42"}')" == 202 ]] || fail "restoring refused"
+for _ in $(seq 50); do grep -q '^archived' "$brain/hosts/10.10.11.42.md" || break; sleep 0.1; done
+grep -q '^archived' "$brain/hosts/10.10.11.42.md" && fail "the human could not restore a note"
+kill -TERM "$scoper" 2>/dev/null || true
+wait "$scoper" || true
+git -C "$save" log --format=%s >"$work/history.txt"
+grep -q '^Before the scope review: lantern.htb = 10.10.11.42 are one machine; new in scope: 10.10.11.50' "$work/history.txt" || { cat "$work/history.txt" >&2; fail "no checkpoint before the scope review"; }
+grep -q '^After the scope review' "$work/history.txt" || fail "no checkpoint after the scope review"
+grep -q '^The catch-up reread the whole engagement with the new scope' "$work/history.txt" || fail "no checkpoint once the engagement was reread"
+git -C "$save" show --stat HEAD~1 >/dev/null 2>&1 || fail "the history has a single commit"
+git -C "$save" log --format=%an | sort -u | grep -qx Paraclet || fail "the history is not committed by Paraclet"
+[[ -z "$(git -C "$save" status --porcelain -- brain engagement.json)" ]] || fail "the last state is not committed"
+pass "change of scope: small edit ignored, change proposed, reviewed (findings moved, note archived), engagement reread; history in git; notes archived and restored by hand"
+
 # Earlier commands of every terminal, and full-screen programs: what less
 # showed is kept, though it leaves nothing in the scrollback.
 if command -v less >/dev/null 2>&1; then

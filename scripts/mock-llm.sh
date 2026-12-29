@@ -96,6 +96,22 @@ if [[ "$body" == *'recorded while nobody reviewed it'* ]]; then
   brain_reply '{\"summary\": \"Nothing new in this part.\", \"notes\": [], \"findings\": []}'
   exit 0
 fi
+# A scope review: with tools, it first archives a note and moves a finding
+# to the machine's new name, then answers with what it moved and its call
+# on rereading everything (one more move, refused: the human ruled on F1).
+if [[ "$body" == *'just changed the scope'* && "$body" == *'"tools":['* && "$body" != *'"role":"tool"'* ]]; then
+  echo "review: tools offered" >&2
+  calls='{"id":"r1","type":"function","function":{"name":"archive_note","arguments":"{\"path\":\"lessons/ftp-first\",\"reason\":\"lantern-archive-3: written for the old scope\"}"}}'
+  calls+=',{"id":"r2","type":"function","function":{"name":"update_finding","arguments":"{\"id\":\"F3\",\"target\":\"lantern.htb:21\",\"reason\":\"10.10.11.42 is lantern.htb\"}"}}'
+  reply "200 OK" "application/json" "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$calls]},\"finish_reason\":\"tool_calls\"}]}"
+  exit 0
+fi
+if [[ "$body" == *'just changed the scope'* ]]; then
+  [[ "$body" == *'will be archived when your pass ends'* ]] && echo "review: archive staged" >&2
+  [[ "$body" == *'One machine: lantern.htb = 10.10.11.42'* ]] && echo "review: scope read" >&2
+  brain_reply '{\"summary\": \"Moved the FTP findings to lantern.htb.\", \"retarget\": [{\"finding\": \"F1\", \"target\": \"lantern.htb:21\", \"reason\": \"must be refused\"}], \"replay\": true, \"replay_why\": \"lantern-replay-8: the scope grew\"}'
+  exit 0
+fi
 if [[ "$body" == *'your second brain'* ]]; then
   [[ "$body" == *'The session replayed'* ]] && echo "learn: session replayed" >&2
   brain_reply '{\"summary\": \"Mapped the FTP service on the target.\", \"notes\": [{\"path\": \"hosts/10.10.11.42\", \"title\": \"10.10.11.42\", \"kind\": \"host\", \"tags\": [\"ftp\"], \"body\": \"vsftpd 3.0.3 on 21, see [[F1]] and [[lessons/ftp-first]].\"}, {\"path\": \"lessons/ftp-first\", \"title\": \"Try FTP first\", \"kind\": \"lesson\", \"body\": \"Anonymous FTP is quick to check on [[hosts/10.10.11.42]].\"}, {\"path\": \"../../escape\", \"body\": \"stays inside\"}], \"findings\": [{\"title\": \"FTP banner leaks the hostname lantern-ftp\", \"severity\": \"low\", \"target\": \"10.10.11.42:21\", \"evidence\": \"220 lantern-ftp (vsFTPd)\"}]}'

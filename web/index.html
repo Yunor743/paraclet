@@ -15,6 +15,7 @@
 <div class="shell">
   <main class="main" id="main">
     <div class="health-banner" id="health-banner" role="alert" hidden></div>
+    <div class="scope-banner" id="scope-banner" role="status" hidden></div>
     <div class="tabbar">
       <nav class="tabs" aria-label="Views">
         <button type="button" class="tab" data-view="mission">Mission</button>
@@ -131,7 +132,9 @@
     <section class="view" id="view-engagement" hidden aria-labelledby="h-engagement">
       <h2 class="visually-hidden" id="h-engagement">Engagement</h2>
       <p class="muted" id="engagement-path"></p>
+      <div class="scope-read" id="scope-read" aria-label="The scope as Paraclet reads it"></div>
       <pre class="engagement" id="engagement-text"></pre>
+      <p class="muted small" id="history-line"></p>
     </section>
     <section class="view" id="view-logs" hidden aria-labelledby="h-logs">
       <h2 class="visually-hidden" id="h-logs">Logs</h2>

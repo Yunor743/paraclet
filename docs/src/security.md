@@ -110,13 +110,40 @@ hold redacted data only: commands and outputs are redacted before they are
 written. Files are mode 600; `engagement.json` and `run.json` are replaced
 through a temporary file and a rename, and the journals only grow, so a
 crash never leaves them half written. It is still audit data: don't commit
-it.
+it to a repository of yours.
+
+## The engagement folder's history
+
+`paraclet.save` is a **local** git repository of its own (`[save] git`,
+on by default), so every state of the findings and of the vault can be read
+back (`git -C paraclet.save log -p`) and restored by hand (stop Paraclet,
+`git checkout <commit> -- brain engagement.json`, start it again).
+
+- **Paraclet commits, never the model**, as `Paraclet <paraclet@localhost>`,
+  without your hooks or your signing key: when something new is known (a
+  finding, a verdict, a note, an answer, the scope), at most every
+  `commit_every_minutes`, and a checkpoint before and after a heavy change
+  (a scope review, a full reread), at the start and at the end.
+- **Private**: created with `--shared=0600` and no template, so what git
+  writes is mode 600 (folders 700), the commit message file included.
+- **The runs' journals stay out** (`.gitignore`): they only grow and hold
+  the raw session; the history keeps what Paraclet knows.
+- **No remote, never pushed.** Paraclet never adds one and never runs a
+  command that talks to a network.
+- `paraclet webview-only` writes nothing, so it never commits.
+
+What it holds was redacted before it reached the disk, like everything
+else. But a history keeps what a later change removes: an archived or
+rewritten note is still in the commits before it. If a secret ever slipped
+through, delete the folder's `.git` (the history goes, the engagement stays)
+or set `git = false`.
 
 ## The brain
 
 The vault in `paraclet.save/brain/` ([Brain and introspection](brain.md)) is
 written **only by the model**, through a block Paraclet checks: paths stay
-inside the vault, markdown only, nothing deleted. Its text is redacted and
+inside the vault, markdown only, nothing deleted (a wrong note is archived,
+with why, and you restore it). Its text is redacted and
 its files are mode 600. Learning and introspection send the engagement, the
 findings, your verdicts and notes, earlier recaps and the vault, redacted,
 and no terminal content beyond what analyses send (commands and exit codes,
