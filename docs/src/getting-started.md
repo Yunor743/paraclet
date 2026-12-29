@@ -84,6 +84,7 @@ Paraclet never watches its own pane (`$TMUX_PANE`).
 | `--journal FILE` | JSON Lines journal of analyses and findings. |
 | `--save DIR` | Engagement folder (default: `./paraclet.save`), saved as you go and resumed. |
 | `--no-save` | Neither save nor resume. |
+| `--no-intel` | No vulnerability lookups on securitycontext.com ([Skills](skills.md)). |
 | `--events` | Prints raw tmux notifications on standard error. |
 
 `state` and `prompt` take `--settle SECONDS` (1.5 by default).

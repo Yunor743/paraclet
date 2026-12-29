@@ -51,6 +51,20 @@ you press **think now** in the Introspection tab. They wait after a failed
 model call, and when the machine is loaded if you set `max_load` (useful
 with a local model). `mode = "off"` turns them off; the vault is still read.
 
+## Findings closed by the AI
+
+During introspection the model may close a finding **still awaiting your
+review** as a false positive, on its own, but only when the material proves
+it (a later output that contradicts it, a patched version, a negative
+check). The proof is mandatory and becomes the verdict comment; the finding
+is tagged **`autoclose by AI`** and shown under "closed by AI" in the
+Findings tab until you look at it.
+
+Rule it a true positive, or reopen it, and the tag becomes **`AI
+Misclassification`**: from then on the model no longer touches that finding,
+neither to close it, nor to raise its severity or update its evidence. A
+finding you already ruled on is never closed by the AI.
+
 ## In the web UI
 
 - **Brain**: a graph of the notes, the findings and the runs. Scroll to
@@ -58,7 +72,8 @@ with a local model). `mode = "off"` turns them off; the vault is still read.
   read it with its links and backlinks. `#brain:hosts/10.10.11.42` opens on
   a node.
 - **Introspection**: the brain's state, the think now button, and every
-  learning and introspection with its summary, the notes it wrote and the
-  hypotheses it found.
+  learning and introspection with its summary, the notes it wrote, the
+  hypotheses it found and the findings it closed; beside them, the
+  [vulnerability lookups](skills.md) and the skills in use.
 
 See [Configuration](configuration.md#brain) for every setting.

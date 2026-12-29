@@ -14,6 +14,9 @@ secrets before anything is sent to the model.
 It also keeps its own notes on the engagement, an Obsidian-style vault, and
 when you step away it rereads everything and proposes attack paths you may
 have missed. You rule each finding a true or false positive, and it listens.
+When it spots a software version, it looks up its CVEs on securitycontext.com
+(known exploited first), and the Mission tab maps targets, services and
+findings around one circle.
 
 ## Run it
 

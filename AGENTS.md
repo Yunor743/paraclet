@@ -41,9 +41,17 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    marks (`learn_mark`, `introspect_mark`) only count knowledge, never a
    counter a thought moves on, or learning and introspection set each other
    off.
-7. **No Blood TLS.** HTTP goes through curl: Blood's authors say its TLS stack
+7. **Lookups only send the product, its vendor and its version.** The intel
+   worker (`src/intel_net.blood`) never sends a host, an address or terminal
+   content to securitycontext.com; `paraclet.intel.clean_name` and
+   `clean_version` keep what goes out to plain names and versions.
+8. **The model never overrides the human.** It closes only findings
+   awaiting review, with a proof (`autoclose by AI`); once the human rules
+   otherwise (`AI Misclassification`, `Finding.ai_locked`), no analysis,
+   lookup or introspection changes that finding.
+9. **No Blood TLS.** HTTP goes through curl: Blood's authors say its TLS stack
    is unaudited.
-8. **Paraclet's own pane** (`$TMUX_PANE`) is never watched, otherwise its
+10. **Paraclet's own pane** (`$TMUX_PANE`) is never watched, otherwise its
    advice feeds back into new analyses.
 
 ## Commands
@@ -71,7 +79,7 @@ dependencies, the flake or `web/` change.
 - **Language**: English for everything a human reads (messages, output, web
   UI, documentation, comments, commit messages). Write it plainly and
   naturally, and don't use the em dash or en dash.
-- **`web/` or `config.example.toml` changed means `scripts/gen-assets.sh`**,
+- **`web/`, `skills/` or `config.example.toml` changed means `scripts/gen-assets.sh`**,
   then commit `src/web/assets.blood` and `src/template.blood` together with
   the source (`paraclet init` writes the embedded example).
 - **Blood dependencies changed means** `blood pkg lock` then

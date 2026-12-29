@@ -51,6 +51,8 @@ WARNING: 10.10.12.7 is out of scope.
 - [Getting started](getting-started.md): first run, choosing a model,
   commands.
 - [Brain and introspection](brain.md): Paraclet's notes, learning and hypotheses.
+- [Skills and vulnerability intel](skills.md): guides for the model, CVE
+  lookups with CISA KEV.
 - [Security and privacy](security.md): what is sent to the model, and what
   never is.
 

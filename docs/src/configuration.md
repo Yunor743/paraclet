@@ -163,3 +163,25 @@ See [Brain and introspection](brain.md).
 | `introspect_every_minutes` | `60.0` | Same for introspections. |
 | `max_load` | `0.0` | Skip while the 1-minute load per CPU is above this. `0`: never skip. |
 | `max_tokens` | `2500` | Longest answer for this work. |
+
+## `[skills]`
+
+See [Skills and vulnerability intel](skills.md).
+
+| Key | Default | Role |
+|---|---|---|
+| `enabled` | `true` | Give the skills to the model. |
+| `dir` | `""` | Your own skills (markdown files). Empty: `~/.config/paraclet/skills`. |
+| `disabled` | `[]` | Names of skills to leave out, built-in or not. |
+
+## `[intel]`
+
+Vulnerability lookups, see [Skills and vulnerability intel](skills.md).
+
+| Key | Default | Role |
+|---|---|---|
+| `enabled` | `true` | Look up the software versions the model spots. `--no-intel` turns it off. |
+| `base_url` | `https://api.securitycontext.com` | The API. |
+| `api_key_env` | `""` | **Name** of the variable holding an optional key (higher rate limits). |
+| `timeout_secs` | `20` | Longest wait for one request. |
+| `max_per_hour` | `60` | Most lookups an hour; the others wait. |

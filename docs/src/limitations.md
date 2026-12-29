@@ -42,6 +42,17 @@
   anyway, `max_load` holds them back on a busy machine.
 - The vault grows with the engagement and is only as good as the model.
 
+## Skills and lookups
+
+- A skill is advice in the prompt: a small model may ignore it.
+- A CVE matched on a version is **not a confirmed vulnerability**: banners
+  lie and distributions backport fixes. Paraclet says how to confirm, and a
+  range-only match is a hypothesis.
+- securitycontext.com is a third-party service: its data may lag or miss a
+  product under an unusual name (the closest names are shown to the model).
+- An AI close rests on the model's reading of the proof: the closes stay in
+  sight in the Findings tab until you look at them.
+
 ## Platforms
 
 - **x86_64-linux** only, x86-64-v3 CPU (Haswell, Zen or newer). Blood's arm64

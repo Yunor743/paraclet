@@ -43,13 +43,18 @@ src/
   llm/                  prompts, curl client, SSE, retries, worker
   findings.blood        answer format, findings, severities, verdicts, phases
   brain.blood           the vault: notes, links, safe paths, the model's block
+  skills.blood          skills: parsing, merging, the system prompt section
+  intel.blood           vulnerability lookups: cleaning, API answers, findings
+  intel_net.blood       the intel worker (curl GETs, rate limit)
   output.blood          terminal output
   web/server.blood      local HTTP server, routes, security
   web/assets.blood      embedded web/ (generated)
-  template.blood        embedded config.example.toml (generated)
+  template.blood        embedded config.example.toml and skills/ (generated)
   app/                  state, main loop, JSON snapshot
   app/save.blood        engagement folder: engagement.json, runs, journals
-  app/brain.blood       brain scheduler, learning, introspection
+  app/brain.blood       brain scheduler, learning, introspection, AI closes
+  app/intel.blood       lookups: queue, hourly limit, findings, intel.json
+skills/                 built-in skills (markdown)
 web/                    UI: HTML, CSS, JS, fonts, engraving
 tests/fixtures/         real tmux -C transcript, real SSE stream
 scripts/                e2e, fake model, generation, Blood receipts
@@ -81,8 +86,9 @@ $ paraclet -c <(printf '[llm]\nbase_url = "http://127.0.0.1:18080/v1"\nmodel = "
 ## The web UI
 
 Blood has no `include_bytes`: `scripts/gen-assets.sh` turns `web/` into
-base64 constants (`src/web/assets.blood`) and `config.example.toml` into
-`src/template.blood`. **Rerun it after changing them**; `nix flake check`
+base64 constants (`src/web/assets.blood`), and `config.example.toml` and
+`skills/` into `src/template.blood`. The Mission tab lives in
+`web/mission.js`, beside `web/app.js`. **Rerun it after changing them**; `nix flake check`
 and CI fail on a stale file. The JavaScript never inserts data with
 `innerHTML`: terminal output comes from the audited targets.
 

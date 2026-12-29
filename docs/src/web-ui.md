@@ -10,13 +10,16 @@ startup line gives the address.
   warnings in red), **I suggest** (the latest next steps), the **audit
   phase** as the model sees it, and **analyze now**.
 - **Views**:
-  - **Findings**: filter by severity and status; details, verdict and notes.
+  - **Mission**: the engagement on one circle (see [below](#mission)).
+  - **Findings**: filter by severity and status (to review, closed by AI,
+    confirmed, false positives); details, verdict and notes.
   - **Analyses**: every model call, newest first, the running one live.
   - **Brain**: notes, findings and runs as an Obsidian-like graph. Scroll to
     zoom, drag to pan or move a node, click to read. `/#brain:hosts/10.10.11.42`
     opens on a node. See [Brain and introspection](brain.md).
-  - **Introspection**: the brain's state, **think now**, and every learning
-    and introspection.
+  - **Introspection**: the brain's state, **think now**, every learning and
+    introspection, the [vulnerability lookups](skills.md) with their CVEs,
+    and the skills in use.
   - **Terminals**: each pane, its running command, its last commands with
     exit code and output, and the detection mode (`osc133` or `regex`).
   - **Timeline**: where your focus went, and for how long.
@@ -25,6 +28,35 @@ startup line gives the address.
 
 Each view has an address (`/#findings`, `/#brain`...); `a` asks for an
 analysis. Everything is built in, so it works offline.
+
+## Mission
+
+<figure class="gravure wide">
+  <img src="assets/mission.webp" alt="The Mission tab: the mission Lantern in the centre with its phase ring, the targets around it on a dark ring, each with strips for its services (21/ftp, 8080/http, 445/smb...) holding one dot per finding, coloured by severity; red lines cross the middle between linked findings. The panel on the right sums up the mission: scope, targets not explored yet, the most serious findings, what waits for a verdict.">
+  <figcaption>Grouped by target: the hosts of the scope, explored or not, their services, their findings.</figcaption>
+</figure>
+
+- **The centre** is the mission (the first heading of the engagement file)
+  with its phase ring, recon to report.
+- **The ring** holds the **targets**, the hosts of the scope included, so
+  those nobody looked at yet stand out, and out of scope ones are dashed
+  in red. Switch to **kind** to group by recon, network services, web,
+  vulnerabilities, credentials, Active Directory, privilege escalation,
+  lateral movement and objectives; an empty kind stays dimmed, which shows
+  what is left to cover.
+- **Strips** go outwards: the services of a target (`21/ftp`,
+  `8080/http`, accounts), or the sub-kinds of a kind.
+- **Dots** are findings, coloured by severity: hypotheses dashed, confirmed
+  ones ringed, known exploited CVEs haloed. False positives are hidden
+  unless you ask.
+- **Lines through the middle** join what belongs together: a hypothesis and
+  the findings it rests on, one CVE on two hosts, and, grouped by kind,
+  findings on the same target, which shows the chains.
+
+Click a sector to open it full circle, a strip or a dot to read it in the
+panel, the centre to come back; double click a dot to open the finding. With
+nothing selected, the panel sums up the mission: the most serious findings,
+what waits for your verdict, what the AI closed, the scope left untouched.
 
 ## Analyze now
 
@@ -40,6 +72,11 @@ brings them back), never printed again, and the model is told never to
 report them again. Each finding has its own markdown **notes**. The model
 reads verdicts and notes before every analysis.
 
+A finding the AI closed during an introspection is tagged **autoclose by
+AI**, shown with its proof under "closed by AI" until you rule on it. Rule
+it otherwise and it becomes **AI Misclassification**: the AI no longer
+touches it ([details](brain.md#findings-closed-by-the-ai)).
+
 Severities go from **hypothesis** (a lead the model imagined) to info, low,
 medium, high and critical. Set one from a finding's details and the model
 leaves it alone.
@@ -48,7 +85,7 @@ leaves it alone.
 
 | Method and path | Answer |
 |---|---|
-| `GET /api/state` | JSON snapshot: sessions, watched pane, findings, analyses, feed, terminals, timeline, engagement, runs, brain state, thoughts. |
+| `GET /api/state` | JSON snapshot: sessions, watched pane, findings, analyses, feed, terminals, timeline, engagement, runs, brain state, thoughts, lookups, skills. |
 | `GET /api/state?since=N` | `{"rev": N, "unchanged": true}` when nothing changed since revision `N`. |
 | `GET /api/brain` | The brain's notes, links resolved; `?since=N` works the same way. |
 | `POST /api/analyze` | Asks for an analysis. Requires `X-Paraclet: analyze`. Answers `202`. |

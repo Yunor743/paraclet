@@ -28,10 +28,11 @@
                       └──────────────────────────────────────────────────┘
 ```
 
-Four tasks run on their own threads: the **collector** (tmux control
+Five tasks run on their own threads: the **collector** (tmux control
 clients), the **analysis worker** (one model call at a time), the
 **background worker** (the brain's learning and introspection, so analyses
-never wait behind them) and the **web server**. The **main loop** gets their
+never wait behind them), the **intel worker** (vulnerability lookups on
+securitycontext.com, see [Skills](skills.md)) and the **web server**. The **main loop** gets their
 events through channels, holds the state and makes every decision; the web
 server only reads the JSON snapshot it prepares.
 
@@ -104,6 +105,9 @@ hash didn't change is skipped.
 | 6. Known findings, with your verdicts and notes | 8% |
 | 7. Earlier runs (only after a tmux restart) | 10% |
 | 8. The brain: vault index and the notes about what is on screen | 10% |
+| 9. Vulnerability intel: the lookups asked for and their CVEs | 8% |
+
+The system prompt also carries the [skills](skills.md).
 
 Shares are taken among the sections present; unused room goes to the watched
 terminal first, then the engagement, analyses, earlier runs, brain and other
@@ -121,7 +125,7 @@ NEXT STEPS:
 WARNING: <scope, risk, something missed>
 
 ```paraclet
-{"phase": "enum", "findings": [{"title": "...", "severity": "medium", "target": "10.10.11.42:21", "evidence": "...", "action": "..."}]}
+{"phase": "enum", "findings": [{"title": "...", "severity": "medium", "target": "10.10.11.42:21", "evidence": "...", "action": "..."}], "lookups": [{"product": "vsftpd", "version": "3.0.3"}]}
 ```
 ~~~~
 
@@ -132,6 +136,9 @@ run from `hypothesis` (a lead imagined by introspection) through `info`,
 `low`, `medium`, `high`, `critical`. Each finding carries your verdict (true
 or false positive, with a comment) and notes: a false positive is never
 reported again, and a severity you set is locked against the model.
+Introspection may close a finding awaiting review, with a proof, tagged
+`autoclose by AI`; overruled, it becomes `AI Misclassification` and the
+model no longer touches it ([Brain](brain.md#findings-closed-by-the-ai)).
 
 ## Talking to the model
 

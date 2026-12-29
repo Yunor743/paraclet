@@ -28,7 +28,8 @@ OSC 52 sequence (clipboard write) cannot drive your terminal.
 Only on a call: the system prompt, then the engagement, the watched pane's
 screen, recent commands and output, your recent path, a few lines from other
 panes, previous analyses, findings with your verdicts and notes, and the
-brain's notes ([details](how-it-works.md#building-the-context)).
+brain's notes and the answers to vulnerability lookups
+([details](how-it-works.md#building-the-context)).
 
 - `paraclet prompt` prints **exactly** that message, without sending it.
 - `--dry-run` prints it on every trigger, sending nothing.
@@ -109,6 +110,22 @@ its files are mode 600. Learning and introspection send the engagement, the
 findings, your verdicts and notes, earlier recaps and the vault, redacted,
 and no terminal content beyond what analyses send (commands and exit codes,
 no screens).
+
+## Vulnerability lookups
+
+When the model spots a software version, Paraclet asks securitycontext.com
+for its CVEs ([Skills](skills.md)). The request holds **the product, its
+vendor and the version, nothing else**: no host, no address, no terminal
+content (the end-to-end test checks it). The key, if you set one, goes
+through curl's standard input. `--no-intel` keeps every lookup on your side.
+
+## Findings closed by the AI
+
+During introspection the model may close a finding still awaiting your
+review as a false positive, only with a proof, which becomes the verdict
+comment, and tagged `autoclose by AI`. It never touches a finding you ruled
+on. Rule it otherwise and it becomes `AI Misclassification`: from then on no
+analysis, lookup or introspection changes it.
 
 ## Dependencies
 
