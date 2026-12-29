@@ -13,6 +13,10 @@ up **on its standard output** and **in a local web UI**
 It never types anything for you, and it can't: only read-only tmux commands
 are allowed, checked by the code.
 
+Paraclet is made for pentesters. Variants for other trades of security are
+planned: **forensic** (DFIR) and **OSINT**, on the same engine with their own
+prompts, skills and rules.
+
 ## In one minute
 
 <pre class="term" aria-label="A terminal: install, configure, then Paraclet watching and advising"><span class="t-prompt">$</span> <span class="t-cmd">nix run</span> <span class="t-arg">github:Yunor743/paraclet</span> <span class="t-flag">--</span> <span class="t-cmd">init</span> <span class="t-flag">-c</span> <span class="t-arg">paraclet.toml</span>

@@ -284,5 +284,6 @@ layout: end
 
 <div class="name">Paraclet</div>
 
+<p>Made for pentesters. Forensic and OSINT variants to come.</p>
 <p>github.com/Yunor743/paraclet</p>
 <p>yunor743.github.io/paraclet</p>
