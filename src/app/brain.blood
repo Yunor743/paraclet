@@ -39,6 +39,9 @@ pub struct Thought {
     asked: Vec<u64> = []
     /// What its tools staged, applied when it is done (never saved).
     staged: Vec<str> = []
+    /// The recorded session is reviewed up to this time once it succeeds
+    /// (0: it reviews nothing; see catchup.blood).
+    cover_ms: i64 = 0
     error: str = ""
 }
 
@@ -245,12 +248,12 @@ pub fn App.brain_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) need
     }
     let now = wall_ms()
     let asked = a.think_asked
-    if asked && a.opts.dry_run {
+    if asked && (a.opts.dry_run || a.opts.offline) {
         a.think_asked = false
-        a.push_log("Dry run: Paraclet does not think in the background.", false)
+        a.push_log(if a.opts.offline { "Offline: Paraclet records only, it thinks once it is back online." } else { "Dry run: Paraclet does not think in the background." }, false)
         return
     }
-    if a.opts.dry_run {
+    if a.opts.dry_run || a.opts.offline {
         return
     }
     if !a.cfg.brain.parallel && a.busy {
@@ -258,7 +261,14 @@ pub fn App.brain_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) need
     }
     if asked {
         a.think_asked = false
-        a.fire_thought("introspect", "asked", jobs)
+        let _ = a.fire_thought("introspect", "asked", jobs)
+        return
+    }
+    // The catch-up first: what was recorded and never reviewed, oldest
+    // first, once the model answers (after a failure, the usual pause).
+    let resting = a.last_error_ms > 0 && now - a.last_error_ms < 300_000
+    if !resting && a.catchup_due(now) && a.fire_thought("catchup", "behind", jobs) {
+        a.catchup_sent_ms.push(now)
         return
     }
     if a.cfg.brain.mode == "off" {
@@ -285,9 +295,9 @@ pub fn App.brain_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) need
     }
     let reason = a.cfg.brain.mode.clone()
     if learn_due {
-        a.fire_thought("learn", reason, jobs)
+        let _ = a.fire_thought("learn", reason, jobs)
     } else {
-        a.fire_thought("introspect", reason, jobs)
+        let _ = a.fire_thought("introspect", reason, jobs)
     }
 }
 
@@ -389,45 +399,75 @@ priv fn verdict_text(f: paraclet.findings.Finding) -> str {
     "awaiting the human's review"
 }
 
-/// Sends a learning or an introspection to the background worker.
-pub fn App.fire_thought(mut a: App, kind: str, reason: str, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Clock } {
-    let learn = kind == "learn"
-    let tools = a.toolbox(kind)
+/// Builds a learning, an introspection or a catch-up and makes it the
+/// running thought. `.None` when there is nothing to do (a catch-up with no
+/// backlog). The job goes to the background worker (`fire_thought`), or is
+/// run in place by `paraclet catchup`.
+pub fn App.start_thought(mut a: App, kind: str, reason: str) -> Option<paraclet.llm.Job> needs { std.sys.Clock, std.sys.Fs } {
+    let now = wall_ms()
+    let tools = a.toolbox(if kind == "introspect" { "introspect" } else { "learn" })
     // With the skill tool, the guides are loaded when needed: only their
     // names and situations go in the prompt.
     let skills = match tools {
         .Some(b) => if b.has("skill") { paraclet.skills.list_section(a.skills) } else { paraclet.skills.prompt_section(a.skills) },
         .None => paraclet.skills.prompt_section(a.skills),
     }
-    let system = if learn { paraclet.llm.LEARN_SYSTEM_PROMPT } else { "${paraclet.llm.INTROSPECT_SYSTEM_PROMPT}$skills" }
+    let system = if kind == "learn" { paraclet.llm.LEARN_SYSTEM_PROMPT } else if kind == "catchup" { paraclet.llm.CATCHUP_SYSTEM_PROMPT } else { "${paraclet.llm.INTROSPECT_SYSTEM_PROMPT}$skills" }
     if tools is .Some(b) {
         system.push(b.prompt_section())
     }
-    let message = if learn { a.learn_message() } else { a.introspect_message() }
+    // What this pass reviews of the recorded session, once it succeeds.
+    let cover: i64 = 0
+    let message = ""
+    if kind == "learn" {
+        let since = a.last_learn_ms
+        message = a.learn_message()
+        // Everything since the last learning was replayed, and nothing older
+        // waits: the session up to now is reviewed.
+        if a.cfg.brain.replay_chars > 0 && a.replay_complete && a.reviewed_ms >= since && a.reviewed_ms >= a.run.started_ms {
+            cover = now
+        }
+    } else if kind == "catchup" {
+        let chunk = a.catchup_chunk(a.catchup_until(now))
+        a.catchup_pending = chunk.pending + chunk.events
+        if chunk.events == 0 {
+            return .None
+        }
+        message = a.catchup_message(chunk)
+        cover = chunk.end_ms
+    } else {
+        message = a.introspect_message()
+    }
     let model = if a.cfg.brain.model.is_empty() { a.cfg.llm.model.clone() } else { a.cfg.brain.model.clone() }
     let id = a.next_id
     a.next_id += 1
-    let job = paraclet.llm.Job {
+    a.thought_job = id
+    if !a.cfg.brain.parallel {
+        a.busy = true
+    }
+    a.thoughts.push(Thought { id, kind: kind.clone(), run: a.run.id, at_ms: now, reason: reason.clone(), cover_ms: cover })
+    a.dirty = true
+    .Some(paraclet.llm.Job {
         id,
         call: a.call_for(model, [paraclet.llm.Msg.system(system), paraclet.llm.Msg.user(message)], false, a.cfg.brain.max_tokens),
         max_retries: a.cfg.llm.max_retries,
         retry_initial_ms: a.cfg.llm.retry_initial_ms,
         tools,
-    }
-    if jobs.send(job) is .Err(_) {
-        return
-    }
-    a.thought_job = id
-    if !a.cfg.brain.parallel {
-        a.busy = true
-    }
-    a.thoughts.push(Thought { id, kind: kind.clone(), run: a.run.id, at_ms: wall_ms(), reason: reason.clone() })
-    a.dirty = true
+    })
+}
+
+/// Sends a learning, an introspection or a catch-up to the background
+/// worker. Returns false when there was nothing to send.
+pub fn App.fire_thought(mut a: App, kind: str, reason: str, jobs: std.sync.Channel<paraclet.llm.Job>) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    let .Some(job) = a.start_thought(kind, reason) else { return false }
+    // Only fails while Paraclet stops.
+    let _ = jobs.send(job)
+    true
 }
 
 // --- what the model gets ---------------------------------------------------------------
 
-priv fn App.findings_text(mut a: App, evidence: bool) -> str {
+pub fn App.findings_text(mut a: App, evidence: bool) -> str {
     let out = ""
     for f in a.findings.findings.clone() {
         let target = if f.target.is_empty() { "" } else { " · ${f.target}" }
@@ -465,7 +505,7 @@ priv fn App.earlier_text(a: App) -> str {
     if out.is_empty() { "(none)\n" } else { out }
 }
 
-priv fn App.vault_text(a: App, budget: u64, haystack: str) -> str {
+pub fn App.vault_text(a: App, budget: u64, haystack: str) -> str {
     if a.brain.is_empty() {
         return "(your vault is empty: start it)\n"
     }
@@ -543,6 +583,7 @@ pub fn App.learn_message(mut a: App) -> str {
 /// ("" when that is 0: the learning then gets the command lines only).
 pub fn App.replay_text(mut a: App, since: i64) -> str {
     let budget = a.cfg.brain.replay_chars
+    a.replay_complete = budget > 0
     if budget == 0 {
         return ""
     }
@@ -550,6 +591,12 @@ pub fn App.replay_text(mut a: App, since: i64) -> str {
     for e in a.timeline.since(since) {
         if e.started_ms > since {
             events.push((e.started_ms, "- ${date_time(e.started_ms, a.tz_offset)} focus on ${e.pane_id} ${a.redactor.redact(e.label())}, `${a.redactor.redact(e.command)}` in `${a.redactor.redact(e.path)}`\n"))
+        }
+    }
+    // A pane that kept only its last commands may have dropped some since.
+    for p in a.panes {
+        if p.commands.len() >= a.cfg.state.max_commands && !p.commands.is_empty() && p.commands[0].ended_ms > since {
+            a.replay_complete = false
         }
     }
     for p in a.panes.clone() {
@@ -590,6 +637,9 @@ pub fn App.replay_text(mut a: App, since: i64) -> str {
         }
         kept.push(events[i].1.clone())
         used += n
+    }
+    if kept.len() < events.len() {
+        a.replay_complete = false
     }
     let out = if kept.len() < events.len() { "(${events.len() - kept.len()} earlier event(s) left out)\n" } else { "" }
     let j = kept.len()
@@ -658,7 +708,7 @@ priv fn App.hypothesis_finding(mut a: App, h: paraclet.brain.Hypothesis, thought
 /// A finding a learning caught while rereading the session: recorded like
 /// one from an analysis, unless the pentester ruled it a false positive or
 /// it was already known. Returns its id when new.
-priv fn App.caught_finding(mut a: App, r: paraclet.findings.Reported, thought: u64, now_ms: i64) -> Option<u64> needs { std.sys.Fs, std.sys.Stdio } {
+priv fn App.caught_finding(mut a: App, r: paraclet.findings.Reported, thought: u64, now_ms: i64, label: str) -> Option<u64> needs { std.sys.Fs, std.sys.Stdio } {
     let masked = paraclet.findings.Reported { title: a.redactor.mask_known(r.title), severity: r.severity, target: a.redactor.mask_known(r.target), evidence: a.redactor.mask_known(a.redactor.redact(r.evidence)), action: a.redactor.mask_known(r.action) }
     if a.findings.dismissed(masked) || a.findings.severity_of(masked) is .Some(_) {
         return .None
@@ -669,7 +719,7 @@ priv fn App.caught_finding(mut a: App, r: paraclet.findings.Reported, thought: u
     }
     for f in mut a.findings.findings {
         if f.id == fid {
-            f.label = "learning"
+            f.label = label.clone()
             f.run = a.run.id
         }
     }
@@ -739,9 +789,9 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
                     }
                 }
             }
-            if t.kind == "learn" {
+            if t.kind == "learn" || t.kind == "catchup" {
                 for r in thinking.findings {
-                    if a.caught_finding(r, id, now) is .Some(fid) {
+                    if a.caught_finding(r, id, now, if t.kind == "catchup" { "catch-up" } else { "learning" }) is .Some(fid) {
                         t.caught.push(fid)
                     }
                 }
@@ -769,13 +819,21 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
             t.status = "nothing"
         },
     }
-    // Done or not, it counts: the next one waits for its interval.
-    if t.kind == "learn" {
-        a.last_learn_ms = now
-        a.learned_mark = a.learn_mark()
-    } else {
-        a.last_introspect_ms = now
-        a.introspected_mark = a.introspect_mark()
+    // A call that failed counts for nothing: the pass comes back once the
+    // model answers again, and what it was to review is still waiting.
+    let failed = o is .Failed { .. }
+    if !failed {
+        if t.kind == "learn" {
+            a.last_learn_ms = now
+            a.learned_mark = a.learn_mark()
+        } else if t.kind == "introspect" {
+            a.last_introspect_ms = now
+            a.introspected_mark = a.introspect_mark()
+        }
+        // The model answered: what the pass was given is reviewed.
+        if t.cover_ms > a.reviewed_ms {
+            a.reviewed_ms = t.cover_ms
+        }
     }
     a.write_journal_note(t, now)
     a.thoughts[idx] = t.clone()

@@ -71,6 +71,8 @@ pub enum Mode {
     Attach
     State
     Prompt
+    /// `paraclet catchup`: the engagement folder only, no tmux.
+    Catchup
 }
 
 /// Launch options (command line).
@@ -93,6 +95,8 @@ pub struct Options {
     intel_key: str = ""
     /// Optional key of the web search provider (from [tools] search_api_key_env).
     search_key: str = ""
+    /// Record only: no model call, nothing leaves (--offline, [llm] offline).
+    offline: bool = false
 }
 
 /// `HH:MM:SS` for a wall clock time (ms), with the local UTC offset (s).

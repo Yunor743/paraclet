@@ -41,6 +41,19 @@ pub struct AttachOpts {
     no_save: bool,
     @cli.Command(help: "No vulnerability lookups on securitycontext.com")
     no_intel: bool,
+    @cli.Command(help: "Record only: no call to the model, nothing leaves the machine (the catch-up reviews it later)")
+    offline: bool,
+}
+
+/// Options for `catchup`.
+@derive(cli.Command)
+pub struct CatchupOpts {
+    @cli.Command(help: "Engagement folder to review (default: ./paraclet.save)", value_name: "DIR")
+    save: Option<str>,
+    @cli.Command(help: "Review everything recorded, from the very start")
+    from_start: bool,
+    @cli.Command(help: "Stop after this many passes (default: when nothing is left)", value_name: "N")
+    max: Option<u64>,
 }
 
 /// How long to watch before `state` and `prompt` print.
@@ -69,6 +82,8 @@ pub enum Cmd {
     State { common: Common, wait: SettleOpts }
     /// Print the message that would be sent to the model for the watched pane, without calling it.
     Prompt { common: Common, wait: SettleOpts }
+    /// Review what was recorded and never reviewed (the model was down or offline), without tmux.
+    Catchup { common: Common, opts: CatchupOpts }
     /// Check the config, tmux, curl and access to the model.
     Check { common: Common }
     /// Write a config file with every key, its default and a comment.
@@ -263,6 +278,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         .State { common, .. } => common.clone(),
         .Prompt { common, .. } => common.clone(),
         .Check { common } => common.clone(),
+        .Catchup { common, .. } => common.clone(),
         // `init` writes the config: it must not need one to start.
         .Init { opts } => return init(opts),
     }
@@ -284,6 +300,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     match cmd {
         .Attach { run, .. } => {
             opts.dry_run = run.dry_run
+            opts.offline = run.offline || cfg.llm.offline
             opts.web = !run.no_web && cfg.web.enabled
             opts.events = run.events
             if run.no_intel {
@@ -310,6 +327,22 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
             opts.mode = paraclet.app.Mode.Prompt
             opts.settle_ms = (std.num.max(wait.settle, 0.0) * 1000.0).to_u64()
         },
+        .Catchup { opts: c, .. } => {
+            opts.mode = paraclet.app.Mode.Catchup
+            opts.save = paraclet.config.expand_path(c.save.clone() ?? "paraclet.save", "", home_dir())
+            if cfg.llm.offline {
+                std.sys.Stdio.eprintln("paraclet: [llm] offline is on: turn it off to catch up")
+                return 1
+            }
+            let key = api_key(cfg)
+            if !cfg.intel.api_key_env.is_empty() {
+                opts.intel_key = (std.sys.Env.var(cfg.intel.api_key_env) ?? "").trim()
+            }
+            if !cfg.tools.search_api_key_env.is_empty() {
+                opts.search_key = (std.sys.Env.var(cfg.tools.search_api_key_env) ?? "").trim()
+            }
+            return paraclet.app.catchup(cfg, opts, key, c.from_start, c.max ?? 0)
+        },
         .Check { .. } => {},
         .Init { .. } => {},
     }
@@ -317,7 +350,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         std.sys.Stdio.eprintln("paraclet: invalid web port: ${cfg.web.port}")
         return 1
     }
-    let key = if opts.mode == paraclet.app.Mode.Attach && !opts.dry_run { api_key(cfg) } else { "" }
+    let key = if opts.mode == paraclet.app.Mode.Attach && !opts.dry_run && !opts.offline { api_key(cfg) } else { "" }
     if !cfg.intel.api_key_env.is_empty() {
         opts.intel_key = (std.sys.Env.var(cfg.intel.api_key_env) ?? "").trim()
     }

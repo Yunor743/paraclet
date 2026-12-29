@@ -181,3 +181,10 @@ brain block, with the same checks. A pass that fails applies none of them.
 Past `[tools] context_chars` characters of results, the oldest ones are
 replaced with a short line, so a long pass keeps fitting in the model's
 context.
+
+Recording never waits for the model: commands, views and focus changes go to
+the run's journal as they happen. `engagement.json` keeps how far the
+session was reviewed; a learning that replayed everything since the last
+one moves it, and the catch-up rereads the journals past it, oldest first,
+when the model answers again (see [Brain](brain.md#the-catch-up)). A model
+call that fails moves nothing forward.

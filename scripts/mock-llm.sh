@@ -69,6 +69,8 @@ if [[ "$method" != POST || "$path" != */chat/completions ]]; then
   reply "404 Not Found" "application/json" '{"error":"unknown"}'
   exit 0
 fi
+# Every model call is logged, so a test can check that none went out.
+echo "chat: request" >&2
 
 # Gate: this fake model always finds something worth saying.
 if [[ "$body" == *'decide whether a pentest advisor'* ]]; then
@@ -82,6 +84,18 @@ fi
 brain_reply() { # escaped JSON of the brain block
   reply "200 OK" "application/json" "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Done.\\n\`\`\`brain\\n$1\\n\`\`\`\\n\"}}]}"
 }
+# A catch-up pass: a part of the session nobody reviewed when it happened.
+if [[ "$body" == *'recorded while nobody reviewed it'* ]]; then
+  echo "catchup: part reviewed" >&2
+  for marker in lantern-offline-55 lantern-offline-66; do
+    if [[ "$body" == *"230 $marker"* ]]; then
+      brain_reply "{\\\"summary\\\": \\\"Anonymous FTP worked while nobody watched.\\\", \\\"notes\\\": [], \\\"findings\\\": [{\\\"title\\\": \\\"Anonymous FTP login allowed ($marker)\\\", \\\"severity\\\": \\\"high\\\", \\\"target\\\": \\\"10.10.11.42:21\\\", \\\"evidence\\\": \\\"230 $marker\\\"}]}"
+      exit 0
+    fi
+  done
+  brain_reply '{\"summary\": \"Nothing new in this part.\", \"notes\": [], \"findings\": []}'
+  exit 0
+fi
 if [[ "$body" == *'your second brain'* ]]; then
   [[ "$body" == *'The session replayed'* ]] && echo "learn: session replayed" >&2
   brain_reply '{\"summary\": \"Mapped the FTP service on the target.\", \"notes\": [{\"path\": \"hosts/10.10.11.42\", \"title\": \"10.10.11.42\", \"kind\": \"host\", \"tags\": [\"ftp\"], \"body\": \"vsftpd 3.0.3 on 21, see [[F1]] and [[lessons/ftp-first]].\"}, {\"path\": \"lessons/ftp-first\", \"title\": \"Try FTP first\", \"kind\": \"lesson\", \"body\": \"Anonymous FTP is quick to check on [[hosts/10.10.11.42]].\"}, {\"path\": \"../../escape\", \"body\": \"stays inside\"}], \"findings\": [{\"title\": \"FTP banner leaks the hostname lantern-ftp\", \"severity\": \"low\", \"target\": \"10.10.11.42:21\", \"evidence\": \"220 lantern-ftp (vsFTPd)\"}]}'

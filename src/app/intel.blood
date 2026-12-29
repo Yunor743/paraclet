@@ -7,7 +7,7 @@ namespace paraclet.app
 
 /// Lookups are on: enabled, and not a dry run.
 pub fn App.intel_on(a: App) -> bool {
-    a.cfg.intel.enabled && !a.opts.dry_run && a.opts.mode == Mode.Attach
+    a.cfg.intel.enabled && !a.opts.dry_run && !a.opts.offline && a.opts.mode == Mode.Attach
 }
 
 /// A lookup older than this is asked again when the model wants it: the

@@ -23,7 +23,7 @@ pub fn needs_detail(an: Analysis, now_ms: i64) -> bool {
 /// Sends the newest advice still waiting for its detailed version, when the
 /// background worker is free (learning and introspection come first).
 pub fn App.detail_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Clock } {
-    if !a.cfg.llm.details || a.opts.dry_run || a.detail_job != 0 || a.thought_job != 0 {
+    if !a.cfg.llm.details || a.opts.dry_run || a.opts.offline || a.detail_job != 0 || a.thought_job != 0 {
         return
     }
     if !a.cfg.brain.parallel && a.busy {

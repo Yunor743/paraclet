@@ -81,6 +81,21 @@ pub struct App {
     /// Shells nested on the alternate screen, and the next capture (see nested.blood).
     nested: Vec<NestedPane> = []
     nested_next_ms: i64 = 0
+    /// The catch-up (see catchup.blood): everything recorded up to
+    /// reviewed_ms was reviewed; the latest event recorded; when the passes
+    /// were sent in the last hour; the next look for a backlog.
+    reviewed_ms: i64 = -1
+    last_event_ms: i64 = 0
+    catchup_sent_ms: Vec<i64> = []
+    catchup_next_ms: i64 = 0
+    catchup_pending: u64 = 0
+    /// The model stopped answering at this time (0: it answers), why, and
+    /// when the human was last told.
+    model_down_ms: i64 = 0
+    model_error: str = ""
+    model_warned_ms: i64 = 0
+    /// The replay given to the last learning held everything since then.
+    replay_complete: bool = false
 }
 
 /// Monotonic clock in milliseconds.
@@ -376,6 +391,7 @@ pub fn App.poll_focus(mut a: App) needs { std.sys.Process, std.sys.Clock, std.sy
                     stay.command = a.redactor.redact(e.command)
                     stay.path = a.redactor.redact(e.path)
                     a.record(focus_event(stay))
+                    a.last_event_ms = std.num.max(a.last_event_ms, stay.started_ms)
                 }
             }
             a.engine.on_focus(clients[i].pane_id, now)
@@ -991,6 +1007,7 @@ pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys
 /// and written to the run's journal, redacted.
 pub fn App.keep_command(mut a: App, idx: u64, c: CmdRecord) {
     a.panes[idx].commands.push(c.clone())
+    a.last_event_ms = std.num.max(a.last_event_ms, std.num.max(c.ended_ms, c.started_ms))
     // The journal gets the command redacted: it must never hold a secret.
     let rec = c.clone()
     rec.cmd = a.redactor.redact(rec.cmd)

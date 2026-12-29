@@ -148,6 +148,66 @@ instead.
 Each call shows up under its pass in the Introspection tab ("4 tool
 calls"), refusals included, and stays in the run's journal.
 
+## The catch-up
+
+Everything Paraclet sees is recorded in the engagement folder, whether the
+model answers or not: every command with its output, what vim or less
+showed, where your focus went. So a model that was down, misconfigured
+(wrong provider, a missing key), overloaded, or a session run `--offline`
+loses nothing: the catch-up rereads what nobody reviewed and catches the
+findings that were missed.
+
+**How it knows what was reviewed.** `engagement.json` keeps a cursor: the
+session up to that time was reviewed. A learning moves it when its replay
+held everything since the last one. When it did not (the model failed, you
+were offline, or the session was too busy for `replay_chars`), the cursor
+stays, and the journals keep the rest. A pass that fails counts for
+nothing: it comes back once the model answers, and its part still waits.
+
+**How it rereads.** A catch-up pass takes the next part of the journals
+after the cursor, oldest first, at most `[catchup] chunk_chars` characters,
+every command with the start and the end of its output
+(`output_lines`). The model rereads it as if it had stood behind you: it
+reports each finding the part shows, with the line that proves it (labelled
+"catch-up" in the Findings tab), writes its notes and adds the small leads
+to `leads.md`. Then the cursor moves past that part. The advice you would
+have read live is not written again: three days later it is of no use.
+
+**When.** On its own, on the background worker, as soon as the model
+answers and there is something older than `lag_minutes` (the last hour is
+left to the learning), at most `max_per_hour` passes an hour, before the
+learning and the introspection. The Introspection tab shows where it is
+("catch-up: reviewed up to Tue 14:02, 230 event(s) left").
+
+Or by hand, without tmux and from any machine that has the folder:
+
+```console
+$ paraclet catchup --save paraclet.save
+paraclet: catch-up pass 1, from 2026-12-21 09:12 (1840 event(s) left)
+...
+paraclet: catch-up: 52 pass(es), 6 new finding(s), reviewed up to 2026-12-28 18:40
+```
+
+It stops when nothing is left, or after `--max N` passes. `--from-start`
+rereads everything ever recorded. If the model fails, it stops and says so:
+nothing is lost, run it again later.
+
+**On site, without the model.** `paraclet --offline` (or `[llm] offline =
+true`) records everything and calls nothing: no model, no lookup, no web
+tool, nothing leaves the machine, even if a network shows up. The web UI and
+the standard output say so. Back with a model, start Paraclet normally, or
+run `paraclet catchup`.
+
+**When the model stops answering.** After ten minutes of failed calls, the
+standard output warns you (then every hour), and a banner at the top of the
+web UI says since when and why. It goes away on its own when the model
+answers again, and the catch-up starts.
+
+A week of work is a few thousand commands: hundreds of passes, which take
+time and tokens. A command's output is recorded up to `[state]
+command_output_lines` lines (200): raise it before an engagement if you
+want the catch-up to see longer outputs.
+
 ## Findings closed by the AI
 
 During introspection the model may close a finding **still awaiting your

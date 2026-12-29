@@ -35,6 +35,9 @@ brain's notes and the answers to vulnerability lookups
 - `paraclet prompt` prints **exactly** that message, without sending it.
 - `--dry-run` prints it on every trigger, sending nothing.
 - `--journal` keeps a redacted copy next to each answer.
+- `--offline` (or `[llm] offline`) sends nothing at all: no model call, no
+  lookup, no web tool, even when a network shows up. Everything is recorded,
+  and `paraclet catchup` reviews it once you are allowed to send it.
 
 With a local model (Ollama, llama.cpp, vLLM), nothing leaves your machine.
 

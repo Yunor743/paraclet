@@ -78,3 +78,10 @@ test "the nested mode is off by default and can be turned on" {
     assert cfg.nested.enabled && cfg.nested.programs.len() == 2 && cfg.nested.settle_secs == 2.5 && cfg.nested.status_lines == 0
     assert (try parse("[nested]\nnope = 1\n", "", "/home/me")) is .Err(_)
 }
+
+test "offline and the catch-up in the config" {
+    let d = parse("", "", "/home/me")?
+    assert !d.llm.offline && d.catchup.enabled && d.catchup.lag_minutes == 60.0 && d.catchup.chunk_chars == 16000
+    let cfg = parse("[llm]\noffline = true\n[catchup]\nlag_minutes = 0\nchunk_chars = 4000\nmax_per_hour = 5\n", "", "/home/me")?
+    assert cfg.llm.offline && cfg.catchup.lag_minutes == 0.0 && cfg.catchup.chunk_chars == 4000 && cfg.catchup.max_per_hour == 5
+}

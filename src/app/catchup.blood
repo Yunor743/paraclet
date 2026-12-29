@@ -1,0 +1,299 @@
+/// The catch-up: what the model did not review when it happened is reread
+/// later, from the runs' journals.
+///
+/// Everything recorded up to `reviewed_ms` (kept in engagement.json) was
+/// reviewed. A learning moves it forward when its replay held everything
+/// since the last one; when it did not (the model was down, misconfigured,
+/// offline, or the session was too busy for the replay), the journals keep
+/// the rest. A catch-up pass takes the next part of them, oldest first, at
+/// most `[catchup] chunk_chars`, leaving the last `lag_minutes` to the
+/// learning; the model rereads it like a learning would and reports what it
+/// missed. The cursor only moves when the model answered: a failed pass
+/// leaves the part for the next one. `paraclet catchup` does the same
+/// without tmux, until nothing is left.
+namespace paraclet.app
+
+/// The next part of the recorded session to review.
+pub struct CatchupChunk {
+    text: str = ""
+    from_ms: i64 = 0
+    /// Time of its last event: the cursor goes there once it is reviewed.
+    end_ms: i64 = 0
+    /// Events in it, and events still waiting after it.
+    events: u64 = 0
+    pending: u64 = 0
+}
+
+priv fn ev_text(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn ev_i64(v: std.json.Value, key: str) -> i64 {
+    match v.get_view(key) {
+        .Some(x) => x.as_i64() ?? 0,
+        .None => 0,
+    }
+}
+
+/// One journal line as the catch-up shows it: (its time, its text), or
+/// `.None` for what it does not reread (analyses, logs).
+pub fn catchup_event(line: str, run: u64, tz_offset: i64, output_lines: u64) -> Option<(i64, str)> {
+    let v = std.json.Value.parse(line) catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let kind = ev_text(v, "type")
+    if kind == "command" {
+        let at = std.num.max(ev_i64(v, "ended_ms"), ev_i64(v, "started_ms"))
+        let code = match v.get_view("exit") {
+            .Some(x) => if x.as_i64() is .Some(e) { "exit $e" } else { "exit ?" },
+            .None => "exit ?",
+        }
+        let item = "- ${date_time(at, tz_offset)} run $run ${ev_text(v, "label")} `${ev_text(v, "path")}`: `${paraclet.util.clip(ev_text(v, "cmd").replace("`", "'"), 300)}` ($code)\n"
+        let out = replay_excerpt(ev_text(v, "output"), std.num.max(output_lines / 2, 1))
+        if !out.is_empty() {
+            item.push("```\n$out\n```\n")
+        }
+        return .Some((at, item))
+    }
+    if kind == "focus" {
+        let at = ev_i64(v, "started_ms")
+        return .Some((at, "- ${date_time(at, tz_offset)} focus on ${ev_text(v, "session_name")}:${ev_i64(v, "window_index")} ${ev_text(v, "window_name")}, `${ev_text(v, "command")}` in `${ev_text(v, "path")}`\n"))
+    }
+    if kind == "screen" {
+        let at = ev_i64(v, "at_ms")
+        return .Some((at, "- ${date_time(ev_i64(v, "started_ms"), tz_offset)} `${ev_text(v, "program")}` full screen in ${ev_text(v, "label")} `${ev_text(v, "path")}`, last seen:\n```\n${replay_excerpt(ev_text(v, "text"), 20)}\n```\n"))
+    }
+    .None
+}
+
+/// The part of the journals after `from_ms` and up to `until_ms`, oldest
+/// first, within `budget` characters (at least one event; never splitting
+/// events of the same millisecond).
+pub fn catchup_chunk(save: str, from_ms: i64, until_ms: i64, budget: u64, tz_offset: i64, output_lines: u64) -> CatchupChunk needs { std.sys.Fs } {
+    let all: Vec<(i64, str)> = []
+    for e in std.sys.Fs.list("$save/runs") ?? [] {
+        if e.kind != std.sys.FileKind.Dir {
+            continue
+        }
+        let run = std.num.parse_u64(e.name) ?? 0
+        let text = std.sys.Fs.read_text("$save/runs/${e.name}/events.jsonl") ?? ""
+        for line in text.lines() {
+            // Cheap test first: only these types are reread.
+            if !line.contains("\"type\":\"command\"") && !line.contains("\"type\":\"focus\"") && !line.contains("\"type\":\"screen\"") {
+                continue
+            }
+            if catchup_event(line, run, tz_offset, output_lines) is .Some(ev) {
+                if ev.0 > from_ms && ev.0 <= until_ms {
+                    all.push(ev)
+                }
+            }
+        }
+    }
+    let c = CatchupChunk { from_ms }
+    if all.is_empty() {
+        return c
+    }
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    let used: u64 = 0
+    for i in 0..all.len() {
+        let n = all[i].1.char_count()
+        let same = c.events > 0 && all[i].0 == c.end_ms
+        if c.events > 0 && used + n > budget && !same {
+            c.pending = all.len() - i
+            break
+        }
+        c.text.push(all[i].1)
+        c.end_ms = all[i].0
+        c.events += 1
+        used += n
+    }
+    c
+}
+
+/// Up to when a catch-up rereads: the last `lag_minutes` are left to the
+/// learning, except for `paraclet catchup`, which takes everything.
+pub fn App.catchup_until(a: App, now_ms: i64) -> i64 {
+    if a.opts.mode == Mode.Catchup {
+        return now_ms
+    }
+    now_ms - (a.cfg.catchup.lag_minutes * 60_000.0).to_i64()
+}
+
+pub fn App.catchup_chunk(a: App, until_ms: i64) -> CatchupChunk needs { std.sys.Fs } {
+    catchup_chunk(a.opts.save, a.reviewed_ms, until_ms, std.num.max(a.cfg.catchup.chunk_chars, 2000), a.tz_offset, a.cfg.catchup.output_lines)
+}
+
+/// Is there something recorded and not reviewed, old enough for a pass?
+/// Cheap: the files are only read when a pass is built.
+pub fn App.catchup_due(mut a: App, now_ms: i64) -> bool {
+    if !a.cfg.catchup.enabled || a.opts.offline || a.opts.dry_run || a.opts.save.is_empty() {
+        return false
+    }
+    if now_ms < a.catchup_next_ms || a.last_event_ms <= a.reviewed_ms || a.reviewed_ms >= a.catchup_until(now_ms) {
+        return false
+    }
+    let recent: Vec<i64> = []
+    for t in a.catchup_sent_ms {
+        if now_ms - t < 3_600_000 {
+            recent.push(t)
+        }
+    }
+    a.catchup_sent_ms = recent
+    if a.catchup_sent_ms.len() >= a.cfg.catchup.max_per_hour {
+        return false
+    }
+    // Looked again in a minute when the part turns out empty.
+    a.catchup_next_ms = now_ms + 60_000
+    true
+}
+
+/// What a catch-up pass gets: the vault, the known findings, and the part.
+pub fn App.catchup_message(mut a: App, c: CatchupChunk) -> str {
+    let span = "${date_time(c.from_ms, a.tz_offset)} to ${date_time(c.end_ms, a.tz_offset)}"
+    let left = if c.pending > 0 { "${c.pending} more event(s) come in later passes" } else { "the last part" }
+    let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\n# Your vault\n${a.vault_text(16000, c.text.lower())}\n# Findings already known, with the human's verdicts\n${a.findings_text(false)}\n# Your questions to the human\n${a.questions_text()}\n# The recorded session, from $span (${c.events} event(s); $left)\n${c.text}"
+    paraclet.context.truncate_chars(text, 60000)
+}
+
+/// How long the model has been failing before the human is told, and how
+/// often after that.
+pub const DOWN_WARN_MS: i64 = 600_000
+pub const DOWN_REPEAT_MS: i64 = 3_600_000
+
+/// Every outcome of a model call says whether the model answers.
+pub fn App.health(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock, std.sys.Stdio } {
+    let now = wall_ms()
+    match o {
+        .Done { .. } => a.model_ok(now),
+        .Skipped { .. } => a.model_ok(now),
+        .Failed { error, .. } => {
+            if a.model_down_ms == 0 {
+                a.model_down_ms = now
+                a.model_warned_ms = 0
+            }
+            a.model_error = paraclet.util.clip(error, 300)
+            a.dirty = true
+            if now - a.model_down_ms >= DOWN_WARN_MS && now - a.model_warned_ms >= DOWN_REPEAT_MS {
+                a.model_warned_ms = now
+                let line = "the model has not answered for ${paraclet.context.fmt_secs(((now - a.model_down_ms) / 1000).to_u64())} (${a.model_error}). Everything is recorded: the catch-up reviews it once the model answers again."
+                std.sys.Stdio.eprintln("paraclet: warning: $line")
+                a.push_log("Warning: $line", true)
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn App.model_ok(mut a: App, now_ms: i64) needs { std.sys.Clock } {
+    if a.model_down_ms == 0 {
+        return
+    }
+    let gone = paraclet.context.fmt_secs(((now_ms - a.model_down_ms) / 1000).to_u64())
+    a.push_log("The model answers again, after $gone without it: the catch-up reviews what was recorded meanwhile.", false)
+    a.model_down_ms = 0
+    a.model_error = ""
+    a.dirty = true
+}
+
+/// `paraclet catchup`: the engagement folder only, no tmux. Every part not
+/// reviewed yet goes to the model, oldest first, until none is left (or
+/// `max` passes). Returns the exit code: 1 when the model failed (the
+/// cursor stays where it was: run it again later).
+pub fn catchup(cfg: paraclet.config.Config, opts: Options, api_key: str, from_start: bool, max: u64) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    if opts.save.is_empty() || !(std.sys.Fs.exists("${opts.save}/runs") ?? false) {
+        std.sys.Stdio.eprintln("paraclet: nothing recorded in ${opts.save} (give the engagement folder with --save)")
+        return 1
+    }
+    let redactor = paraclet.redact.Redactor.new(cfg.redact, cfg.redact.enabled && !opts.no_redact) catch {
+        paraclet.redact.BadPattern { name, why } => {
+            std.sys.Stdio.eprintln("paraclet: redaction pattern \"$name\" rejected: $why")
+            return 1
+        },
+    }
+    let engine = paraclet.trigger.Engine.new(cfg.trigger) catch {
+        paraclet.trigger.BadPattern { pattern, why } => {
+            std.sys.Stdio.eprintln("paraclet: notable pattern \"$pattern\" rejected: $why")
+            return 1
+        },
+    }
+    let a = App {
+        cfg: cfg.clone(),
+        opts: opts.clone(),
+        tmux: paraclet.tmux.Tmux.new(cfg.tmux.socket_name, cfg.tmux.socket_path),
+        redactor,
+        engine,
+        prompt_re: .None,
+        system_prompt: "",
+        api_key: api_key.clone(),
+        printer: paraclet.output.Printer.new(opts.color),
+        timeline: paraclet.focus.Timeline.new(cfg.focus.timeline_entries),
+    }
+    let skills = load_skills(cfg.skills, opts.save)
+    a.skills = if cfg.skills.enabled { skills } else { [] }
+    a.tz_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
+    a.started_ms = wall_ms()
+    a.reload_engagement()
+    let lock = match try lock_folder(opts.save) {
+        .Ok(l) => l,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("paraclet: ${e.msg}")
+            return 1
+        },
+    }
+    if !a.open_store(ServerId {}) {
+        std.sys.Fs.Lock.release(move lock)
+        return 1
+    }
+    if from_start {
+        a.reviewed_ms = 0
+    }
+    let stop = std.sync.Atomic.new(false)
+    let web = paraclet.tools.WebState {}
+    let before = a.findings.findings.len()
+    let passes: u64 = 0
+    let code: u8 = 0
+    loop {
+        if max > 0 && passes >= max {
+            break
+        }
+        let .Some(job) = a.start_thought("catchup", "asked") else { break }
+        let id = job.id
+        std.sys.Stdio.eprintln("paraclet: catch-up pass ${passes + 1}, from ${date_time(a.reviewed_ms, a.tz_offset)} (${a.catchup_pending} event(s) left)")
+        let events: Vec<paraclet.llm.Outcome> = []
+        let r = match job.tools {
+            .Some(b) => try paraclet.tools.run(job.call, b, mut web, job.max_retries, job.retry_initial_ms, { e =>
+                match e {
+                    .Step(s) => events.push(paraclet.llm.Outcome.Step { id, text: s.clone() }),
+                    .Stage(s) => events.push(paraclet.llm.Outcome.Stage { id, text: s.clone() }),
+                    .Intel(it) => events.push(paraclet.llm.Outcome.Intel { id, intel: it.clone() }),
+                }
+            }, stop),
+            .None => try paraclet.llm.chat(job.call, job.max_retries, job.retry_initial_ms, { _ => {} }, { => false }),
+        }
+        for e in events {
+            let _ = a.on_thought(e)
+        }
+        let failed = r is .Err(_)
+        let last = match r {
+            .Ok(text) => paraclet.llm.Outcome.Done { id, text },
+            .Err(e) => paraclet.llm.Outcome.Failed { id, error: e.msg.clone() },
+        }
+        let _ = a.on_thought(last)
+        a.flush_events()
+        a.write_engagement()
+        if failed {
+            let t = a.thoughts[a.thoughts.len() - 1].clone()
+            std.sys.Stdio.eprintln("paraclet: the model failed (${t.error}); nothing is lost, run paraclet catchup again later")
+            code = 1
+            break
+        }
+        passes += 1
+    }
+    let found = a.findings.findings.len() - before
+    std.sys.Stdio.eprintln("paraclet: catch-up: $passes pass(es), $found new finding(s), reviewed up to ${date_time(a.reviewed_ms, a.tz_offset)}${if a.catchup_pending > 0 && code == 0 && max > 0 { ", more left" } else { "" }}")
+    std.sys.Fs.Lock.release(move lock)
+    code
+}

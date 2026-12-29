@@ -1,4 +1,5 @@
-// Paraclet: the web UI to browse findings.
+  const hl = s.health || {};
+  const span// Paraclet: the web UI to browse findings.
 //
 // All data comes from /api/state and is inserted with textContent: terminal
 // output comes from the audited targets and may hold hostile HTML. innerHTML
@@ -860,7 +861,8 @@ function renderIntrospection(s) {
       `${b.notes} note(s)`,
       b.last_learn ? `last learning ${b.last_learn}` : "never learned yet",
       b.last_introspect ? `last introspection ${b.last_introspect}` : "never thought it over yet",
-    ].join(" · ");
+      s.catchup && s.catchup.on && s.catchup.behind ? `catch-up: reviewed up to ${s.catchup.reviewed || "the start"}${s.catchup.pending ? `, ${s.catchup.pending} event(s) left` : ""}` : null,
+    ].filter(Boolean).join(" · ");
   $("think").disabled = !b.on || Boolean(b.thinking) || s.dry_run;
   renderIntel(s);
   renderQuestions(s);
@@ -872,7 +874,7 @@ function renderIntrospection(s) {
   const byId = new Map((s.findings || []).map((f) => [f.id, f]));
   fill($("thoughts-list"), list.map((t) => h("li", { class: `thought ${t.status}` },
     h("div", { class: "analysis-head" },
-      h("strong", null, t.kind === "learn" ? "learning" : "introspection"),
+      h("strong", null, t.kind === "learn" ? "learning" : t.kind === "catchup" ? "catch-up" : "introspection"),
       h("span", null, t.at),
       h("span", null, t.reason === "asked" ? "asked by you" : t.reason === "idle" ? "while you were idle" : "scheduled"),
       h("span", null, t.status === "thinking" ? "thinking…" : t.status === "nothing" ? "nothing new" : t.status === "error" ? "failed" : ""),
@@ -1042,7 +1044,23 @@ function renderSide(s) {
   const f = s.focus;
   $("status-left").textContent = `[${(s.sessions || []).join(" ") || "no session"}]${f ? ` ${f.pane} ${f.label}*` : ""}`;
   $("status-mid").textContent = `${(s.findings || []).length} finding(s) · ${(s.analyses || []).length} advice`;
-  $("status-right").textContent = busy ? "analysis running" : s.dry_run ? "dry run: no model calls" : "watching";
+  $("status-right").textContent = busy ? "analysis running" : s.offline ? "offline: recording only" : s.dry_run ? "dry run: no model calls" : "watching";
+  renderHealth(s);
+}
+
+// The banner: Paraclet records but nobody reviews (offline, or the model
+// does not answer). Nothing is lost: the catch-up rereads it later.
+function renderHealth(s) {
+  const hl = s.health || {};
+  const span = (secs) => secs >= 3600 ? `${Math.floor(secs / 3600)} h ${Math.floor((secs % 3600) / 60)} min` : `${Math.max(1, Math.floor(secs / 60))} min`;
+  let text = "";
+  if (s.offline) {
+    text = "Offline: Paraclet records everything and calls no model. Start it without --offline, or run paraclet catchup, and what was recorded gets reviewed.";
+  } else if (hl.down_secs >= 60) {
+    text = `The model has not answered for ${span(hl.down_secs)} (since ${hl.since}): ${hl.error || "no answer"}. Everything is recorded: the catch-up reviews it once the model answers again.`;
+  }
+  $("health-banner").hidden = !text;
+  $("health-banner").textContent = text;
 }
 
 function render() {

@@ -446,6 +446,58 @@ grep -q '"type":"analysis".*"trigger":"\(command_finished\|notable\)"' "$work/ru
 cat "$save"/runs/*/events.jsonl | grep '"source":"nested_screen"' | grep -q '0:bash\*' && fail "the inner status bar was read into a command"
 pass "nested shell (a tmux inside the pane): commands read from its screen, the model called"
 
+# Offline on site, then the catch-up: everything is recorded and nothing is
+# asked; back online, what nobody reviewed is reread and the findings it
+# holds are caught, by `paraclet catchup` and on its own once the model
+# answers.
+off="$work/offline.save"
+cp "$work/config.toml" "$work/offline.toml"
+printf '[catchup]\nlag_minutes = 0\n[brain]\nmode = "scheduled"\n' >>"$work/offline.toml"
+offline_session() { # marker
+  chats=$(grep -c '^chat: request' "$work/mock.log" || true)
+  "$bin" -c "$work/offline.toml" -S "$sock" --offline --save "$off" >"$work/out10.txt" 2>"$work/err10.txt" &
+  local offliner=$!
+  pids+=("$offliner")
+  for _ in $(seq 100); do
+    curl -sf "http://127.0.0.1:$web_port/api/state" >/dev/null 2>&1 && break
+    sleep 0.1
+  done
+  tmux -S "$sock" send-keys -t recon:0 "echo '230 $1'" Enter
+  for _ in $(seq 100); do
+    grep -q "230 $1" "$off"/runs/*/events.jsonl 2>/dev/null && break
+    sleep 0.1
+  done
+  curl -s "http://127.0.0.1:$web_port/api/state" | grep -q '"offline":true' || fail "the web UI does not say it is offline"
+  sleep 1
+  kill -TERM "$offliner" 2>/dev/null || true
+  wait "$offliner" || true
+  grep -q 'offline (recording only' "$work/err10.txt" || fail "offline is not said at start"
+  grep -q "230 $1" "$off"/runs/*/events.jsonl || fail "an offline session was not recorded"
+  [[ "$(grep -c '^chat: request' "$work/mock.log" || true)" == "$chats" ]] || fail "an offline Paraclet called the model"
+}
+offline_session lantern-offline-55
+"$bin" catchup -c "$work/offline.toml" --save "$off" >"$work/out11.txt" 2>"$work/err11.txt" || { cat "$work/err11.txt" >&2; fail "paraclet catchup failed"; }
+grep -q 'catchup: part reviewed' "$work/mock.log" || fail "the catch-up never reached the model"
+grep -q '"title":"Anonymous FTP login allowed (lantern-offline-55)"' "$off/engagement.json" || { cat "$work/err11.txt" >&2; fail "the catch-up did not catch the finding"; }
+grep -q '"label":"catch-up"' "$off/engagement.json" || fail "the caught finding does not say where it comes from"
+grep -q 'new finding(s), reviewed up to' "$work/err11.txt" || fail "paraclet catchup does not sum up"
+grep -q '"kind":"catchup"' "$off"/runs/*/events.jsonl || fail "the catch-up pass is not in the journal"
+"$bin" catchup -c "$work/offline.toml" --save "$off" >/dev/null 2>"$work/err12.txt" || fail "a second catch-up failed"
+grep -q 'catch-up: 0 pass(es)' "$work/err12.txt" || fail "a second catch-up reread what was reviewed"
+# Offline again, then online: the catch-up starts on its own.
+offline_session lantern-offline-66
+"$bin" -c "$work/offline.toml" -S "$sock" --save "$off" >"$work/out13.txt" 2>"$work/err13.txt" &
+online=$!
+pids+=("$online")
+for _ in $(seq 200); do
+  grep -q 'lantern-offline-66' "$off/engagement.json" 2>/dev/null && break
+  sleep 0.1
+done
+kill -TERM "$online" 2>/dev/null || true
+wait "$online" || true
+grep -q '"title":"Anonymous FTP login allowed (lantern-offline-66)"' "$off/engagement.json" || { cat "$work/err13.txt" >&2; fail "the catch-up did not start on its own once online"; }
+pass "offline: recorded, nothing asked; the catch-up catches what was missed (paraclet catchup, and on its own back online)"
+
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &
 state_pid=$!

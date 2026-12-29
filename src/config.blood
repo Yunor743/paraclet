@@ -127,6 +127,9 @@ pub struct LlmConfig {
     /// when it is free, shown when an advice is opened in the web UI.
     details: bool = true
     details_max_tokens: u64 = 2500
+    /// Record only: no call to the model, no lookup, no web tool, nothing
+    /// leaves the machine. The catch-up reviews the session once it is off.
+    offline: bool = false
 }
 
 pub struct WebConfig {
@@ -184,6 +187,23 @@ pub struct IntelConfig {
 
 pub struct JournalConfig {
     path: str = ""
+}
+
+/// The catch-up (see src/app/catchup.blood): what the model did not review
+/// when it happened (it was down, misconfigured, offline, or the learning
+/// only saw the end) is reread from the runs' journals, oldest first, and
+/// the findings it missed are caught.
+@derive(Copy)
+pub struct CatchupConfig {
+    enabled: bool = true
+    /// Events younger than this are left to the learning.
+    lag_minutes: f64 = 60.0
+    /// Characters of recorded session per catch-up pass.
+    chunk_chars: u64 = 16000
+    /// Lines kept from each command's output (its start and its end).
+    output_lines: u64 = 40
+    /// Most catch-up passes an hour.
+    max_per_hour: u64 = 30
 }
 
 /// Tools the learning and the introspection may call (see src/tools/):
@@ -261,6 +281,7 @@ pub struct Config {
     intel: IntelConfig = IntelConfig {}
     tools: ToolsConfig = ToolsConfig {}
     nested: NestedConfig = NestedConfig {}
+    catchup: CatchupConfig = CatchupConfig {}
 }
 
 /// Configuration error, with a message ready to print.
@@ -316,6 +337,8 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
             for kv in entries { read_tools(mut cfg.tools, kv)? }
         } else if section == "nested" {
             for kv in entries { read_nested(mut cfg.nested, kv)? }
+        } else if section == "catchup" {
+            for kv in entries { read_catchup(mut cfg.catchup, kv)? }
         } else {
             fail bad("unknown section [$section]")
         }
@@ -557,6 +580,7 @@ priv fn read_llm(mut c: LlmConfig, kv: toml.Entry) fails { ConfigError } {
     else if k == "curl" { c.curl = want_str("llm", kv)? }
     else if k == "details" { c.details = want_bool("llm", kv)? }
     else if k == "details_max_tokens" { c.details_max_tokens = want_u64("llm", kv)? }
+    else if k == "offline" { c.offline = want_bool("llm", kv)? }
     else { fail unknown("llm", kv) }
 }
 
@@ -648,4 +672,14 @@ priv fn read_nested(mut c: NestedConfig, kv: toml.Entry) fails { ConfigError } {
     else if k == "status_lines" { c.status_lines = want_u64("nested", kv)? }
     else if k == "min_changed_lines" { c.min_changed_lines = want_u64("nested", kv)? }
     else { fail unknown("nested", kv) }
+}
+
+priv fn read_catchup(mut c: CatchupConfig, kv: toml.Entry) fails { ConfigError } {
+    let k = kv.key.clone()
+    if k == "enabled" { c.enabled = want_bool("catchup", kv)? }
+    else if k == "lag_minutes" { c.lag_minutes = want_f64("catchup", kv)? }
+    else if k == "chunk_chars" { c.chunk_chars = want_u64("catchup", kv)? }
+    else if k == "output_lines" { c.output_lines = want_u64("catchup", kv)? }
+    else if k == "max_per_hour" { c.max_per_hour = want_u64("catchup", kv)? }
+    else { fail unknown("catchup", kv) }
 }

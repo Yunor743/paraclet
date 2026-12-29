@@ -129,6 +129,7 @@ patterns.
 | `curl` | `curl` | curl binary to use. |
 | `details` | `true` | Write a detailed version of each advice (why, what each command does, what to look for, what if it fails), on the background worker when it is free, shown when you open the advice in the web UI. The advice itself stays short. `false` saves the calls. |
 | `details_max_tokens` | `2500` | Longest detailed version. |
+| `offline` | `false` | Records only: no model call, no lookup, no web tool, nothing leaves the machine (`--offline`). |
 
 Examples of `base_url`: Ollama `http://127.0.0.1:11434/v1`, llama.cpp
 `http://127.0.0.1:8080/v1`, vLLM `http://127.0.0.1:8000/v1`, OpenRouter
@@ -244,3 +245,16 @@ A tmux or a screen nested inside a pane, see
 | `settle_secs` | `4.0` | Quiet time after a change before the screen counts as settled (`screen_settled`). |
 | `status_lines` | `1` | Bottom lines left out: the inner status bar. |
 | `min_changed_lines` | `3` | Lines that must change for a settled screen to call the model. |
+
+## `[catchup]`
+
+What the model did not review when it happened is reread later, see
+[Brain](brain.md#the-catch-up).
+
+| Key | Default | Role |
+|---|---|---|
+| `enabled` | `true` | Catch up on its own when the model answers again. |
+| `lag_minutes` | `60` | The last minutes are left to the learning. |
+| `chunk_chars` | `16000` | Characters of recorded session per pass. |
+| `output_lines` | `40` | Lines kept from each command's output (its start and its end). |
+| `max_per_hour` | `30` | Most catch-up passes an hour. |

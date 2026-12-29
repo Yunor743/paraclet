@@ -61,6 +61,7 @@ Paraclet never watches its own pane (`$TMUX_PANE`).
 | `paraclet state` | Prints the rebuilt state of every pane, then exits. |
 | `paraclet prompt` | Prints the exact message the model would get, without calling it. |
 | `paraclet check` | Checks the config, tmux, curl, model access and the web port. |
+| `paraclet catchup` | Reviews what was recorded and never reviewed (the model was down or Paraclet offline), without tmux; `--save DIR`, `--from-start`, `--max N`. See [Brain](brain.md#the-catch-up). |
 | `paraclet init` | Writes `~/.config/paraclet/config.toml` with every key and its default; `--force` overwrites, `-c FILE` writes elsewhere. |
 
 `paraclet --help` lists commands and `attach` options; `paraclet <command>
@@ -85,6 +86,7 @@ Paraclet never watches its own pane (`$TMUX_PANE`).
 | `--save DIR` | Engagement folder (default: `./paraclet.save`), saved as you go and resumed. |
 | `--no-save` | Neither save nor resume. |
 | `--no-intel` | No vulnerability lookups on securitycontext.com ([Skills](skills.md)). |
+| `--offline` | Records only: no model call, no lookup, nothing leaves the machine. The catch-up reviews it later. |
 | `--events` | Prints raw tmux notifications on standard error. |
 
 `state` and `prompt` take `--settle SECONDS` (1.5 by default).
@@ -120,6 +122,11 @@ paraclet: paraclet.save: run 2 starts (tmux was restarted), 4 finding(s), 17 ana
 
 One folder per engagement (`--save DIR`, or `--no-save`). One Paraclet per
 folder at a time, and a folder it can't read is never overwritten.
+
+Nothing depends on the model to be recorded: if it is down, misconfigured or
+unreachable for a week, or if you ran `--offline` on site, every command and
+its output is still in the folder, and the [catch-up](brain.md#the-catch-up)
+rereads it once the model answers.
 
 ## Reading the output
 

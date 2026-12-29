@@ -1,0 +1,49 @@
+namespace paraclet.app
+
+priv fn cmd_line(at: i64, cmd: str, output: str) -> str {
+    "{\"type\":\"command\",\"pane\":\"%1\",\"label\":\"audit:recon\",\"path\":\"/w\",\"cmd\":${js(cmd)},\"started_ms\":${at - 500},\"ended_ms\":$at,\"exit\":0,\"output\":${js(output)},\"source\":\"osc133\"}"
+}
+
+test "journal lines the catch-up rereads" {
+    let c = catchup_event(cmd_line(5000, "ftp 10.10.11.42", "230 Login successful."), 2, 0, 40)
+    assert c is .Some(ev) && ev.0 == 5000 && ev.1.contains("run 2") && ev.1.contains("`ftp 10.10.11.42` (exit 0)") && ev.1.contains("230 Login successful.")
+    assert catchup_event("{\"type\":\"focus\",\"started_ms\":7000,\"pane_id\":\"%1\",\"session_name\":\"audit\",\"window_index\":1,\"window_name\":\"recon\",\"command\":\"zsh\",\"path\":\"/w\"}", 1, 0, 40) is .Some(f) && f.0 == 7000
+    assert catchup_event("{\"type\":\"screen\",\"program\":\"less\",\"label\":\"a:b\",\"path\":\"/w\",\"started_ms\":1,\"at_ms\":9000,\"text\":\"secret.conf\"}", 1, 0, 40) is .Some(s) && s.0 == 9000 && s.1.contains("secret.conf")
+    assert catchup_event("{\"type\":\"analysis\",\"id\":1}", 1, 0, 40) is .None
+    assert catchup_event("not json", 1, 0, 40) is .None
+}
+
+test "the journals are reread in parts, oldest first, after the cursor" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("paraclet-catchup")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let save = dir.path()
+        std.sys.Fs.make_dir_all("$save/runs/001")?
+        std.sys.Fs.make_dir_all("$save/runs/002")?
+        let one = "${cmd_line(1000, "nmap 10.10.11.42", "21/tcp open ftp")}\n${cmd_line(2000, "ftp 10.10.11.42", "230 Login successful.")}\n{\"type\":\"analysis\",\"id\":1}\n"
+        let two = "${cmd_line(3000, "ls", "backup.zip")}\n${cmd_line(4000, "id", "uid=0")}\n"
+        std.sys.Fs.write("$save/runs/001/events.jsonl", std.bytes.of_str(one))?
+        std.sys.Fs.write("$save/runs/002/events.jsonl", std.bytes.of_str(two))?
+        let all = catchup_chunk(save, 0, 10000, 100000, 0, 40)
+        assert all.events == 4 && all.pending == 0 && all.end_ms == 4000
+        let first: u64 = paraclet.util.find(all.text, "nmap", 0) ?? 99999
+        let last: u64 = paraclet.util.find(all.text, "`id`", 0) ?? 0
+        assert first < last
+        // After the cursor, and before the lag.
+        let mid = catchup_chunk(save, 1000, 3000, 100000, 0, 40)
+        assert mid.events == 2 && mid.end_ms == 3000 && !mid.text.contains("nmap") && !mid.text.contains("`id`")
+        // A small budget: one event at least, the rest waits.
+        let small = catchup_chunk(save, 0, 10000, 10, 0, 40)
+        assert small.events == 1 && small.pending == 3 && small.end_ms == 1000
+        let none = catchup_chunk(save, 4000, 10000, 100000, 0, 40)
+        assert none.events == 0
+    }
+}
+
+test "the review cursor survives the round trip, and old files have none" {
+    let e = EngagementState { created_ms: 1, reviewed_ms: 12345 }
+    let back = parse_engagement(encode_engagement(e))?
+    assert back.reviewed_ms == 12345
+    let old = parse_engagement("{\"format\":1,\"created_ms\":1,\"phase\":null,\"next_analysis\":1,\"findings\":{\"next_id\":1,\"items\":[]}}")?
+    assert old.reviewed_ms == -1
+}

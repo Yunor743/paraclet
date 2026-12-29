@@ -60,6 +60,7 @@ priv fn App.open_view(a: App, pane: str) -> Option<u64> {
 priv fn App.close_view(mut a: App, i: u64) {
     a.views[i].open = false
     a.record(screen_event(a.views[i]))
+    a.last_event_ms = std.num.max(a.last_event_ms, a.views[i].at_ms)
     a.dirty = true
 }
 

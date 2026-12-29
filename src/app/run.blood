@@ -166,7 +166,7 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     let web_on = listener is .Some(_)
     if opts.mode == Mode.Attach {
         let web_line = if web_on { "web UI at http://${cfg.web.bind}:$port" } else { "no web UI" }
-        let llm_line = if opts.dry_run { "dry run (no model calls)" } else { "model ${cfg.llm.model} on ${host_of(cfg.llm.base_url)}" }
+        let llm_line = if opts.offline { "offline (recording only: nothing leaves, the catch-up reviews it later)" } else if opts.dry_run { "dry run (no model calls)" } else { "model ${cfg.llm.model} on ${host_of(cfg.llm.base_url)}" }
         std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION}: tmux ${version.0}.${version.1} (${tmux.describe()}), $llm_line, $web_line")
     }
     let code: u8 = 0
@@ -326,7 +326,10 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         }
         loop {
             match outcomes.try_recv() {
-                .Ok(o) => a.on_outcome(o),
+                .Ok(o) => {
+                    a.health(o)
+                    a.on_outcome(o)
+                },
                 .Err(_) => break,
             }
         }
@@ -339,6 +342,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         loop {
             match bg_outcomes.try_recv() {
                 .Ok(o) => {
+                    a.health(o)
                     if !a.on_thought(o) {
                         let _ = a.on_detail(o)
                     }
@@ -373,7 +377,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         if requests > seen_requests {
             seen_requests = requests
             a.engine.request_manual()
-            a.push_log("Analysis requested from the web UI.", false)
+            a.push_log(if a.opts.offline { "Analysis requested from the web UI, but Paraclet is offline: it only records." } else { "Analysis requested from the web UI." }, false)
         }
         let actions = std.sync.Shared.with_mutex(web_state) { mut s => std.mem.take(mut s.actions) }
         for act in actions {
@@ -381,8 +385,11 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         }
         match a.opts.mode {
             .Attach => {
-                if a.engine.poll(now, a.busy) is .Some(t) {
-                    a.fire(t, jobs)
+                // Offline: everything is recorded, nothing is asked.
+                if !a.opts.offline {
+                    if a.engine.poll(now, a.busy) is .Some(t) {
+                        a.fire(t, jobs)
+                    }
                 }
             },
             .State => {
@@ -397,6 +404,8 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
                     break
                 }
             },
+            // Not run through this loop (see catchup.blood).
+            .Catchup => break,
         }
         if a.dirty && now >= next_publish {
             a.publish(web_state)
@@ -410,7 +419,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
                 known = mark
             }
             // Recaps of earlier runs, when the model has nothing else to do.
-            if !a.busy && a.recap_job == 0 && !a.recap_queue.is_empty() {
+            if !a.busy && !a.opts.offline && a.recap_job == 0 && !a.recap_queue.is_empty() {
                 a.fire_recap(jobs)
             }
             // Learning and introspection, when they are due and the load allows.

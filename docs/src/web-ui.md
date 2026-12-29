@@ -6,6 +6,10 @@ startup line gives the address.
 
 ## Layout
 
+- **Banner**: when Paraclet runs `--offline`, or the model has not answered
+  for a while, a banner above the views says so, since when and why.
+  Everything is still recorded: the [catch-up](brain.md#the-catch-up)
+  reviews it later.
 - **Right column**: status, the **feed** (what happened: verdicts,
   lookups, AI closes, scope warnings in red; the advice itself is not
   repeated there), **I suggest** (the latest next steps), the **audit

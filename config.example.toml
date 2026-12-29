@@ -94,6 +94,9 @@ curl = "curl"                 # curl binary used to talk to the model
 # background worker when it is free, shown when you open it in the web UI.
 details = true
 details_max_tokens = 2500
+# Record only: no model call, no lookup, no web tool, nothing leaves the
+# machine (like --offline). The catch-up reviews the session afterwards.
+offline = false
 
 [web]
 enabled = true                # web UI to browse findings
@@ -190,3 +193,14 @@ capture_secs = 1.0
 settle_secs = 4.0             # still screen, no command read: screen_settled
 status_lines = 1              # bottom lines left out (the inner status bar)
 min_changed_lines = 3         # lines changed for a settled screen to call the model
+
+[catchup]
+# Everything is recorded, whether the model answers or not. What it did not
+# review when it happened (it was down, misconfigured, offline) is reread
+# later, oldest first, and the findings it missed are caught. By hand:
+# paraclet catchup --save paraclet.save
+enabled = true
+lag_minutes = 60.0            # the last hour is left to the learning
+chunk_chars = 16000           # recorded session per pass
+output_lines = 40             # lines kept from each command's output
+max_per_hour = 30

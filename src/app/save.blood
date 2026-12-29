@@ -68,6 +68,9 @@ pub struct EngagementState {
     next_analysis: u64 = 1
     findings: paraclet.findings.Store = paraclet.findings.Store {}
     questions: Vec<Question> = []
+    /// Everything recorded up to this time was reviewed by the model (-1:
+    /// a file from before the catch-up existed).
+    reviewed_ms: i64 = -1
 }
 
 /// A run rebuilt from its events.
@@ -166,7 +169,7 @@ pub fn encode_engagement(e: EngagementState) -> str {
         if i > 0 { o.push_str(",") }
         o.push_str("{\"id\":${q.id},\"thought\":${q.thought},\"run\":${q.run},\"at_ms\":${q.at_ms},\"text\":${js(q.text)},\"why\":${js(q.why)},\"answer\":${js(q.answer)},\"answered_ms\":${q.answered_ms}}")
     }
-    o.push_str("]}\n")
+    o.push_str("],\"reviewed_ms\":${e.reviewed_ms}}\n")
     o.to_str() ?? ""
 }
 
@@ -223,6 +226,9 @@ pub fn parse_engagement(text: str) -> EngagementState fails { SaveError } {
                 }
             }
         }
+    }
+    if v.get_view("reviewed_ms") is .Some(r) {
+        e.reviewed_ms = r.as_i64() ?? -1
     }
     if v.get_view("questions") is .Some(qs) {
         for i in 0..qs.len() {
@@ -624,7 +630,7 @@ pub fn App.engagement_mark(a: App) -> str {
 
 pub fn App.write_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
     let path = "${a.opts.save}/engagement.json"
-    let e = EngagementState { created_ms: a.created_ms, phase: a.phase, next_analysis: a.next_id, findings: a.findings.clone(), questions: a.questions.clone() }
+    let e = EngagementState { created_ms: a.created_ms, phase: a.phase, next_analysis: a.next_id, findings: a.findings.clone(), questions: a.questions.clone(), reviewed_ms: a.reviewed_ms }
     if (try write_private(path, encode_engagement(e))) is .Err(_) {
         a.store_warn(path)
     }
@@ -668,6 +674,7 @@ pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, 
         a.created_ms = if e.created_ms > 0 { e.created_ms } else { now }
         a.findings = e.findings.clone()
         a.questions = e.questions.clone()
+        a.reviewed_ms = e.reviewed_ms
         a.phase = e.phase
         a.next_id = std.num.max(a.next_id, e.next_analysis)
     }
@@ -731,7 +738,15 @@ pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, 
     a.load_intel()
     a.prepare_folders()
     let n = runs.len()
-    let continuing = n > 0 && server.same(runs[n - 1].server)
+    // The catch-up command goes on with the last run: it has no tmux.
+    let continuing = n > 0 && (server.same(runs[n - 1].server) || a.opts.mode == Mode.Catchup)
+    // A folder from before the catch-up: what is there was dealt with then.
+    if a.reviewed_ms < 0 {
+        a.reviewed_ms = now
+    }
+    for r in replays {
+        a.last_event_ms = std.num.max(a.last_event_ms, r.last_ms)
+    }
     if continuing {
         // Same tmux server: the run goes on, and each pane gets its commands back.
         a.run = runs[n - 1].clone()
@@ -939,7 +954,7 @@ pub fn App.ai_mark(a: App) -> str {
             answered += 1
         }
     }
-    "$notes|${a.questions.len()}|$answered"
+    "$notes|${a.questions.len()}|$answered|${a.reviewed_ms}"
 }
 
 /// A list of ids in a journal line (`"updated": [3, 5]`).

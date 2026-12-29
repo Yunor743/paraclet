@@ -589,3 +589,6 @@ a:hover { color: #ff6a6a; }
 .detail-toggle:hover, .analysis.open .detail-toggle { color: var(--bone); }
 .advice-detail { border-left: 1px solid var(--line-strong); margin: 8px 0 0; padding: 2px 0 2px 14px; }
 .details-link { font-size: 12px; margin-top: 8px; }
+
+/* --- the model is not reviewing: offline, or down ------------------------------ */
+.health-banner { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--blood); color: var(--bone); background: var(--soot); }
