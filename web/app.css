@@ -343,8 +343,10 @@ a:hover { color: #ff6a6a; }
   line-height: 0.9;
   position: relative;
 }
-.watch { margin: 10px 0 0; position: relative; }
-.watch.busy::after { content: " ▌"; color: var(--blood); animation: blink 1s steps(1) infinite; }
+/* The repository, where "watching" used to be: same grey line, never red. */
+.watch { margin: 10px 0 0; position: relative; display: inline-flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; }
+.watch svg { flex: none; }
+.watch:hover span, .watch:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
 
 .side-body { padding: 22px 28px; display: flex; flex-direction: column; gap: 22px; min-height: 0; overflow: auto; }
 
@@ -382,9 +384,6 @@ a:hover { color: #ff6a6a; }
 .meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 13px; }
 .meta dt { color: var(--ash); }
 .meta dd { margin: 0; overflow-wrap: anywhere; }
-/* The repository, discreet: grey, lighter on hover, never red. */
-.repo { display: inline-flex; align-self: flex-start; margin-top: 0; color: var(--ash); opacity: 0.6; }
-.repo:hover, .repo:focus-visible { color: var(--bone); opacity: 1; }
 
 /* --- status bar ---------------------------------------------------------- */
 
@@ -422,7 +421,7 @@ a:hover { color: #ff6a6a; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cursor, .watch.busy::after { animation: none; }
+  .cursor { animation: none; }
 }
 
 /* --- brain: the graph of Paraclet's notes --------------------------------- */

@@ -993,9 +993,6 @@ function renderEngagement(s) {
 
 function renderSide(s) {
   const busy = s.llm && s.llm.busy;
-  const watch = $("watch");
-  watch.textContent = s.read_only ? "read-only view" : s.offline ? "recording · offline" : s.dry_run ? "watching · dry run" : busy ? "watching · analysis running" : "watching";
-  watch.classList.toggle("busy", Boolean(busy));
 
   // The feed carries what happened (verdicts, lookups, warnings), not the
   // advice itself: that is in the box below and in the Advice tab.
