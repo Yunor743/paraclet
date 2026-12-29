@@ -22,6 +22,9 @@
   learning rereads the outputs afterwards (`[brain] replay_chars`).
 - Absolute cursor moves only count by column: fine for a shell, rough for a
   full screen program.
+- A tmux or a screen nested inside a pane (in a container, over ssh) hides
+  its commands: turn on [`[nested]`](shell.md#a-shell-inside-a-tmux-inside-the-pane)
+  to read them from its screen, without exit codes.
 
 ## tmux
 

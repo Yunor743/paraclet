@@ -178,3 +178,15 @@ searxng_url = ""              # your SearXNG, with format=json allowed
 search_api_key_env = ""       # NAME of the variable with a key for search_provider (optional)
 blocked_terms = []            # e.g. ["acme", "acme-corp"]: the client's names
 web_timeout_secs = 30
+
+[nested]
+# A tmux or a screen nested inside a pane (in a container, over ssh, with
+# sudo) draws full screen: its commands never reach the scrollback. Turned
+# on, the screen of such a pane is captured and its commands are read from
+# it with the prompt regex (no exit code).
+enabled = false
+programs = ["tmux", "screen", "byobu", "zellij", "docker", "podman", "kubectl", "lxc", "incus", "distrobox", "toolbox", "systemd-nspawn", "machinectl", "ssh", "mosh", "mosh-client", "sudo", "su", "doas"]
+capture_secs = 1.0
+settle_secs = 4.0             # still screen, no command read: screen_settled
+status_lines = 1              # bottom lines left out (the inner status bar)
+min_changed_lines = 3         # lines changed for a settled screen to call the model

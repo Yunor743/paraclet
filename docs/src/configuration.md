@@ -230,3 +230,17 @@ Tools the learning and the introspection may call, see
 | `search_api_key_env` | `""` | **Name** of the variable holding a key for `search_provider` (optional). |
 | `blocked_terms` | `[]` | Words never sent out, like the client's name, on top of the engagement's hosts and addresses. |
 | `web_timeout_secs` | `30` | Longest wait for one web request. |
+
+## `[nested]`
+
+A tmux or a screen nested inside a pane, see
+[Shell marks](shell.md#a-shell-inside-a-tmux-inside-the-pane).
+
+| Key | Default | Role |
+|---|---|---|
+| `enabled` | `false` | Read the commands of a nested shell from its screen. |
+| `programs` | tmux, screen, docker, podman, ssh, sudo... | Processes of the outer pane that may host one. |
+| `capture_secs` | `1.0` | How often such a screen is captured. |
+| `settle_secs` | `4.0` | Quiet time after a change before the screen counts as settled (`screen_settled`). |
+| `status_lines` | `1` | Bottom lines left out: the inner status bar. |
+| `min_changed_lines` | `3` | Lines that must change for a settled screen to call the model. |

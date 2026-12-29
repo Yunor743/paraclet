@@ -107,3 +107,16 @@ test "invalid pattern is reported" {
     let r = try Engine.new(cfg)
     assert r is .Err(b) && b.pattern == "(unclosed"
 }
+
+test "a settled nested screen calls the model, only on the watched pane" {
+    let e = engine()?
+    let t0: u64 = 1_000_000
+    e.on_focus("%1", t0)
+    e.mark_fired(t0)
+    e.on_screen_settled("%2", t0 + s(30))
+    assert e.poll(t0 + s(31), false) is .None
+    e.on_screen_settled("%1", t0 + s(32))
+    assert e.poll(t0 + s(33), false) is .Some(tr) && tr.kind == Kind.ScreenSettled && tr.kind.label() == "screen_settled"
+    e.mark_fired(t0 + s(33))
+    assert e.poll(t0 + s(80), false) is .None
+}

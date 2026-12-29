@@ -419,6 +419,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         a.intel_tick(intel_jobs)
         a.detail_tick(bg_jobs)
         a.screen_tick()
+        a.nested_tick()
     }
     if saving {
         a.close_store()

@@ -86,7 +86,9 @@ pub fn App.screen_tick(mut a: App) needs { std.sys.Process, std.sys.Clock } {
     for i in 0..a.panes.len() {
         let id = a.panes[i].meta.id.clone()
         let open = a.open_view(id)
-        if !a.panes[i].tracker.alternate() {
+        // The flag tmux gives too: a pane already full screen when Paraclet
+        // started never showed the escape sequence.
+        if !(a.panes[i].tracker.alternate() || a.panes[i].meta.alternate) {
             if open is .Some(j) {
                 a.close_view(j)
             }

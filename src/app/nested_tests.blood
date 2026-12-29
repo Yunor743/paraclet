@@ -1,0 +1,55 @@
+namespace paraclet.app
+
+priv fn prompt() -> Option<regex.Matcher> {
+    .Some(regex.Matcher.compile(paraclet.config.DEFAULT_PROMPT_REGEX, regex.CompileOptions { budget: .Runtime }) catch {
+        regex.Refused { .. } => return .None,
+    })
+}
+
+priv fn kali(lines: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines {
+        out.push(l.clone())
+    }
+    out.push("")
+    out.push("[0] 0:openvpn- 1:bash*                         \"9277486f707b\" 11:15 29-Dec-26")
+    strip_status(out, 1)
+}
+
+test "the inner status bar is left out, and changes are counted" {
+    let s = kali(["a", "b"])
+    assert s.len() == 2 && s[1] == "b"
+    assert changed_lines(["a", "b", "c"], ["a", "x"]) == 2
+    assert changed_lines(["a"], ["a"]) == 0
+}
+
+test "commands are read from a screen with a two-line prompt" {
+    let re = prompt()
+    assert re is .Some(_)
+    let .Some(m) = re else { return }
+    let screen = kali(["┌──(root㉿9277486f707b)-[/]", "└─# id", "uid=0(root) gid=0(root) groups=0(root)", "┌──(root㉿9277486f707b)-[/]", "└─# nmap -p21 10.129.12.180", "21/tcp open  ftp", "", "┌──(root㉿9277486f707b)-[/]", "└─# whoa"])
+    let (cmds, current) = screen_commands(screen, m)
+    assert cmds.len() == 2 && current == "whoa"
+    assert cmds[0].cmd == "id" && cmds[0].output == "uid=0(root) gid=0(root) groups=0(root)"
+    assert cmds[1].cmd == "nmap -p21 10.129.12.180" && cmds[1].output == "21/tcp open  ftp"
+}
+
+test "each finished command is kept once, a repeat counts again" {
+    let st = NestedPane { pane: "%24" }
+    let p: Vec<str> = ["┌──(root㉿k)-[/]", "└─# id", "uid=0(root)", "┌──(root㉿k)-[/]", "└─# "]
+    // First look: what was there before is not news.
+    let (first, _) = st.update(kali(p), prompt(), 1000)
+    assert first.is_empty() && st.settled
+    let p2: Vec<str> = ["┌──(root㉿k)-[/]", "└─# id", "uid=0(root)", "┌──(root㉿k)-[/]", "└─# hostname", "kali", "┌──(root㉿k)-[/]", "└─# "]
+    let (fresh, changed) = st.update(kali(p2), prompt(), 2000)
+    assert changed && fresh.len() == 1 && fresh[0].cmd == "hostname" && fresh[0].output == "kali"
+    let (again, unchanged) = st.update(kali(p2), prompt(), 3000)
+    assert again.is_empty() && !unchanged
+    let p3: Vec<str> = ["┌──(root㉿k)-[/]", "└─# id", "uid=0(root)", "┌──(root㉿k)-[/]", "└─# hostname", "kali", "┌──(root㉿k)-[/]", "└─# id", "uid=0(root)", "┌──(root㉿k)-[/]", "└─# "]
+    let (repeat, _) = st.update(kali(p3), prompt(), 4000)
+    assert repeat.len() == 1 && repeat[0].cmd == "id"
+    // Cleared, then the same command again: new.
+    let (_, _) = st.update(kali(["┌──(root㉿k)-[/]", "└─# "]), prompt(), 5000)
+    let (after_clear, _) = st.update(kali(["┌──(root㉿k)-[/]", "└─# id", "uid=0(root)", "┌──(root㉿k)-[/]", "└─# "]), prompt(), 6000)
+    assert after_clear.len() == 1
+}

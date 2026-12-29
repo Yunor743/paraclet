@@ -70,3 +70,11 @@ test "validation" {
     assert error_of("[web]\nport = 70000\n").contains("port")
     assert error_of("[llm]\nbase_url = \"ftp://x\"\n").contains("http")
 }
+
+test "the nested mode is off by default and can be turned on" {
+    let d = parse("", "", "/home/me")?
+    assert !d.nested.enabled && d.nested.programs.contains("tmux") && d.nested.status_lines == 1
+    let cfg = parse("[nested]\nenabled = true\nprograms = [\"tmux\", \"docker\"]\nsettle_secs = 2.5\nstatus_lines = 0\n", "", "/home/me")?
+    assert cfg.nested.enabled && cfg.nested.programs.len() == 2 && cfg.nested.settle_secs == 2.5 && cfg.nested.status_lines == 0
+    assert (try parse("[nested]\nnope = 1\n", "", "/home/me")) is .Err(_)
+}

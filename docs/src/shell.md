@@ -80,3 +80,39 @@ The fallback spots prompt lines with [`prompt_regex`](configuration.md#state):
 the text after the prompt is the command, the output runs to the next
 prompt. A prompt-like output line fools it and there is no exit code. Adjust
 the regex for an unusual prompt, or better, turn on the marks.
+
+## A shell inside a tmux inside the pane
+
+A tmux (or a screen) started inside a container, over ssh or with `sudo`
+draws on the alternate screen, like vim. To the tmux Paraclet watches, the
+pane runs one command that never ends, and what you type inside never
+reaches the scrollback: no command is seen, `command_finished` never fires,
+and Paraclet only analyzes when you switch panes, every heartbeat, or when
+you ask.
+
+The simplest way out is not to nest: open more panes in your own tmux and
+attach each one to the container (`docker exec -it <container> bash`). Its
+prompt (`└─# command` on Kali) is then read like any other.
+
+Or turn on the nested mode:
+
+```toml
+[nested]
+enabled = true
+```
+
+The screen of a pane on the alternate screen whose process is in
+`[nested] programs` (tmux, screen, docker, podman, ssh, sudo...) is then
+captured every second and read with the prompt regex. A prompt line followed
+by another one is a finished command, the lines between are its output: it
+is kept and journaled, fires `command_finished` and the notable patterns,
+and reaches the learning like any command. A screen that changed then
+stayed still (`settle_secs`), with no command read from it, fires
+`screen_settled`. Changes on that screen count as you being active. The
+inner tmux's status bar (`status_lines`, the bottom line) is left out.
+
+Its limits: there is no exit code; a command whose output scrolled off
+before a capture keeps only what was on screen; an inner tmux split in
+several panes puts them side by side on the same lines, which the prompt
+regex reads badly; and the inner shell's OSC 133 marks never reach the outer
+tmux.

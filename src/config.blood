@@ -40,6 +40,29 @@ pub fn default_screen_programs() -> Vec<str> {
     ["vim", "nvim", "vi", "view", "nano", "micro", "emacs", "hx", "helix", "kak", "mcedit", "less", "more", "most", "man", "bat", "batcat", "git", "journalctl", "systemctl"]
 }
 
+/// Shells nested on the alternate screen (see src/app/nested.blood): a tmux
+/// or a screen inside a container or over ssh draws full screen, so its
+/// commands never reach the scrollback. Off by default: the screen of such a
+/// pane is captured every capture_secs and the commands are read from it.
+pub struct NestedConfig {
+    enabled: bool = false
+    /// Processes of the outer pane that may host one (by name).
+    programs: Vec<str> = default_nested_programs()
+    capture_secs: f64 = 1.0
+    /// Quiet time after the screen changed before it counts as settled.
+    settle_secs: f64 = 4.0
+    /// Lines at the bottom of the screen left out (the inner status bar).
+    status_lines: u64 = 1
+    /// Lines that must change for a settled screen to call the model.
+    min_changed_lines: u64 = 3
+}
+
+/// What hosts a nested shell: terminal multiplexers, containers, remote and
+/// privileged shells.
+pub fn default_nested_programs() -> Vec<str> {
+    ["tmux", "screen", "byobu", "zellij", "docker", "podman", "kubectl", "lxc", "incus", "distrobox", "toolbox", "systemd-nspawn", "machinectl", "ssh", "mosh", "mosh-client", "sudo", "su", "doas"]
+}
+
 @derive(Copy)
 pub struct FocusConfig {
     poll_secs: f64 = 2.0
@@ -237,6 +260,7 @@ pub struct Config {
     skills: SkillsConfig = SkillsConfig {}
     intel: IntelConfig = IntelConfig {}
     tools: ToolsConfig = ToolsConfig {}
+    nested: NestedConfig = NestedConfig {}
 }
 
 /// Configuration error, with a message ready to print.
@@ -290,6 +314,8 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
             for kv in entries { read_intel(mut cfg.intel, kv)? }
         } else if section == "tools" {
             for kv in entries { read_tools(mut cfg.tools, kv)? }
+        } else if section == "nested" {
+            for kv in entries { read_nested(mut cfg.nested, kv)? }
         } else {
             fail bad("unknown section [$section]")
         }
@@ -611,4 +637,15 @@ priv fn read_tools(mut c: ToolsConfig, kv: toml.Entry) fails { ConfigError } {
     else if k == "blocked_terms" { c.blocked_terms = want_strs("tools", kv)? }
     else if k == "web_timeout_secs" { c.web_timeout_secs = want_u64("tools", kv)? }
     else { fail unknown("tools", kv) }
+}
+
+priv fn read_nested(mut c: NestedConfig, kv: toml.Entry) fails { ConfigError } {
+    let k = kv.key.clone()
+    if k == "enabled" { c.enabled = want_bool("nested", kv)? }
+    else if k == "programs" { c.programs = want_strs("nested", kv)? }
+    else if k == "capture_secs" { c.capture_secs = want_f64("nested", kv)? }
+    else if k == "settle_secs" { c.settle_secs = want_f64("nested", kv)? }
+    else if k == "status_lines" { c.status_lines = want_u64("nested", kv)? }
+    else if k == "min_changed_lines" { c.min_changed_lines = want_u64("nested", kv)? }
+    else { fail unknown("nested", kv) }
 }

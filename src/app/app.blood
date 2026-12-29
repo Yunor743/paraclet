@@ -78,6 +78,9 @@ pub struct App {
     screen_next_ms: i64 = 0
     /// Questions the background work asked the human (ask_human).
     questions: Vec<Question> = []
+    /// Shells nested on the alternate screen, and the next capture (see nested.blood).
+    nested: Vec<NestedPane> = []
+    nested_next_ms: i64 = 0
 }
 
 /// Monotonic clock in milliseconds.
@@ -327,7 +330,7 @@ pub fn App.on_output(mut a: App, session: str, pane: str, data: Vec<u8>) needs {
     a.engine.on_output(pane, now)
     for f in res.finished {
         a.last_activity_ms = now_wall
-        a.panes[idx].commands.push(CmdRecord {
+        a.keep_command(idx, CmdRecord {
             cmd: f.cmd.clone(),
             started_ms: f.started_ms,
             ended_ms: f.ended_ms,
@@ -335,20 +338,6 @@ pub fn App.on_output(mut a: App, session: str, pane: str, data: Vec<u8>) needs {
             output: f.output.clone(),
             source: f.source.label(),
         })
-        // The journal gets the command redacted: it must never hold a secret.
-        let rec = a.panes[idx].commands[a.panes[idx].commands.len() - 1].clone()
-        rec.cmd = a.redactor.redact(rec.cmd)
-        rec.output = a.redactor.redact(rec.output)
-        a.record(command_event(a.panes[idx].meta, rec))
-        if a.panes[idx].commands.len() > a.cfg.state.max_commands {
-            let keep = std.num.max(a.cfg.state.max_commands, 1)
-            let cs = a.panes[idx].commands.clone()
-            let trimmed = []
-            for i in (cs.len() - keep)..cs.len() {
-                trimmed.push(cs[i].clone())
-            }
-            a.panes[idx].commands = trimmed
-        }
         a.engine.on_command_finished(pane, now)
     }
     let _ = a.engine.on_lines(pane, res.new_lines)
@@ -996,4 +985,24 @@ pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys
         _ => {},
     }
     a.dirty = true
+}
+
+/// A finished command of pane `idx`: kept (at most `[state] max_commands`)
+/// and written to the run's journal, redacted.
+pub fn App.keep_command(mut a: App, idx: u64, c: CmdRecord) {
+    a.panes[idx].commands.push(c.clone())
+    // The journal gets the command redacted: it must never hold a secret.
+    let rec = c.clone()
+    rec.cmd = a.redactor.redact(rec.cmd)
+    rec.output = a.redactor.redact(rec.output)
+    a.record(command_event(a.panes[idx].meta, rec))
+    if a.panes[idx].commands.len() > a.cfg.state.max_commands {
+        let keep = std.num.max(a.cfg.state.max_commands, 1)
+        let cs = a.panes[idx].commands.clone()
+        let trimmed = []
+        for i in (cs.len() - keep)..cs.len() {
+            trimmed.push(cs[i].clone())
+        }
+        a.panes[idx].commands = trimmed
+    }
 }

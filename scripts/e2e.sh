@@ -408,6 +408,44 @@ else
   echo "skip full-screen views: no less here"
 fi
 
+# A shell nested on the alternate screen ([nested]): a tmux inside the pane,
+# like one in a container. To the outer tmux it is one command that never
+# ends; its commands are read from the screen instead.
+cp "$work/config.toml" "$work/nested.toml"
+printf '[nested]\nenabled = true\ncapture_secs = 0.3\nsettle_secs = 1\n' >>"$work/nested.toml"
+cat >"$work/inner.sh" <<EOF
+#!/bin/sh
+exec env -u TMUX tmux -S "$work/in.sock" -f /dev/null new-session -s inner "env -i HOME=$work TERM=screen PATH=$PATH PS1='root@box# ' bash --norc --noprofile"
+EOF
+chmod +x "$work/inner.sh"
+"$bin" -c "$work/nested.toml" -S "$sock" --journal "$work/run9.jsonl" --save "$save" >"$work/out9.txt" 2>"$work/err9.txt" &
+nester=$!
+pids+=("$nester")
+for _ in $(seq 100); do
+  curl -sf "http://127.0.0.1:$web_port/api/state" >/dev/null 2>&1 && break
+  sleep 0.1
+done
+tmux -S "$sock" send-keys -t recon:0 "$work/inner.sh" Enter
+for _ in $(seq 50); do
+  tmux -S "$work/in.sock" has-session -t inner 2>/dev/null && break
+  sleep 0.1
+done
+sleep 1.5
+tmux -S "$work/in.sock" send-keys -t inner 'echo lantern-nested-42' Enter
+sleep 1
+tmux -S "$work/in.sock" send-keys -t inner 'echo [+] lantern-found' Enter
+for _ in $(seq 100); do
+  grep -q '"trigger":"\(command_finished\|notable\)"' "$work/run9.jsonl" 2>/dev/null && cat "$save"/runs/*/events.jsonl | grep -q '"source":"nested_screen"' && break
+  sleep 0.1
+done
+tmux -S "$work/in.sock" kill-server 2>/dev/null || true
+kill -TERM "$nester" 2>/dev/null || true
+wait "$nester" || true
+cat "$save"/runs/*/events.jsonl | grep -q '"type":"command".*"cmd":"echo lantern-nested-42".*"output":"lantern-nested-42".*"source":"nested_screen"' || { cat "$work/err9.txt" >&2; fail "the command typed in the nested tmux was not read from its screen"; }
+grep -q '"type":"analysis".*"trigger":"\(command_finished\|notable\)"' "$work/run9.jsonl" || fail "the nested command did not call the model"
+cat "$save"/runs/*/events.jsonl | grep '"source":"nested_screen"' | grep -q '0:bash\*' && fail "the inner status bar was read into a command"
+pass "nested shell (a tmux inside the pane): commands read from its screen, the model called"
+
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &
 state_pid=$!
@@ -442,8 +480,13 @@ pass "skills: built-in and user skills in the system prompt, disabled ones left 
 # tmux restarted (a reboot, a week later): the next run opens, and the
 # earlier one becomes memory for the model. Last, as it kills the server.
 tmux -S "$sock" kill-server
+# The old server must be gone before a new one takes the socket.
+for _ in $(seq 100); do
+  [[ -S "$sock" ]] || break
+  sleep 0.1
+done
 sleep 0.3
-tmux -S "$sock" -f /dev/null new-session -d -s recon -x 120 -y 30 "$shell"
+tmux -S "$sock" -f /dev/null new-session -d -s recon -x 120 -y 30 "$shell" || { sleep 1; tmux -S "$sock" -f /dev/null new-session -d -s recon -x 120 -y 30 "$shell"; }
 # This engagement's own skill, in paraclet.save/skills/, read at start.
 mkdir -p "$save/skills"
 printf -- '---\nname: lantern-rules\ndescription: Anything on the Lantern hosts.\n---\nNo brute force on 10.10.11.43.\n' >"$save/skills/lantern.md"

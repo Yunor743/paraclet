@@ -95,8 +95,9 @@ the context and the Timeline view.
 
 The trigger engine is pure logic, tested with a simulated clock. By priority:
 **manual** (web UI), **notable** (a pattern in any pane),
-**command_finished** (then `idle_secs` without output), **focus_changed**
-(`focus_stable_secs` on a pane not analyzed yet), **heartbeat**
+**command_finished** (then `idle_secs` without output), **screen_settled**
+(a nested shell's screen changed then stayed still, with `[nested]` on),
+**focus_changed** (`focus_stable_secs` on a pane not analyzed yet), **heartbeat**
 (`heartbeat_secs` since the last call, if something happened).
 
 One call at a time, at most one every `min_interval_secs` (manual excepted):

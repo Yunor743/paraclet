@@ -1,0 +1,252 @@
+/// Shells nested on the alternate screen, `[nested]` (off by default).
+///
+/// A tmux or a screen inside a container or over ssh draws full screen: to
+/// the outer tmux, the pane runs one command that never ends, and nothing
+/// the human types inside reaches the scrollback. With `[nested] enabled`,
+/// the screen of such a pane (alternate screen, process in `programs`) is
+/// captured every `capture_secs` and read like a terminal:
+///
+/// - a prompt line (the prompt regex) followed by another prompt line is a
+///   finished command, with the lines between as its output: it is kept,
+///   journaled, and fires `command_finished` and the notable patterns, like
+///   any command;
+/// - a screen that changed, then stayed still for `settle_secs`, fires
+///   `screen_settled` when no command was read from it (a TUI, a prompt the
+///   regex does not know);
+/// - a screen that changes counts as the human being active.
+///
+/// The bottom `status_lines` (the inner tmux's status bar) are left out, so
+/// its clock neither changes the screen nor ends up in an output.
+namespace paraclet.app
+
+/// What is known of one nested pane between two captures.
+pub struct NestedPane {
+    pane: str
+    /// The screen last captured, status lines left out.
+    lines: Vec<str> = []
+    changed_ms: i64 = 0
+    settled: bool = true
+    /// The screen when it was last reported (a command, a settled screen).
+    reported: Vec<str> = []
+    /// The commands already kept and still on screen, with how many times.
+    seen: Vec<(str, u64)> = []
+    /// The command on the last prompt, and since when it is there.
+    current: str = ""
+    current_ms: i64 = 0
+    /// Captured at least once.
+    started: bool = false
+}
+
+/// A command read from a screen.
+pub struct ScreenCommand {
+    cmd: str
+    output: str
+    /// Same command, same start of output: the same run of it.
+    key: str
+}
+
+/// The screen without its bottom `n` lines (blank lines at the end first).
+pub fn strip_status(lines: Vec<str>, n: u64) -> Vec<str> {
+    let end = lines.len()
+    while end > 0 && lines[end - 1].trim().is_empty() {
+        end -= 1
+    }
+    let keep = if end > n { end - n } else { 0 }
+    // The blank lines above the status bar go too.
+    while keep > 0 && lines[keep - 1].trim().is_empty() {
+        keep -= 1
+    }
+    let out: Vec<str> = []
+    for i in 0..keep {
+        out.push(lines[i].trim_end())
+    }
+    out
+}
+
+/// How many lines differ between two screens.
+pub fn changed_lines(a: Vec<str>, b: Vec<str>) -> u64 {
+    let n = std.num.max(a.len(), b.len())
+    let diff: u64 = 0
+    for i in 0..n {
+        let x = if i < a.len() { a[i].clone() } else { "" }
+        let y = if i < b.len() { b[i].clone() } else { "" }
+        if x != y {
+            diff += 1
+        }
+    }
+    diff
+}
+
+/// The prompt lines of a screen: (line index, what is typed after it).
+priv fn prompt_lines(lines: Vec<str>, prompt: regex.Matcher) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for i in 0..lines.len() {
+        // A capture drops trailing spaces: an empty prompt (`└─#`) gets back
+        // the space the regex wants after it.
+        let line = "${lines[i]} "
+        if prompt.captures(line) is .Some(caps) {
+            let typed = match caps.named("cmd") {
+                .Some(span) => paraclet.util.sub(line, span.0, span.1).trim(),
+                .None => "",
+            }
+            out.push((i, typed))
+        }
+    }
+    out
+}
+
+/// A line that belongs to the next prompt rather than to the output: the
+/// first line of a two-line prompt (`┌──(root㉿kali)-[/]`).
+priv fn prompt_head(line: str) -> bool {
+    let t = line.trim_start()
+    t.starts_with("┌") || t.starts_with("╭") || t.starts_with("┏")
+}
+
+/// The finished commands on a screen (a prompt with something typed,
+/// followed by another prompt), and what is typed on the last prompt.
+pub fn screen_commands(lines: Vec<str>, prompt: regex.Matcher) -> (Vec<ScreenCommand>, str) {
+    let ps = prompt_lines(lines, prompt)
+    let out: Vec<ScreenCommand> = []
+    if ps.is_empty() {
+        return (out, "")
+    }
+    for k in 0..(ps.len() - 1) {
+        let (at, cmd) = ps[k].clone()
+        if cmd.is_empty() {
+            continue
+        }
+        let end = ps[k + 1].0
+        let body: Vec<str> = []
+        for i in (at + 1)..end {
+            body.push(lines[i].clone())
+        }
+        while !body.is_empty() && (body[body.len() - 1].trim().is_empty() || prompt_head(body[body.len() - 1])) {
+            body.truncate(body.len() - 1)
+        }
+        let output = std.text.join(body, "\n")
+        out.push(ScreenCommand { cmd: cmd.clone(), output: output.clone(), key: "$cmd\n${paraclet.util.clip(output, 300)}" })
+    }
+    (out, ps[ps.len() - 1].1.clone())
+}
+
+/// Takes a new capture. Returns the commands that finished since the last
+/// one (none on the first capture: those were there before Paraclet looked)
+/// and whether the screen changed.
+pub fn NestedPane.update(mut st: NestedPane, lines: Vec<str>, prompt: Option<regex.Matcher>, now_ms: i64) -> (Vec<ScreenCommand>, bool) {
+    let changed = lines != st.lines
+    if changed {
+        st.lines = lines.clone()
+        st.changed_ms = now_ms
+        st.settled = false
+    }
+    if !st.started {
+        // What was on screen before Paraclet looked is not news.
+        st.reported = lines.clone()
+        st.settled = true
+    }
+    let fresh: Vec<ScreenCommand> = []
+    let .Some(re) = prompt else {
+        st.started = true
+        return (fresh, changed)
+    }
+    let (cmds, current) = screen_commands(lines, re)
+    if current != st.current || !st.started {
+        st.current = current
+        st.current_ms = now_ms
+    }
+    // How many times each command is on screen now; more than what was
+    // kept means a new run (the same `id` typed twice counts twice), fewer
+    // means one scrolled away.
+    let counts: Vec<(str, u64)> = []
+    for c in cmds {
+        let found = false
+        for i in 0..counts.len() {
+            if counts[i].0 == c.key {
+                counts[i].1 += 1
+                found = true
+            }
+        }
+        if !found {
+            counts.push((c.key.clone(), 1))
+        }
+    }
+    for kv in counts {
+        let kept: u64 = 0
+        for s in st.seen {
+            if s.0 == kv.0 {
+                kept = s.1
+            }
+        }
+        if kv.1 > kept && st.started {
+            let skip = kept
+            for c in cmds {
+                if c.key == kv.0 {
+                    if skip > 0 {
+                        skip -= 1
+                    } else {
+                        fresh.push(c.clone())
+                    }
+                }
+            }
+        }
+    }
+    st.seen = counts
+    st.started = true
+    (fresh, changed)
+}
+
+/// Captures the nested panes and reads them, every `[nested] capture_secs`.
+pub fn App.nested_tick(mut a: App) needs { std.sys.Process, std.sys.Clock } {
+    if !a.cfg.nested.enabled {
+        return
+    }
+    let now = wall_ms()
+    if now < a.nested_next_ms {
+        return
+    }
+    a.nested_next_ms = now + std.num.max((a.cfg.nested.capture_secs * 1000.0).to_i64(), 250)
+    let settle_ms = (a.cfg.nested.settle_secs * 1000.0).to_i64()
+    let live: Vec<NestedPane> = []
+    for i in 0..a.panes.len() {
+        let id = a.panes[i].meta.id.clone()
+        if !(a.panes[i].tracker.alternate() || a.panes[i].meta.alternate) || id == a.opts.self_pane {
+            continue
+        }
+        let program = (a.tmux.query(["display-message", "-p", "-t", id.clone(), "#{pane_current_command}"]) ?? "").trim()
+        if !screen_program(a.cfg.nested.programs, program) {
+            continue
+        }
+        let st = NestedPane { pane: id.clone() }
+        for old in a.nested {
+            if old.pane == id {
+                st = old.clone()
+            }
+        }
+        let lines = strip_status(a.screen(id).lines(), a.cfg.nested.status_lines)
+        let (fresh, changed) = st.update(lines, a.prompt_re, now)
+        if changed {
+            // Typing inside counts: the brain must not think the human left.
+            a.last_activity_ms = now
+            a.engine.on_output(id, mono_ms())
+            a.dirty = true
+        }
+        for c in fresh {
+            let started = if st.current_ms > 0 && st.current_ms < now { st.current_ms } else { now }
+            a.keep_command(i, CmdRecord { cmd: c.cmd.clone(), started_ms: started, ended_ms: now, exit_code: .None, output: c.output.clone(), source: "nested_screen" })
+            a.engine.on_command_finished(id, mono_ms())
+            let _ = a.engine.on_lines(id, c.output.lines())
+            st.reported = st.lines.clone()
+            a.dirty = true
+        }
+        if !st.settled && now - st.changed_ms >= settle_ms {
+            st.settled = true
+            if changed_lines(st.reported, st.lines) >= std.num.max(a.cfg.nested.min_changed_lines, 1) {
+                a.engine.on_screen_settled(id, mono_ms())
+                st.reported = st.lines.clone()
+            }
+        }
+        live.push(st)
+    }
+    // Panes gone or back on the normal screen are forgotten.
+    a.nested = live
+}

@@ -13,6 +13,8 @@ pub enum Kind {
     Notable
     Heartbeat
     Manual
+    /// A nested shell's screen changed, then stayed still (see [nested]).
+    ScreenSettled
 }
 
 pub fn Kind.label(k: Kind) -> str {
@@ -22,6 +24,7 @@ pub fn Kind.label(k: Kind) -> str {
         .Notable => "notable",
         .Heartbeat => "heartbeat",
         .Manual => "manual",
+        .ScreenSettled => "screen_settled",
     }
 }
 
@@ -53,6 +56,7 @@ pub struct Engine {
     pending_notable_pane: str = ""
     pending_notable_pattern: str = ""
     pending_manual: bool = false
+    pending_settled_pane: str = ""
     last_output: Map<str, u64> = Map.new()
     activity_since: Option<u64> = .None
     last_call: Option<u64> = .None
@@ -126,6 +130,16 @@ pub fn Engine.on_command_finished(mut e: Engine, pane: str, now: u64) {
     }
 }
 
+/// The screen of a nested shell settled after a change worth a look.
+pub fn Engine.on_screen_settled(mut e: Engine, pane: str, now: u64) {
+    if e.activity_since is .None {
+        e.activity_since = .Some(now)
+    }
+    if e.on_command && e.focus_pane == pane {
+        e.pending_settled_pane = pane.clone()
+    }
+}
+
 pub fn Engine.on_focus(mut e: Engine, pane: str, now: u64) {
     if e.focus_pane != pane {
         e.focus_pane = pane.clone()
@@ -156,6 +170,9 @@ priv fn Engine.candidates(e: Engine, now: u64) -> Vec<Trigger> {
         if e.focus_pane == pane && now >= quiet_since + e.idle_ms {
             out.push(Trigger { kind: .CommandFinished, pane })
         }
+    }
+    if !e.pending_settled_pane.is_empty() && e.pending_settled_pane == e.focus_pane {
+        out.push(Trigger { kind: .ScreenSettled, pane: e.pending_settled_pane.clone() })
     }
     if e.on_focus && !e.focus_pane.is_empty() && e.last_analyzed_pane != e.focus_pane && now >= e.focus_since + e.focus_stable_ms {
         out.push(Trigger { kind: .FocusChanged, pane: e.focus_pane.clone() })
@@ -210,5 +227,6 @@ priv fn Engine.clear_pending(mut e: Engine) {
     e.pending_notable_pane = ""
     e.pending_notable_pattern = ""
     e.pending_manual = false
+    e.pending_settled_pane = ""
     e.activity_since = .None
 }
