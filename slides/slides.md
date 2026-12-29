@@ -222,7 +222,7 @@ The model was down for a week, misconfigured, or you ran `--offline` on site? Th
 
 ::right::
 
-<pre class="term" style="margin-top: 132px"><span class="t-prompt">$</span> <span class="t-cmd">paraclet</span> <span class="t-flag">--offline</span> <span class="t-flag">-e</span> <span class="t-arg">engagement.md</span>
+<pre class="term" style="margin-top: 104px"><span class="t-prompt">$</span> <span class="t-cmd">paraclet</span> <span class="t-flag">--offline</span> <span class="t-flag">-e</span> <span class="t-arg">engagement.md</span>
 <span class="t-comment"># on site: recorded, nothing leaves</span>
 
 <span class="t-prompt">$</span> <span class="t-cmd">paraclet catchup</span> <span class="t-flag">--save</span> <span class="t-arg">paraclet.save</span>

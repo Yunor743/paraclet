@@ -29,7 +29,7 @@
   background: var(--soot);
   color: var(--bone);
   font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 23px;
+  font-size: 19px;
   line-height: 1.55;
   overflow: hidden;
 }
@@ -38,10 +38,10 @@
    The stretch does not take room by itself: the margin gives it. */
 .slidev-layout h1 {
   display: inline-block;
-  margin: 0 0 calc(0.9em + 26px);
+  margin: 0 0 calc(0.9em + 20px);
   font-family: "Playfair Titles", Georgia, serif;
   font-weight: 400;
-  font-size: 40px;
+  font-size: 32px;
   line-height: 1;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -50,7 +50,7 @@
   transform: scaleY(var(--stretch));
   transform-origin: top left;
 }
-.slidev-layout h2 { margin: 0 0 14px; font-size: 24px; font-weight: 600; color: var(--bone); }
+.slidev-layout h2 { margin: 0 0 12px; font-size: 20px; font-weight: 600; color: var(--bone); }
 .slidev-layout h3 { margin: 18px 0 8px; font-size: 15px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ash); }
 .slidev-layout p { margin: 0 0 14px; }
 .slidev-layout strong { font-weight: 600; color: var(--bone); }
@@ -65,7 +65,7 @@
 .slidev-layout hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 
 /* Tables: rules, no fill. */
-.slidev-layout table { border-collapse: collapse; width: 100%; font-size: 19px; margin-bottom: 22px; }
+.slidev-layout table { border-collapse: collapse; width: 100%; font-size: 16px; margin-bottom: 20px; }
 .slidev-layout th { text-align: left; font-weight: 600; color: var(--ash); border-bottom: 1px solid var(--line-strong); padding: 6px 12px 6px 0; }
 .slidev-layout td { border-bottom: 1px solid var(--line); padding: 7px 12px 7px 0; vertical-align: top; }
 
@@ -73,7 +73,7 @@
 .ai { color: var(--blood); }
 .ai-box { border: 2px solid var(--blood); padding: 18px 22px; }
 .muted { color: var(--ash); }
-.small { font-size: 16px; }
+.small { font-size: 14px; }
 
 /* The name, in Jacquard 24 (never below 40 px). */
 .name { font-family: "Jacquard 24", serif; font-weight: 400; line-height: 0.9; color: var(--bone); }
@@ -98,8 +98,8 @@
 .cards { display: grid; gap: 18px; }
 .cards.two { grid-template-columns: 1fr 1fr; }
 .cards.three { grid-template-columns: 1fr 1fr 1fr; }
-.card { border: 1px solid var(--line-strong); padding: 18px 20px; font-size: 19px; line-height: 1.5; }
-.card h2 { font-size: 20px; margin-bottom: 8px; }
+.card { border: 1px solid var(--line-strong); padding: 16px 18px; font-size: 16px; line-height: 1.5; }
+.card h2 { font-size: 17px; margin-bottom: 6px; }
 .card p { margin: 0; color: var(--ash); }
 .card.ai { border-color: var(--blood); color: var(--bone); }
 .cards + p { margin-top: 18px; }

@@ -9,7 +9,7 @@
   padding: 14px 18px;
   margin: 10px 0;
   font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 17px;
+  font-size: 15px;
   line-height: 1.5;
   color: var(--bone);
   overflow: hidden;
@@ -24,7 +24,7 @@
 }
 
 /* A terminal written by hand, like the docs' first page. */
-pre.term { white-space: pre-wrap; font-size: 17px; line-height: 1.5; }
+pre.term { white-space: pre-wrap; font-size: 15px; line-height: 1.5; }
 .term .t-prompt { color: var(--ash); user-select: none; }
 .term .t-cmd { color: var(--bone); font-weight: 600; }
 .term .t-arg { color: #d9c8a8; }
