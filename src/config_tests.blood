@@ -103,7 +103,7 @@ test "changes of scope and the folder's history in the config" {
 
 test "the suggester in the config, off by default" {
     let d = parse("", "", "/home/me")?
-    assert !d.suggester.enabled && d.suggester.key == "M-Tab" && d.suggester.show_secs == 15
+    assert !d.suggester.enabled && d.suggester.key == "M-s" && d.suggester.show_secs == 15
     let cfg = parse("[suggester]\nenabled = true\nkey = \"C-g\"\nshow_secs = 5\nmodel = \"small\"\n", "", "/home/me")?
     assert cfg.suggester.enabled && cfg.suggester.key == "C-g" && cfg.suggester.show_secs == 5 && cfg.suggester.model == "small"
     // A key that would chain a second tmux command is refused.

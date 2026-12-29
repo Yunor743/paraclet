@@ -232,7 +232,7 @@ commit_every_minutes = 15.0
 # (nothing runs until Enter). Works in any pane: ssh, reverse shells... Not
 # redacted: the model sees the pane as it is.
 enabled = false
-key = "M-Tab"                 # as tmux bind-key spells it
+key = "M-s"                   # as tmux bind-key spells it
 show_secs = 15
 context_lines = 60
 model = ""                    # empty: [llm] model

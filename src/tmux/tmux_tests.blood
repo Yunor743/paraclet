@@ -37,6 +37,6 @@ test "control command never writes" {
 
 test "the suggester's status line never runs a format" {
     assert status_text("x #(rm -rf ~) #{pane_id}\nnext") == "x ##(rm -rf ~) ##{pane_id} next"
-    let b = suggester_binding("M-Tab")
-    assert b[0] == "bind-key" && b[2] == "M-Tab" && b.len() == 8
+    let b = suggester_binding("M-s")
+    assert b[0] == "bind-key" && b[2] == "M-s" && b.len() == 8
 }

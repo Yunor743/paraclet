@@ -1,5 +1,5 @@
 /// The suggester (`[suggester]`, off by default): the human stops in the
-/// middle of a command and presses the key (M-Tab); Paraclet reads the line
+/// middle of a command and presses the key (M-s); Paraclet reads the line
 /// up to the cursor, shows the whole command it thinks they want in their
 /// status line, and a second press types the rest of it. It works whatever
 /// runs in the pane (the attack box, ssh, a reverse shell, evil-winrm),

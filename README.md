@@ -9,7 +9,9 @@ session **read-only**, follows what you are doing and, at the right moment,
 asks a language model what an experienced pentester would do next. Its advice
 and findings show up on its standard output and in a local web UI at
 `http://127.0.0.1:6660`. It never types anything for you, and it masks
-secrets before anything is sent to the model.
+secrets before anything is sent to the model. The one exception is off by
+default: the suggester, which completes the command you are typing when you
+press M-s.
 
 It also keeps its own notes on the engagement, an Obsidian-style vault, and
 when you step away it rereads everything and proposes attack paths you may

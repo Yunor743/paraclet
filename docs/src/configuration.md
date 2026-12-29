@@ -293,7 +293,7 @@ reverse shell, evil-winrm), since tmux types the text as keys.
 | Key | Default | Role |
 |---|---|---|
 | `enabled` | `false` | Bind the key and answer it. |
-| `key` | `"M-Tab"` | The tmux key, as `bind-key` spells it. Paraclet refuses to take a key that is already bound. |
+| `key` | `"M-s"` | The tmux key, as `bind-key` spells it. Paraclet refuses to take a key that is already bound. |
 | `show_secs` | `15` | How long the suggestion stays in the status line, and can be typed. |
 | `context_lines` | `60` | Lines of the pane sent with the line being typed. |
 | `model` | `""` | Model for the suggestions (empty: `[llm] model`). A small fast one fits. |
@@ -306,4 +306,5 @@ it saw on the screen. A suggestion is withdrawn when you type on, move to
 another pane, or after `show_secs`, so the second press never types a stale
 one. It types only after the cursor (the cursor must be at the end of the
 line); a suggestion that would change what you typed is only shown.
+The whole story is in [Suggester](suggester.md).
 

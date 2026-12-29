@@ -46,13 +46,13 @@ tmux -S "$sock" new-window -d -t recon -n web
 pids+=($!)
 
 # Human client: a pty, an input pipe that never gets any data (so memory
-# cannot grow), output thrown away.
+# cannot grow), what tmux draws on it kept in screen.log.
 mkfifo "$work/stdin"
 sleep 600 >"$work/stdin" &
 pids+=($!)
 # CI runners have no usable TERM (unset or "dumb"), and tmux refuses to attach
 # to such a terminal: the simulated human always gets a real one.
-TERM=xterm-256color script -qfec "stty cols 160 rows 40; tmux -S '$sock' attach -t recon" /dev/null <"$work/stdin" >/dev/null 2>&1 &
+TERM=xterm-256color script -qfec "stty cols 160 rows 40; tmux -S '$sock' attach -t recon" "$work/screen.log" <"$work/stdin" >/dev/null 2>&1 &
 pids+=($!)
 
 cat >"$work/engagement.md" <<'EOF'
@@ -448,7 +448,7 @@ git -C "$save" log --format=%an | sort -u | grep -qx Paraclet || fail "the histo
 [[ -z "$(git -C "$save" status --porcelain -- brain engagement.json)" ]] || fail "the last state is not committed"
 pass "change of scope: small edit ignored, change proposed, reviewed (findings moved, note archived), engagement reread; history in git; notes archived and restored by hand"
 
-# The suggester: the human types the start of a command and presses M-Tab
+# The suggester: the human types the start of a command and presses M-s
 # (on the real client's keyboard, through its pty); Paraclet shows the whole
 # command, the second press types the rest, and nothing runs until Enter. A
 # suggestion is withdrawn when the line changes; the key is unbound at the
@@ -459,20 +459,22 @@ printf '[brain]\nmode = "off"\n[suggester]\nenabled = true\n' >>"$work/suggest.t
 suggester=$!
 pids+=("$suggester")
 for _ in $(seq 100); do
-  tmux -S "$sock" list-keys -T root M-Tab 2>/dev/null | grep -q paraclet-suggest && break
+  tmux -S "$sock" list-keys -T root M-s 2>/dev/null | grep -q paraclet-suggest && break
   sleep 0.1
 done
-tmux -S "$sock" list-keys -T root M-Tab 2>/dev/null | grep -q paraclet-suggest || { cat "$work/err17.txt" >&2; fail "the suggester's key is not bound"; }
+tmux -S "$sock" list-keys -T root M-s 2>/dev/null | grep -q paraclet-suggest || { cat "$work/err17.txt" >&2; fail "the suggester's key is not bound"; }
 tmux -S "$sock" select-window -t recon:0
 sleep 0.5
 ready() { [[ "$(tmux -S "$sock" show-options -gqv @paraclet-ready)" == 1 ]]; }
 printf 'echo lantern-sug' >"$work/stdin"
 sleep 0.5
-printf '\033\t' >"$work/stdin"
+printf '\033s' >"$work/stdin"
 for _ in $(seq 100); do ready && break; sleep 0.1; done
 ready || { cat "$work/err17.txt" >&2; fail "no suggestion offered"; }
 grep -q 'suggest: screen in clear' "$work/mock.log" || fail "the suggester did not send the screen as it is"
-printf '\033\t' >"$work/stdin"
+for _ in $(seq 50); do grep -aqF 'paraclet > echo lantern-suggest-9 10.10.11.42 -p hunter2' "$work/screen.log" && break; sleep 0.1; done
+grep -aqF 'paraclet > echo lantern-suggest-9 10.10.11.42 -p hunter2' "$work/screen.log" && grep -aqF '[M-s: type it]' "$work/screen.log" || fail "the suggestion is not in the human's status line"
+printf '\033s' >"$work/stdin"
 sleep 0.5
 line=$(tmux -S "$sock" capture-pane -p -t recon:0 | grep 'lantern-suggest-9' | tail -n 1)
 [[ "$line" == *'$ echo lantern-suggest-9 10.10.11.42 -p hunter2' ]] || { tmux -S "$sock" capture-pane -p -t recon:0 >&2; fail "the suggestion was not typed: [$line]"; }
@@ -484,7 +486,7 @@ tmux -S "$sock" capture-pane -p -t recon:0 | grep -qx 'lantern-suggest-9 10.10.1
 # Typing on withdraws it.
 printf 'echo lantern-sug' >"$work/stdin"
 sleep 0.5
-printf '\033\t' >"$work/stdin"
+printf '\033s' >"$work/stdin"
 for _ in $(seq 100); do ready && break; sleep 0.1; done
 ready || fail "no second suggestion offered"
 printf 'x' >"$work/stdin"
@@ -493,9 +495,9 @@ ready && fail "a stale suggestion was kept"
 printf '\025' >"$work/stdin"
 kill -TERM "$suggester" 2>/dev/null || true
 wait "$suggester" || true
-tmux -S "$sock" list-keys -T root M-Tab >/dev/null 2>&1 && fail "the suggester's key is still bound"
+tmux -S "$sock" list-keys -T root M-s >/dev/null 2>&1 && fail "the suggester's key is still bound"
 [[ -z "$(tmux -S "$sock" list-buffers -F '#{buffer_name}' | grep paraclet)" ]] || fail "the suggester left buffers behind"
-pass "suggester: M-Tab shows the command, M-Tab again types it, nothing runs before Enter, a stale one withdrawn, key unbound at the end"
+pass "suggester: M-s shows the command in the status line, M-s again types it, nothing runs before Enter, a stale one withdrawn, key unbound at the end"
 
 # Earlier commands of every terminal, and full-screen programs: what less
 # showed is kept, though it leaves nothing in the scrollback.

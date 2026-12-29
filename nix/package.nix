@@ -21,7 +21,7 @@
 }:
 
 let
-  version = "0.2.0";
+  version = "0.2.1";
   # zig cc adapter for Blood: zig rejects a few options Blood passes to clang.
   zigCc = target: ''
     mkdir -p $TMPDIR/zig-cc

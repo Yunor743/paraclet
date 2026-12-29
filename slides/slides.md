@@ -24,7 +24,7 @@ layout: cover
 ## Dark arts for augmented hackers
 
 <p>A pentest advisor that watches your tmux, read-only.</p>
-<p>It never types for you. It never touches a target.</p>
+<p>It types only when you ask. It never touches a target.</p>
 
 ---
 layout: section
@@ -78,7 +78,7 @@ Watch, wait for the right moment, speak briefly, remember everything.
 <pre class="term"><span class="t-prompt">$</span> <span class="t-cmd">nix run</span> <span class="t-arg">github:Yunor743/paraclet</span> <span class="t-flag">--</span> <span class="t-cmd">init</span> <span class="t-flag">-c</span> <span class="t-arg">paraclet.toml</span>
 <span class="t-prompt">$</span> <span class="t-cmd">nvim</span> <span class="t-arg">engagement.md</span> <span class="t-comment"># the scope and rules of the pentest</span>
 <span class="t-prompt">$</span> <span class="t-cmd">nix run</span> <span class="t-arg">github:Yunor743/paraclet</span> <span class="t-flag">--</span> <span class="t-flag">-c</span> <span class="t-arg">paraclet.toml</span> <span class="t-flag">-e</span> <span class="t-arg">engagement.md</span>
-<span class="t-info">paraclet 0.2.0: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at http://127.0.0.1:6660</span>
+<span class="t-info">paraclet 0.2.1: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at http://127.0.0.1:6660</span>
 
 <span class="t-head">[14:02:13] paraclet · command_finished · %3 (audit:recon)</span>
 <span class="t-label">CONTEXT:</span> nmap scan finished on 10.10.11.42.
@@ -171,6 +171,17 @@ On `127.0.0.1:6660`, built in, nothing loaded from outside.
 - **Brain**, the notes as a graph.
 - **Introspection**, what it thought about, and its questions to you.
 - A password if you want one, a read-only view of any saved engagement.
+
+---
+
+# The suggester
+
+Off by default. Stop in the middle of a command and press **M-s**: the whole command shows in your tmux status line. Press again and Paraclet types the rest.
+
+- Any pane: your shell, ssh, a reverse shell, evil-winrm.
+- Nothing runs until you press Enter.
+- Withdrawn as soon as you type on, change pane, or wait too long.
+- The one exception to read-only and redaction, on your key only.
 
 ---
 layout: section
@@ -270,7 +281,7 @@ Written in the code, checked by the tests.
 # Invariants
 
 <div class="cards three">
-<div class="card"><h2>Read-only</h2><p>No tmux command that writes, nothing typed into a pane, nothing sent to a target.</p></div>
+<div class="card"><h2>Read-only</h2><p>No tmux command that writes, nothing typed unless you press the suggester's key, nothing sent to a target.</p></div>
 <div class="card"><h2>Redacted</h2><p>Secrets masked before the model, and in everything written to disk, mode 600.</p></div>
 <div class="card"><h2>Keys out of sight</h2><p>Never in the config, never on a command line: curl reads them from its standard input.</p></div>
 <div class="card"><h2>Lookups that leak nothing</h2><p>A product, a vendor, a version. Never a host or an address.</p></div>

@@ -65,6 +65,15 @@
 - The folder's **history** keeps every state: a note archived or rewritten
   is still in the commits before it.
 
+## Suggester
+
+- It only adds at the cursor, and the cursor must be at the end of the
+  line: a suggestion that would change what you typed is only shown.
+- One suggestion waits at a time, for all your tmux clients.
+- Some terminals and window managers keep a key for themselves (Alt+Tab,
+  for one): if nothing shows in the status line, pick another `key`.
+- A full-screen program (vim, less) gets no suggestion.
+
 ## Skills and lookups
 
 - A skill is advice in the prompt: a small model may ignore it.

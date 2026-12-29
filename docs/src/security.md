@@ -2,7 +2,8 @@
 
 Pentest terminals hold credentials, hashes and client data. Paraclet
 **changes nothing** and **sends the model only what it needs, secrets
-masked**.
+masked**. The [suggester](suggester.md), off by default, is the one
+exception to both: see [below](#the-suggester).
 
 ## Read-only, enforced by the code
 
@@ -22,6 +23,24 @@ Paraclet never sends tmux anything that changes its state (`send-keys`,
 The model suggests; you decide what to type. Its answer is stripped of
 control characters, so a booby-trapped output that makes it print, say, an
 OSC 52 sequence (clipboard write) cannot drive your terminal.
+
+## The suggester
+
+`[suggester]` is **off by default**. Once you turn it on, Paraclet binds one
+key in your tmux and types into a pane, on your key only:
+
+- It types the rest of the command you asked for, through tmux's own
+  `paste-buffer`, on your second press. Never a line break: nothing runs
+  until you press Enter.
+- Its tmux commands (`bind-key`, `set-buffer`, `set-option`,
+  `display-message -c`) are built in one file and nowhere else; the
+  allowlist above still guards everything else. The status line text is
+  escaped, so a suggestion can never run a format or a shell command.
+- A key you already bound is left alone. The key is unbound at the end.
+- What it sends the model is **not redacted**: the last lines of the pane
+  go as they are, so a suggestion can hold the password it saw. Use a
+  local model for it (`[suggester] model`) when that matters.
+- Suggestions are never written to the engagement folder or a journal.
 
 ## What is sent to the model
 

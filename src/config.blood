@@ -239,7 +239,7 @@ pub struct SaveConfig {
 pub struct SuggesterConfig {
     enabled: bool = false
     /// The tmux key, as bind-key spells it.
-    key: str = "M-Tab"
+    key: str = "M-s"
     /// How long the suggestion stays in the status line.
     show_secs: u64 = 15
     /// Lines of the pane sent with the line being typed.
@@ -441,7 +441,7 @@ pub fn validate(cfg: Config) fails { ConfigError } {
         fail bad("[scope] review must be \"ask\", \"auto\" or \"off\"")
     }
     if cfg.suggester.enabled && !is_tmux_key(cfg.suggester.key) {
-        fail bad("[suggester] key must be one tmux key, like \"M-Tab\" or \"C-g\"")
+        fail bad("[suggester] key must be one tmux key, like \"M-s\" or \"C-g\"")
     }
     if cfg.save.git && cfg.save.git_program.trim().is_empty() {
         fail bad("[save] git_program is empty")
