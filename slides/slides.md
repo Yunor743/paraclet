@@ -256,19 +256,6 @@ Written in the code, checked by the tests.
 </div>
 
 ---
-layout: symbol
-image: /img/vitrail.png
-alt: An angel in a red stained glass window under a gothic arch.
----
-
-# Written in Blood
-
-A language still pre-alpha, with ownership, effects and capabilities: a function that reaches the network says so in its type.
-
-- HTTP goes through **curl**: Blood's own TLS stack is not audited yet.
-- Tests next to the code, an end-to-end scenario on a real isolated tmux server, a static binary built by Nix.
-
----
 layout: end
 ---
 
