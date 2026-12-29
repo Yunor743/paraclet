@@ -102,6 +102,9 @@ offline = false
 enabled = true                # web UI to browse findings
 bind = "127.0.0.1"            # do not expose the UI to the network
 port = 6660                   # taken? the next free one is used (not 6665 to 6669: browsers refuse them)
+# Password for the web UI, asked on a login page: the NAME of the variable
+# that holds it, never the password (-p on the command line shows in ps).
+password_env = ""
 
 [journal]
 # JSON Lines journal of analyses and findings (redacted context). Empty means none.

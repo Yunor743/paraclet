@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Paraclet · login</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/login.js" defer></script>
+</head>
+<body class="login-page">
+<main class="login">
+  <h1 class="name">Paraclet</h1>
+  <form class="login-form" method="post" action="/login">
+    <label for="password">Password</label>
+    <input class="field" type="password" id="password" name="password" autocomplete="current-password" required>
+    <p class="login-wrong" id="login-wrong" role="alert" hidden>Wrong password.</p>
+    <button type="submit" class="act">[Enter] log in</button>
+  </form>
+</main>
+</body>
+</html>

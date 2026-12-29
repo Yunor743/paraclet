@@ -108,7 +108,7 @@ priv fn view_json(cfg: paraclet.config.Config, opts: Options, rev: u64) -> Optio
 }
 
 /// Runs the read-only view until Ctrl-C. Returns the exit code.
-pub fn webview(cfg: paraclet.config.Config, opts: Options) -> u8 needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Signals } {
+pub fn webview(cfg: paraclet.config.Config, opts: Options) -> u8 needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Signals, std.sys.Random } {
     let first = view_json(cfg, opts, 1)
     let .Some(start) = first else { return 1 }
     let (listener, port) = open_listener(cfg.web, true)
@@ -129,8 +129,9 @@ pub fn webview(cfg: paraclet.config.Config, opts: Options) -> u8 needs { std.tas
             return 1
         },
     }
-    std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION}: read-only view of ${opts.save} at http://${cfg.web.bind}:$port (nothing is watched, asked or written; Ctrl-C to stop)")
-    let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState { rev: 1, json: start.0.clone(), brain_rev: 1, brain_json: start.1.clone(), read_only: true })
+    let lock = if opts.web_password_hash.is_empty() { "" } else { ", password protected" }
+    std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION}: read-only view of ${opts.save} at http://${cfg.web.bind}:$port (nothing is watched, asked or written$lock; Ctrl-C to stop)")
+    let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState { rev: 1, json: start.0.clone(), brain_rev: 1, brain_json: start.1.clone(), read_only: true, password_hash: opts.web_password_hash.clone() })
     let stop = std.sync.Atomic.new(false)
     let bind = cfg.web.bind.clone()
     let last = start.clone()

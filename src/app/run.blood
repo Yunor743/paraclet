@@ -4,7 +4,7 @@
 namespace paraclet.app
 
 /// Web task: serves the UI if the listening socket could be opened.
-priv fn web_task(listener: Option<std.os.Fd>, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Clock } {
+priv fn web_task(listener: Option<std.os.Fd>, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Clock, std.sys.Random } {
     if listener is .Some(l) {
         paraclet.web.serve(l, bind, port, state, stop)
     }
@@ -76,7 +76,7 @@ priv fn read_skill_dir(dir: str) -> Vec<paraclet.skills.Skill> needs { std.sys.F
 }
 
 /// Builds the application and runs the loop. Returns the exit code.
-pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs { std.tasks.Tasks, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Signals } {
+pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs { std.tasks.Tasks, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Signals, std.sys.Random } {
     let tmux = paraclet.tmux.Tmux.new(cfg.tmux.socket_name, cfg.tmux.socket_path)
     let version = tmux.version() catch {
         paraclet.tmux.TmuxError { msg } => {
@@ -164,7 +164,8 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     let (listener, port) = open_listener(cfg.web, opts.web && opts.mode == Mode.Attach)
     let web_on = listener is .Some(_)
     if opts.mode == Mode.Attach {
-        let web_line = if web_on { "web UI at http://${cfg.web.bind}:$port" } else { "no web UI" }
+        let protected = if opts.web_password_hash.is_empty() { "" } else { " (password protected)" }
+        let web_line = if web_on { "web UI at http://${cfg.web.bind}:$port$protected" } else { "no web UI" }
         let llm_line = if opts.offline { "offline (recording only: nothing leaves, the catch-up reviews it later)" } else if opts.dry_run { "dry run (no model calls)" } else { "model ${cfg.llm.model} on ${host_of(cfg.llm.base_url)}" }
         std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION}: tmux ${version.0}.${version.1} (${tmux.describe()}), $llm_line, $web_line")
     }
@@ -180,7 +181,7 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     // Vulnerability lookups: network calls of their own, never in the way.
     let intel_jobs = std.sync.Channel.new<paraclet.intel.Request>(0)
     let intel_out = std.sync.Channel.new<paraclet.intel.Intel>(0)
-    let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState {})
+    let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState { password_hash: opts.web_password_hash.clone() })
     let stop = std.sync.Atomic.new(false)
     let bind = cfg.web.bind.clone()
     let read_only = cfg.tmux.read_only_client

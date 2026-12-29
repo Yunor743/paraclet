@@ -14,6 +14,8 @@ out="$root/src/web/assets.blood"
 # published path | source file | MIME type | immutable (long cache)
 assets=(
   "/|index.html|text/html; charset=utf-8|false"
+  "/login|login.html|text/html; charset=utf-8|false"
+  "/assets/login.js|login.js|text/javascript; charset=utf-8|false"
   "/assets/app.css|app.css|text/css; charset=utf-8|false"
   "/assets/app.js|app.js|text/javascript; charset=utf-8|false"
   "/assets/mission.js|mission.js|text/javascript; charset=utf-8|false"

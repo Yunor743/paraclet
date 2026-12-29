@@ -158,6 +158,26 @@ $ curl -s http://127.0.0.1:6660/api/state | jq '.findings[] | {severity, title, 
 $ curl -s -X POST -H 'X-Paraclet: analyze' http://127.0.0.1:6660/api/analyze
 ```
 
+## A password
+
+On a shared machine, any local user can reach the web UI. Give it a
+password and it asks for it on a login page first:
+
+```console
+$ export PARACLET_WEB_PASSWORD='...'      # with [web] password_env = "PARACLET_WEB_PASSWORD"
+$ paraclet -e engagement.md
+$ paraclet -p '...' -e engagement.md      # the same, but the password shows in ps and in your history
+```
+
+`paraclet webview-only` takes the same `-p`. Without the right password,
+pages lead to the login page and the API answers `401`; the login page, its
+script, the stylesheet and the fonts are all that stays public. A wrong
+password waits a second before the answer. The right one gives a session
+cookie (32 random bytes, `HttpOnly`, `SameSite=Strict`); sessions live in
+memory, so a restart asks again. Only a SHA-256 of the password is kept,
+compared in constant time, and a login form sent from another site is
+refused.
+
 ## Security
 
 It listens on `127.0.0.1` by default and shows your terminals **in clear

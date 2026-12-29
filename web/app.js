@@ -1175,6 +1175,8 @@ async function refresh() {
 async function poll() {
   try {
     const r = await fetch(`/api/state?since=${ui.rev}`, { cache: "no-store" });
+    // A password is set and this session is gone (Paraclet restarted).
+    if (r.status === 401) { location.href = "/login"; return; }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const s = await r.json();
     ui.failures = 0;

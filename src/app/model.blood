@@ -99,6 +99,8 @@ pub struct Options {
     search_key: str = ""
     /// Record only: no model call, nothing leaves (--offline, [llm] offline).
     offline: bool = false
+    /// The SHA-256 of the web UI's password (empty: none).
+    web_password_hash: Vec<u8> = []
 }
 
 /// `HH:MM:SS` for a wall clock time (ms), with the local UTC offset (s).

@@ -85,3 +85,9 @@ test "offline and the catch-up in the config" {
     let cfg = parse("[llm]\noffline = true\n[catchup]\nlag_minutes = 0\nchunk_chars = 4000\nmax_per_hour = 5\n", "", "/home/me")?
     assert cfg.llm.offline && cfg.catchup.lag_minutes == 0.0 && cfg.catchup.chunk_chars == 4000 && cfg.catchup.max_per_hour == 5
 }
+
+test "the web UI's password comes from a variable's name" {
+    let cfg = parse("[web]\npassword_env = \"PARACLET_WEB_PASSWORD\"\n", "", "/home/me")?
+    assert cfg.web.password_env == "PARACLET_WEB_PASSWORD"
+    assert (try parse("[web]\npassword_env = \"hunter2 is my pass\"\n", "", "/home/me")) is .Err(_)
+}

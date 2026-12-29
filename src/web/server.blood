@@ -29,6 +29,10 @@ pub struct WebState {
     /// `paraclet webview-only`: every request that would change something
     /// is refused.
     read_only: bool = false
+    /// The SHA-256 of the web UI's password (empty: none), and the live
+    /// sessions (see auth.blood).
+    password_hash: Vec<u8> = []
+    sessions: Vec<str> = []
 }
 
 /// What a request asks the main loop to do.
@@ -82,6 +86,8 @@ pub struct Response {
     content_type: str
     body: Vec<u8>
     cache: str = "no-store"
+    /// More header lines (`Location: /`, `Set-Cookie: ...`).
+    headers: Vec<str> = []
 }
 
 pub fn Response.text(status: u64, reason: str, body: str) -> Response {
@@ -317,7 +323,7 @@ pub fn route_full(r: Request, bind: str, port: u64, rev: u64, json: str, brain_r
 }
 
 /// Content security policy: everything comes from this server, nothing else.
-pub const CSP: str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+pub const CSP: str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 /// Full response, ready to send. `head_only`: without the body (HEAD request).
 pub fn serialize(resp: Response, head_only: bool) -> Vec<u8> {
@@ -326,6 +332,9 @@ pub fn serialize(resp: Response, head_only: bool) -> Vec<u8> {
     out.push_str("Content-Type: ${resp.content_type}\r\n")
     out.push_str("Content-Length: ${resp.body.len()}\r\n")
     out.push_str("Cache-Control: ${resp.cache}\r\n")
+    for h in resp.headers {
+        out.push_str("$h\r\n")
+    }
     out.push_str("Content-Security-Policy: $CSP\r\n")
     out.push_str("X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n")
     if !head_only {
@@ -396,29 +405,75 @@ priv fn write_all(fd: std.os.Fd, move bytes: Vec<u8>, timeout_ms: u64) needs { s
 }
 
 /// Answers one connection, then closes it.
-priv fn answer(move client: std.os.Fd, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<WebState>>) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+priv fn answer(move client: std.os.Fd, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<WebState>>) needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     defer std.sys.Net.close_quiet(move client)
     std.sys.Net.set_nonblocking(client, true)?
     let raw = read_head(client, 3000)?
     let resp = match parse_request(raw) {
-        .Some(req) => {
-            let (rev, json) = std.sync.Shared.with_mutex(state) { mut s => (s.rev, s.json.clone()) }
-            let brain = if req.path == "/api/brain" { std.sync.Shared.with_mutex(state) { mut s => (s.brain_rev, s.brain_json.clone()) } } else { (0u64, "") }
-            let read_only = std.sync.Shared.with_mutex(state) { mut s => s.read_only }
-            let (r, action) = match read_only_refusal(req, read_only) {
-                .Some(no) => (no, WebAction.Nothing),
-                .None => route_full(req, bind, port, rev, json, brain.0, brain.1),
-            }
-            match action {
-                .Nothing => {},
-                .Analyze => std.sync.Shared.with_mutex(state) { mut s => { s.analyze_requests += 1 } },
-                other => std.sync.Shared.with_mutex(state) { mut s => s.actions.push(other.clone()) },
-            }
-            serialize(r, req.method == "HEAD")
-        },
+        .Some(req) => serialize(respond(req, bind, port, state), req.method == "HEAD"),
         .None => serialize(Response.text(400, "Bad Request", "bad request\n"), false),
     }
     write_all(client, move resp, 5000)?
+}
+
+/// The answer to one request: the password first (when one is set), then
+/// the read-only view, then the routes.
+priv fn respond(req: Request, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<WebState>>) -> Response needs { std.sys.Clock, std.sys.Random } {
+    let (hash, sessions) = std.sync.Shared.with_mutex(state) { mut s => (s.password_hash.clone(), s.sessions.clone()) }
+    if hash.is_empty() {
+        if req.path == "/login" {
+            return Response.to("/")
+        }
+    } else {
+        if req.path == "/login" && req.method == "POST" {
+            return login(req, bind, port, hash, state)
+        }
+        if req.path == "/login" && has_session(req, sessions) {
+            return Response.to("/")
+        }
+        if login_gate(req, sessions) is .Some(no) {
+            return no
+        }
+    }
+    let (rev, json) = std.sync.Shared.with_mutex(state) { mut s => (s.rev, s.json.clone()) }
+    let brain = if req.path == "/api/brain" { std.sync.Shared.with_mutex(state) { mut s => (s.brain_rev, s.brain_json.clone()) } } else { (0u64, "") }
+    let read_only = std.sync.Shared.with_mutex(state) { mut s => s.read_only }
+    let (r, action) = match read_only_refusal(req, read_only) {
+        .Some(no) => (no, WebAction.Nothing),
+        .None => route_full(req, bind, port, rev, json, brain.0, brain.1),
+    }
+    match action {
+        .Nothing => {},
+        .Analyze => std.sync.Shared.with_mutex(state) { mut s => { s.analyze_requests += 1 } },
+        other => std.sync.Shared.with_mutex(state) { mut s => s.actions.push(other.clone()) },
+    }
+    r
+}
+
+/// `POST /login`, form field `password`: a session cookie when it is right,
+/// back to the login page a second later when it is not.
+priv fn login(req: Request, bind: str, port: u64, hash: Vec<u8>, state: view std.sync.Shared<std.sync.Mutex<WebState>>) -> Response needs { std.sys.Clock, std.sys.Random } {
+    if !host_allowed(req.header("host") ?? "", bind, port) {
+        return Response.text(421, "Misdirected Request", "host not allowed\n")
+    }
+    if !same_origin(req, bind, port) {
+        return Response.text(403, "Forbidden", "login from another site\n")
+    }
+    if !password_ok(form_value(req.body, "password"), hash) {
+        std.sys.Clock.sleep(std.time.millis(LOGIN_PAUSE_MS))
+        return Response.to("/login?wrong=1")
+    }
+    let made = try new_token()
+    let .Ok(token) = made else { return Response.text(500, "Internal Server Error", "no randomness for a session\n") }
+    std.sync.Shared.with_mutex(state) { mut s =>
+        s.sessions.push(token.clone())
+        if s.sessions.len() > MAX_SESSIONS {
+            s.sessions = s.sessions[(s.sessions.len() - MAX_SESSIONS)..].to_vec()
+        }
+    }
+    let ok = Response.to("/")
+    ok.headers.push(session_cookie(token))
+    ok
 }
 
 /// In a read-only view, anything but a GET is refused.
@@ -430,7 +485,7 @@ pub fn read_only_refusal(r: Request, read_only: bool) -> Option<Response> {
 }
 
 /// Accept loop, until the task is cancelled.
-pub fn serve(listener: std.os.Fd, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<WebState>>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Clock } {
+pub fn serve(listener: std.os.Fd, bind: str, port: u64, state: view std.sync.Shared<std.sync.Mutex<WebState>>, stop: std.sync.Atomic<bool>) needs { std.sys.Net, std.sys.Clock, std.sys.Random } {
     loop {
         let client = std.sys.Net.accept(listener) catch {
             std.sys.IoError { kind, .. } => {

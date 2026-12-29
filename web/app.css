@@ -645,3 +645,13 @@ a:hover { color: #ff6a6a; }
   .name { font-size: 56px; }
   .phases { font-size: 12px; gap: 6px; }
 }
+
+/* --- login page (a password on the web UI) ------------------------------------------ */
+.login-page { display: grid; place-items: center; min-height: 100vh; }
+.login { width: min(360px, 100% - 32px); display: flex; flex-direction: column; gap: 28px; }
+.login .name { font-size: 76px; }
+.login-form { display: flex; flex-direction: column; gap: 10px; }
+.login-form label { color: var(--ash); }
+.login-form .field { width: 100%; }
+.login-form .act { align-self: flex-start; margin-top: 6px; }
+.login-wrong { margin: 0; color: var(--alert); }

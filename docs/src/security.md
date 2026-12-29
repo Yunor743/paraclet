@@ -100,7 +100,8 @@ engagement, use a local model and check with `paraclet prompt`
 
 It listens on `127.0.0.1` and shows your terminals **in clear text**; its
 protections are in [Web UI](web-ui.md#security). On a shared machine any
-local user can reach it: `--no-web` if that is a problem.
+local user can reach it: give it a password ([`[web] password_env`](web-ui.md#a-password),
+or `-p`), or `--no-web`.
 
 ## The journal and the engagement folder
 

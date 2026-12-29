@@ -534,6 +534,30 @@ diff -q "$work/sums.before" "$work/sums.after" >/dev/null || { diff "$work/sums.
 grep -q 'read-only view of' "$work/err14.txt" || fail "the view does not say what it is at start"
 pass "webview-only: the saved engagement in the web UI, no tmux, no model, every change refused, nothing written"
 
+# A password on the web UI: nothing without logging in, a wrong password
+# refused, the right one gives a session cookie.
+pw_port=$(free_port)
+"$bin" webview-only -c "$work/offline.toml" --save "$off" --port "$pw_port" -p 'lantern s3cr=t' >/dev/null 2>"$work/err15.txt" &
+guarded=$!
+pids+=("$guarded")
+for _ in $(seq 100); do
+  curl -s -o /dev/null "http://127.0.0.1:$pw_port/login" 2>/dev/null && break
+  sleep 0.1
+done
+grep -q 'password protected' "$work/err15.txt" || fail "the start does not say the UI is password protected"
+grep -q 'shows in ps' "$work/err15.txt" || fail "-p does not warn that it shows in ps"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$pw_port/api/state")" == 401 ]] || fail "the API answers without a session"
+[[ "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$pw_port/")" == "303 http://127.0.0.1:$pw_port/login" ]] || fail "the UI does not send to the login page"
+curl -s "http://127.0.0.1:$pw_port/login" | grep -q 'name="password"' || fail "no login page"
+[[ "$(curl -s -o /dev/null -w '%{redirect_url}' --data-urlencode 'password=wrong' "http://127.0.0.1:$pw_port/login")" == *"/login?wrong=1" ]] || fail "a wrong password was not refused"
+curl -s -c "$work/cookies.txt" -o /dev/null --data-urlencode 'password=lantern s3cr=t' "http://127.0.0.1:$pw_port/login"
+grep -q 'paraclet_session' "$work/cookies.txt" || fail "the right password gave no session"
+[[ "$(curl -s -b "$work/cookies.txt" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$pw_port/api/state")" == 200 ]] || fail "the session does not open the API"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: http://evil.example' --data-urlencode 'password=lantern s3cr=t' "http://127.0.0.1:$pw_port/login")" == 403 ]] || fail "a login from another site was accepted"
+kill -TERM "$guarded" 2>/dev/null || true
+wait "$guarded" || true
+pass "web UI password: login page, API closed without a session, wrong password refused, session cookie"
+
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &
 state_pid=$!

@@ -30,7 +30,9 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    no outside resources (CSP `default-src 'none'`), `Host` header check,
    `X-Paraclet` header on every POST. The server reads snapshots and queues
    actions (analyze, verdict, note, severity, think) for the main loop; none
-   of them reaches tmux.
+   of them reaches tmux. With a password (`-p`, `[web] password_env`),
+   nothing but the login page answers without a session (`login_gate`),
+   and only the password's SHA-256 is kept.
 5. **What reaches the disk is redacted and private.** The engagement folder
    (`src/app/save.blood`) and the brain's vault (`src/app/brain.blood`) only
    hold redacted text, mode 600, written through a temporary file and a

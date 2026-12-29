@@ -1,0 +1,127 @@
+/// An optional password for the web UI (`-p, --password` or `[web]
+/// password_env`). With one, every page and every API answer needs a session
+/// cookie, which the login page (`/login`) gives once the password is right.
+///
+/// - Only a SHA-256 of the password is kept, compared in constant time.
+/// - A session is 32 random bytes (getentropy) in an HttpOnly, SameSite=Strict
+///   cookie; at most `MAX_SESSIONS` live at once, the oldest dropped first.
+/// - A wrong password waits a second before the answer, against guessing.
+/// - The login page, its script and stylesheet, the fonts and the icon stay
+///   public: they hold nothing.
+namespace paraclet.web
+
+pub const SESSION_COOKIE: str = "paraclet_session"
+pub const MAX_SESSIONS: u64 = 16
+/// Pause after a wrong password, in milliseconds.
+pub const LOGIN_PAUSE_MS: i64 = 1000
+
+/// The SHA-256 of a password, as kept in memory.
+pub fn password_hash(password: str) -> Vec<u8> {
+    if password.is_empty() {
+        return []
+    }
+    std.crypto.sha256(std.bytes.of_str(password).view_of()).to_vec()
+}
+
+/// Is `given` the password whose hash is `hash`? Constant time.
+pub fn password_ok(given: str, hash: Vec<u8>) -> bool {
+    if hash.is_empty() {
+        return true
+    }
+    let h = std.crypto.sha256(std.bytes.of_str(given).view_of())
+    std.crypto.ct_eq(h.to_vec().view_of(), hash.view_of())
+}
+
+/// The value of a cookie in the request, "" when there is none.
+pub fn cookie_value(r: Request, name: str) -> str {
+    let raw = r.header("cookie") ?? ""
+    for part in raw.split(";") {
+        let kv = part.trim()
+        if paraclet.util.find(kv, "=", 0) is .Some(eq) {
+            if paraclet.util.sub(kv, 0, eq).trim() == name {
+                return paraclet.util.from(kv, eq + 1).trim()
+            }
+        }
+    }
+    ""
+}
+
+/// A field of a form body (`password=s%3Dcr3t+x`), decoded.
+pub fn form_value(body: str, key: str) -> str {
+    for pair in body.trim().split("&") {
+        if paraclet.util.find(pair, "=", 0) is .Some(eq) {
+            if paraclet.util.sub(pair, 0, eq) == key {
+                return paraclet.pane.percent_decode(paraclet.util.from(pair, eq + 1).replace("+", " "))
+            }
+        }
+    }
+    ""
+}
+
+/// What the login page needs, readable without a session.
+pub fn public_path(path: str) -> bool {
+    path == "/login" || path == "/assets/login.js" || path == "/assets/app.css" || path == "/favicon.svg" || path.starts_with("/assets/fonts/")
+}
+
+/// Does the request carry one of the live sessions?
+pub fn has_session(r: Request, sessions: Vec<str>) -> bool {
+    let token = cookie_value(r, SESSION_COOKIE)
+    if token.is_empty() {
+        return false
+    }
+    let ok = false
+    for s in sessions {
+        if std.crypto.ct_eq(std.bytes.of_str(s).view_of(), std.bytes.of_str(token).view_of()) {
+            ok = true
+        }
+    }
+    ok
+}
+
+/// A redirection.
+pub fn Response.to(location: str) -> Response {
+    Response { status: 303, reason: "See Other", content_type: "text/plain; charset=utf-8", body: std.bytes.of_str("see $location\n"), headers: ["Location: $location"] }
+}
+
+/// What a request without a session gets when a password is set: `.None`
+/// when it may go on (a public path, or a live session).
+pub fn login_gate(r: Request, sessions: Vec<str>) -> Option<Response> {
+    if public_path(r.path) || has_session(r, sessions) {
+        return .None
+    }
+    if r.path.starts_with("/api/") {
+        return .Some(Response.json(401, "Unauthorized", "{\"error\":\"login required\"}"))
+    }
+    .Some(Response.to("/login"))
+}
+
+/// A login form sent from somewhere else is refused (login CSRF): when the
+/// browser says where it comes from, it must be this server.
+pub fn same_origin(r: Request, bind: str, port: u64) -> bool {
+    let origin = r.header("origin") ?? ""
+    if origin.is_empty() || origin == "null" {
+        return true
+    }
+    let host = if origin.lower().starts_with("http://") { paraclet.util.from(origin, 7) } else { "" }
+    host_allowed(host, bind, port)
+}
+
+/// The session cookie, set (or cleared, with an empty token).
+pub fn session_cookie(token: str) -> str {
+    if token.is_empty() {
+        return "Set-Cookie: $SESSION_COOKIE=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+    }
+    "Set-Cookie: $SESSION_COOKIE=$token; Path=/; HttpOnly; SameSite=Strict"
+}
+
+/// A new session token: 32 random bytes, in hex.
+pub fn new_token() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(32)?
+    let hex = "0123456789abcdef"
+    let out = ""
+    for b in bytes {
+        out.push(paraclet.util.sub(hex, (b / 16).to_u64(), (b / 16).to_u64() + 1))
+        out.push(paraclet.util.sub(hex, (b % 16).to_u64(), (b % 16).to_u64() + 1))
+    }
+    out
+}

@@ -88,6 +88,7 @@ Paraclet never watches its own pane (`$TMUX_PANE`).
 | `--no-save` | Neither save nor resume. |
 | `--no-intel` | No vulnerability lookups on securitycontext.com ([Skills](skills.md)). |
 | `--offline` | Records only: no model call, no lookup, nothing leaves the machine. The catch-up reviews it later. |
+| `-p, --password PASSWORD` | A password for the web UI, asked on a login page. It shows in `ps`: prefer `[web] password_env`. Also on `webview-only`. |
 | `--events` | Prints raw tmux notifications on standard error. |
 
 `state` and `prompt` take `--settle SECONDS` (1.5 by default).

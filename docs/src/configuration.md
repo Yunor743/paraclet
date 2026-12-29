@@ -149,6 +149,7 @@ sections and the final ```` ```paraclet ```` block): it feeds the findings.
 | `enabled` | `true` | Web UI. `--no-web` turns it off. |
 | `bind` | `127.0.0.1` | Listen address. Don't expose the UI to the network. |
 | `port` | `6660` | First port tried; `--port` overrides it. If taken, the next free one (up to 20 tries, skipping 6665 to 6669, which browsers refuse). The startup line gives the address. |
+| `password_env` | `""` | **Name** of the variable holding a password for the web UI, asked on a login page; `-p` does the same but shows in `ps`. See [Web UI](web-ui.md#a-password). |
 
 ## `[journal]`
 

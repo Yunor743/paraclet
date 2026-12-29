@@ -136,6 +136,9 @@ pub struct WebConfig {
     enabled: bool = true
     bind: str = "127.0.0.1"
     port: u64 = 6660
+    /// NAME of the environment variable holding a password for the web UI
+    /// ("" = none). `-p` on the command line does the same, but shows in ps.
+    password_env: str = ""
 }
 
 /// The brain (see src/app/brain.blood): Paraclet's own notes, and the
@@ -385,6 +388,9 @@ pub fn validate(cfg: Config) fails { ConfigError } {
     if !cfg.intel.base_url.starts_with("http://") && !cfg.intel.base_url.starts_with("https://") {
         fail bad("[intel] base_url must start with http:// or https://")
     }
+    if !cfg.web.password_env.is_empty() && !is_env_name(cfg.web.password_env) {
+        fail bad("[web] password_env must be the NAME of an environment variable, not the password itself")
+    }
     if !cfg.intel.api_key_env.is_empty() && !is_env_name(cfg.intel.api_key_env) {
         fail bad("[intel] api_key_env must be the NAME of an environment variable, not the key itself")
     }
@@ -589,6 +595,7 @@ priv fn read_web(mut c: WebConfig, kv: toml.Entry) fails { ConfigError } {
     if k == "enabled" { c.enabled = want_bool("web", kv)? }
     else if k == "bind" { c.bind = want_str("web", kv)? }
     else if k == "port" { c.port = want_u64("web", kv)? }
+    else if k == "password_env" { c.password_env = want_str("web", kv)? }
     else { fail unknown("web", kv) }
 }
 

@@ -1,0 +1,46 @@
+namespace paraclet.web
+
+priv fn areq(method: str, path: str, extra: str) -> Request {
+    let raw = "$method $path HTTP/1.1\r\nHost: 127.0.0.1:6660\r\n$extra\r\n"
+    parse_request(raw) ?? Request { method: "", path: "", query: "", headers: [] }
+}
+
+test "the password is kept hashed and checked" {
+    let h = password_hash("s3cr=t +x")
+    assert h.len() == 32
+    assert password_ok("s3cr=t +x", h) && !password_ok("s3cr=t", h) && !password_ok("", h)
+    assert password_hash("").is_empty() && password_ok("anything", [])
+}
+
+test "cookies and form fields are read" {
+    let r = areq("GET", "/", "Cookie: theme=dark; paraclet_session=abc123 ; x=y\r\n")
+    assert cookie_value(r, SESSION_COOKIE) == "abc123" && cookie_value(r, "nope") == ""
+    assert form_value("user=a&password=s3cr%3Dt+%2Bx", "password") == "s3cr=t +x"
+    assert form_value("password=", "password") == "" && form_value("other=1", "password") == ""
+}
+
+test "without a session, pages go to the login and the API says 401" {
+    let sessions: Vec<str> = ["abc123"]
+    assert login_gate(areq("GET", "/", ""), sessions) is .Some(r) && r.status == 303 && r.headers.contains("Location: /login")
+    assert login_gate(areq("GET", "/api/state", ""), sessions) is .Some(a) && a.status == 401
+    assert login_gate(areq("POST", "/api/think", "X-Paraclet: think\r\n"), sessions) is .Some(p) && p.status == 401
+    assert login_gate(areq("GET", "/api/state", "Cookie: paraclet_session=wrong\r\n"), sessions) is .Some(_)
+    assert login_gate(areq("GET", "/api/state", "Cookie: paraclet_session=abc123\r\n"), sessions) is .None
+    // What the login page needs stays public.
+    assert login_gate(areq("GET", "/login", ""), sessions) is .None
+    assert login_gate(areq("GET", "/assets/app.css", ""), sessions) is .None
+    assert login_gate(areq("GET", "/assets/app.js", ""), sessions) is .Some(_)
+}
+
+test "a login form from another site is refused" {
+    assert same_origin(areq("POST", "/login", ""), "127.0.0.1", 6660)
+    assert same_origin(areq("POST", "/login", "Origin: http://127.0.0.1:6660\r\n"), "127.0.0.1", 6660)
+    assert !same_origin(areq("POST", "/login", "Origin: http://evil.example\r\n"), "127.0.0.1", 6660)
+    assert !same_origin(areq("POST", "/login", "Origin: https://127.0.0.1:6660\r\n"), "127.0.0.1", 6660)
+    assert session_cookie("t0k").contains("HttpOnly") && session_cookie("t0k").contains("SameSite=Strict") && session_cookie("").contains("Max-Age=0")
+}
+
+test "a redirection carries its location in the headers" {
+    let s = std.text.from_utf8_lossy(serialize(Response.to("/login?wrong=1"), false).view_of())
+    assert s.starts_with("HTTP/1.1 303 See Other") && s.contains("Location: /login?wrong=1\r\n") && s.contains("form-action 'self'")
+}
