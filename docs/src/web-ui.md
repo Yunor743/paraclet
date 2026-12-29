@@ -12,7 +12,12 @@ startup line gives the address.
   reviews it later.
 - **Right column**: **I suggest** (the latest next steps, seen from every
   tab), **analyze now**, the **audit phase** as the model sees it, and the
-  model, tmux and redaction status.
+  model, tmux and redaction status. Drag its left edge to make it wider
+  or narrower; drag it all the way right, or double-click the edge, and it
+  folds into a thin rail (like a browser's side panel) with the name, a
+  button to open it again, **[a]** and the GitHub link. The edge also works
+  from the keyboard (arrows, Enter folds it). Width and fold are
+  remembered; on a narrow window the column sits above the views instead.
 - **Views**:
   - **Mission**: the engagement on one circle (see [below](#mission)).
   - **Findings**: two rows of filters, **severity** (critical to

@@ -84,7 +84,7 @@ a:hover { color: #ff6a6a; }
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 440px;
+  grid-template-columns: minmax(0, 1fr) var(--side-w, 440px);
 }
 
 /* --- main column -------------------------------------------------------- */
@@ -327,7 +327,27 @@ a:hover { color: #ff6a6a; }
 
 /* --- Paraclet column ---------------------------------------------------- */
 
-.side { display: flex; flex-direction: column; min-width: 0; }
+.side { display: flex; flex-direction: column; min-width: 0; position: relative; container-type: inline-size; }
+
+/* The side panel: dragged by its left edge, folded into a rail like a
+   browser's side panel when dragged all the way right. Large screens only. */
+.resizer, .side-rail { display: none; }
+@media (min-width: 1101px) {
+  .resizer { display: block; position: absolute; left: -6px; top: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 5; touch-action: none; }
+  .resizer::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background 0.15s; }
+  .resizer:hover::after, .resizer.dragging::after, .resizer:focus-visible::after { background: var(--bone); }
+  .resizer:focus-visible { outline: none; }
+  body.resizing { cursor: col-resize; user-select: none; }
+  body.resizing iframe, body.resizing canvas { pointer-events: none; }
+  .shell.side-folded { grid-template-columns: minmax(0, 1fr) 56px; }
+  .shell.side-folded .side > :not(.side-rail):not(.resizer) { display: none; }
+  .shell.side-folded .side-rail { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 14px 0; height: 100%; }
+}
+.rail-btn { width: 36px; height: 36px; display: grid; place-items: center; font: 600 15px/1 var(--mono); color: var(--ash); background: none; border: 1px solid var(--line-strong); cursor: pointer; text-decoration: none; }
+.rail-btn:hover, .rail-btn:focus-visible { color: var(--bone); border-color: var(--bone); }
+.rail-btn.rail-act { color: var(--on-blood); background: var(--blood); border-color: var(--blood); }
+.rail-btn.rail-act:disabled { opacity: 0.5; cursor: default; }
+.rail-name { writing-mode: vertical-rl; transform: rotate(180deg); font-family: var(--gothic); font-size: 40px; line-height: 1; color: var(--bone); margin: 6px 0; }
 
 /* The halo from the engraving, drawn as concentric lines. */
 .halo {
@@ -423,7 +443,6 @@ a:hover { color: #ff6a6a; }
   .panes { grid-template-columns: minmax(0, 1fr); }
   .status { flex-wrap: wrap; padding: 8px 16px; }
   .status #status-mid { display: none; }
-  .log li:nth-last-child(n+5) { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -601,6 +620,13 @@ a:hover { color: #ff6a6a; }
 /* --- the model is not reviewing: offline, or down ------------------------------ */
 .health-banner { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--blood); color: var(--bone); background: var(--soot); }
 /* A read-only view (paraclet webview-only): nothing to press. */
-.read-only #think, .read-only #analyze, .read-only .verdict, .read-only .notes .field, .read-only .notes .actions, .read-only .questions textarea, .read-only .questions .verdict-buttons { display: none; }
+.read-only #think, .read-only #analyze, .read-only #rail-analyze, .read-only .verdict, .read-only .notes .field, .read-only .notes .actions, .read-only .questions textarea, .read-only .questions .verdict-buttons { display: none; }
 .read-only .severity-pick { pointer-events: none; }
 .read-only .severity-pick .sev-choice:not([aria-pressed="true"]) { display: none; }
+
+/* A narrow side panel (dragged): a smaller name, so the engraving stays
+   clear, and smaller stage labels. Last, to win over their own rules. */
+@container (max-width: 420px) {
+  .name { font-size: 56px; }
+  .phases { font-size: 12px; gap: 6px; }
+}

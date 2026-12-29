@@ -1024,6 +1024,7 @@ function renderSide(s) {
       last && last.status === "done" ? h("button", { type: "button", class: "wikilink details-link", onclick: () => { ui.openAdvice.add(last.id); show("analyses"); } }, last.detail_status === "done" ? "details ›" : "details (being written) ›") : null]
     : h("p", { class: "muted" }, last ? "Nothing new to suggest." : "Nothing yet. Watching."));
   $("analyze").disabled = Boolean(busy);
+  $("rail-analyze").disabled = Boolean(busy) || Boolean(s.read_only);
 
   const idx = typeof s.phase_index === "number" ? s.phase_index : -1;
   fill($("phases"), PHASES.map((p, i) => h("li", { class: i < idx ? "done" : i === idx ? "now" : null, "aria-current": i === idx ? "step" : null }, p)));
@@ -1156,7 +1157,82 @@ async function analyze() {
   }
 }
 
+// The side panel: its left edge drags it wider or narrower; dragged all the
+// way right it folds into a rail (like a browser's side panel), which opens
+// it again. Width and fold are remembered.
+const SIDE_MIN = 340;
+const SIDE_FOLD = 190;
+const MAIN_MIN = 520;
+
+function sideClamp(w) {
+  return Math.round(Math.max(SIDE_MIN, Math.min(w, window.innerWidth - MAIN_MIN)));
+}
+
+function applySide(save) {
+  const shell = document.querySelector(".shell");
+  shell.style.setProperty("--side-w", `${sideClamp(ui.sideW)}px`);
+  shell.classList.toggle("side-folded", ui.sideFolded);
+  $("resizer").setAttribute("aria-valuenow", String(ui.sideFolded ? 0 : sideClamp(ui.sideW)));
+  if (save) {
+    try { localStorage.setItem("paraclet.side", JSON.stringify({ w: ui.sideW, folded: ui.sideFolded })); } catch (_) { /* storage not available */ }
+  }
+}
+
+function setupSide() {
+  ui.sideW = 440;
+  ui.sideFolded = false;
+  try {
+    const saved = JSON.parse(localStorage.getItem("paraclet.side") || "null");
+    if (saved && Number.isFinite(saved.w)) { ui.sideW = saved.w; ui.sideFolded = Boolean(saved.folded); }
+  } catch (_) { /* storage not available */ }
+  applySide(false);
+  const r = $("resizer");
+  r.setAttribute("aria-valuemin", String(SIDE_MIN));
+  let dragging = false;
+  let startW = ui.sideW;
+  r.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    startW = ui.sideW;
+    try { r.setPointerCapture(e.pointerId); } catch (_) { /* no capture: the moves still come */ }
+    r.classList.add("dragging");
+    document.body.classList.add("resizing");
+    e.preventDefault();
+  });
+  r.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const w = window.innerWidth - e.clientX;
+    ui.sideFolded = w < SIDE_FOLD;
+    if (!ui.sideFolded) ui.sideW = sideClamp(w);
+    applySide(false);
+  });
+  const stop = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    try { r.releasePointerCapture(e.pointerId); } catch (_) { /* already released */ }
+    r.classList.remove("dragging");
+    document.body.classList.remove("resizing");
+    // Folded: it opens again at the width it had before the drag.
+    if (ui.sideFolded) ui.sideW = startW;
+    applySide(true);
+  };
+  r.addEventListener("pointerup", stop);
+  r.addEventListener("pointercancel", stop);
+  r.addEventListener("dblclick", () => { ui.sideFolded = !ui.sideFolded; applySide(true); });
+  r.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") { ui.sideFolded = false; ui.sideW = sideClamp(ui.sideW + 24); }
+    else if (e.key === "ArrowRight") { if (ui.sideW - 24 < SIDE_MIN) ui.sideFolded = true; else ui.sideW = sideClamp(ui.sideW - 24); }
+    else if (e.key === "Enter" || e.key === " ") ui.sideFolded = !ui.sideFolded;
+    else return;
+    e.preventDefault();
+    applySide(true);
+  });
+  $("rail-open").addEventListener("click", () => { ui.sideFolded = false; applySide(true); });
+  $("rail-analyze").addEventListener("click", analyze);
+  window.addEventListener("resize", () => applySide(false));
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  setupSide();
   for (const b of document.querySelectorAll(".tab, .subtab")) b.addEventListener("click", () => show(b.dataset.view));
   $("analyze").addEventListener("click", analyze);
   $("think").addEventListener("click", think);
