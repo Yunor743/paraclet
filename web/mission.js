@@ -389,7 +389,7 @@ function carry(prev, m) {
 }
 
 // One step of easing, `dt` milliseconds after the last.
-function step(dt) {
+function missionStep(dt) {
   const m = mission.model;
   if (!m) return;
   const k = mission.reduce ? 1 : 1 - Math.exp(-dt / 190);
@@ -768,7 +768,7 @@ function drawMission() {
     c.fillRect(Math.round(pt.x), 0, 1, mission.h);
     c.fillRect(0, Math.round(pt.y), mission.w, 1);
     if (!hv) {
-      const [wx, wy] = toWorld(pt.x, pt.y);
+      const [wx, wy] = missionToWorld(pt.x, pt.y);
       const r = Math.hypot(wx, wy);
       let a = Math.atan2(wy, wx) - mission.spin;
       if (a < -Math.PI / 2) a += Math.PI * 2;
@@ -874,7 +874,7 @@ function missionName(m) {
 
 // --- pointing ------------------------------------------------------------------------
 
-function toWorld(x, y) {
+function missionToWorld(x, y) {
   const cam = mission.cam;
   return [(x - mission.w / 2) / cam.s + cam.x, (y - mission.h / 2) / cam.s + cam.y];
 }
@@ -884,7 +884,7 @@ function pick(ev) {
   if (!m || !m.geo) return null;
   const rect = mission.canvas.getBoundingClientRect();
   const sx = ev.clientX - rect.left, sy = ev.clientY - rect.top;
-  const [x, y] = toWorld(sx, sy);
+  const [x, y] = missionToWorld(sx, sy);
   const g = m.geo;
   const slack = 5 / mission.cam.s;
   let best = null, bestD = Infinity;
@@ -940,7 +940,7 @@ function loop(t) {
   mission.last = t;
   mission.now = t;
   if (!mission.introAt) mission.introAt = t;
-  step(dt);
+  missionStep(dt);
   drawMission();
 }
 

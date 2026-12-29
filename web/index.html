@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/assets/app.css">
 <script src="/assets/app.js" defer></script>
 <script src="/assets/mission.js" defer></script>
+<script src="/assets/workspace.js" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -19,6 +20,7 @@
       <button type="button" class="tab" data-view="analyses">Advice <span class="count" id="count-analyses">0</span></button>
       <button type="button" class="tab" data-view="brain" title="notes Paraclet wrote in its brain">Brain <span class="count" id="count-brain">0</span></button>
       <button type="button" class="tab" data-view="introspection">Introspection <span class="count" id="count-thoughts">0</span></button>
+      <button type="button" class="tab" data-view="workspace">Workspace</button>
       <button type="button" class="tab" data-view="terminals">Terminals <span class="count" id="count-terminals">0</span></button>
       <button type="button" class="tab" data-view="timeline">Timeline</button>
       <button type="button" class="tab" data-view="engagement">Engagement</button>
@@ -96,6 +98,13 @@
           <h3 class="side-title">Skills</h3>
           <ul class="skills" id="skills-list"></ul>
         </aside>
+      </div>
+    </section>
+    <section class="view" id="view-workspace" hidden aria-labelledby="h-workspace">
+      <h2 class="visually-hidden" id="h-workspace">Workspace</h2>
+      <div class="workspace-split">
+        <nav class="workspace-tree" id="workspace-tree" aria-label="paraclet.save"></nav>
+        <article class="detail workspace-file" id="workspace-file" aria-live="polite"></article>
       </div>
     </section>
     <section class="view" id="view-terminals" hidden aria-labelledby="h-terminals">

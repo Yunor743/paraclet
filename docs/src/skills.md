@@ -26,10 +26,14 @@ introspection (`paraclet prompt` shows them).
 - **Your own** go in `~/.config/paraclet/skills/` (or `[skills] dir`). A file
   with the name of a built-in skill replaces it; a file without a
   description is skipped with a warning.
+- **This engagement's own** go in `paraclet.save/skills/`, read when
+  Paraclet starts. They replace yours and the built-in ones of the same
+  name: the rules of one client, the quirks of one network.
 - `[skills] disabled = ["vulnerability-lookup"]` leaves skills out, and
   `enabled = false` turns them all off.
 
-The Introspection tab of the [web UI](web-ui.md) lists the skills in use.
+The Workspace tab of the [web UI](web-ui.md) shows every skill in use, with
+its guide and where it comes from; the Introspection tab lists them too.
 
 ## The first skill: vulnerability lookup
 

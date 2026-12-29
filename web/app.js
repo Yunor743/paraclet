@@ -985,6 +985,7 @@ function render() {
   if (ui.view === "analyses") renderAnalyses(s);
   if (ui.view === "brain") renderBrain(s);
   if (ui.view === "introspection") renderIntrospection(s);
+  if (ui.view === "workspace") renderWorkspace(s);
   if (ui.view === "terminals") renderPanes(s);
   if (ui.view === "timeline") renderTimeline(s);
   if (ui.view === "engagement") renderEngagement(s);

@@ -23,6 +23,12 @@ startup line gives the address.
   - **Introspection**: the brain's state, **think now**, every learning and
     introspection, the [vulnerability lookups](skills.md) with their CVEs,
     and the skills in use.
+  - **Workspace**: what `paraclet.save` holds, as a tree: the brain's
+    vault (its markdown notes, by folder), the skills in use (this
+    engagement's, yours, the built-in ones) with their guides, the
+    vulnerability lookups, the findings and the runs. Click a file to read
+    it. It is built from what Paraclet holds: the server never reads a file
+    for the browser.
   - **Terminals**: each pane, its running command, its last commands with
     exit code and output, and the detection mode (`osc133` or `regex`).
   - **Timeline**: where your focus went, and for how long.

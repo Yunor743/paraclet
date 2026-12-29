@@ -169,10 +169,10 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         let it = a.intel[ii].clone()
         o.push_str("{\"label\":${js(it.lookup.label())},\"target\":${js(it.lookup.target)},\"summary\":${js(paraclet.intel.summary(it))},\"data\":${paraclet.intel.encode(it)}}")
     }
-    o.push_str("]},\"skills\":[")
+    o.push_str("]},\"save\":${js(a.opts.save)},\"skills_dir\":${js(a.cfg.skills.dir)},\"skills\":[")
     for i in 0..a.skills.len() {
         if i > 0 { o.push_str(",") }
-        o.push_str("{\"name\":${js(a.skills[i].name)},\"description\":${js(a.skills[i].description)},\"source\":${js(a.skills[i].source)}}")
+        o.push_str("{\"name\":${js(a.skills[i].name)},\"description\":${js(a.skills[i].description)},\"source\":${js(a.skills[i].source)},\"body\":${js(a.skills[i].body)}}")
     }
     o.push_str("]}")
     o.to_str() ?? "{}"

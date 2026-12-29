@@ -17,6 +17,7 @@ assets=(
   "/assets/app.css|app.css|text/css; charset=utf-8|false"
   "/assets/app.js|app.js|text/javascript; charset=utf-8|false"
   "/assets/mission.js|mission.js|text/javascript; charset=utf-8|false"
+  "/assets/workspace.js|workspace.js|text/javascript; charset=utf-8|false"
   "/favicon.svg|favicon.svg|image/svg+xml|true"
   "/assets/paraclet.webp|paraclet.webp|image/webp|true"
   "/assets/fonts/jacquard-24.woff2|fonts/jacquard-24.woff2|font/woff2|true"

@@ -353,6 +353,9 @@ pass "skills: built-in and user skills in the system prompt, disabled ones left 
 tmux -S "$sock" kill-server
 sleep 0.3
 tmux -S "$sock" -f /dev/null new-session -d -s recon -x 120 -y 30 "$shell"
+# This engagement's own skill, in paraclet.save/skills/, read at start.
+mkdir -p "$save/skills"
+printf -- '---\nname: lantern-rules\ndescription: Anything on the Lantern hosts.\n---\nNo brute force on 10.10.11.43.\n' >"$save/skills/lantern.md"
 "$bin" -c "$work/config.toml" -S "$sock" --dry-run --save "$save" >"$work/out4.txt" 2>"$work/err4.txt" &
 restarted=$!
 pids+=("$restarted")
@@ -360,6 +363,10 @@ for _ in $(seq 100); do
   curl -sf "http://127.0.0.1:$web_port/api/state" >/dev/null 2>&1 && break
   sleep 0.1
 done
+curl -s "http://127.0.0.1:$web_port/api/state" >"$work/state4.json"
+grep -q '"name":"lantern-rules"' "$work/state4.json" || fail "the engagement's own skill was not loaded"
+grep -q 'No brute force on 10.10.11.43' "$work/state4.json" || fail "the skills are served without their guide"
+grep -q '"save":"[^"]*paraclet.save"' "$work/state4.json" || fail "the state does not say where the engagement folder is"
 curl -s -X POST -H 'X-Paraclet: analyze' "http://127.0.0.1:$web_port/api/analyze" >/dev/null
 for _ in $(seq 100); do
   grep -q "# 7. Earlier runs" "$work/out4.txt" 2>/dev/null && break
@@ -386,6 +393,6 @@ kill -TERM "$recap" 2>/dev/null || true
 wait "$recap" || true
 grep -q "recap of run 1 written" "$work/err5.txt" || { cat "$work/err5.txt" >&2; fail "no recap for run 1"; }
 grep -q '"recap":"[^"]' "$save/runs/001/run.json" || fail "the recap was not saved"
-pass "tmux restarted: a new run, the earlier one summed up for the model"
+pass "tmux restarted: a new run, the earlier one summed up, the engagement's own skills read"
 
 echo "end-to-end scenario passed"

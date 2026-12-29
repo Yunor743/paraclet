@@ -32,11 +32,11 @@ priv fn open_listener(cfg: paraclet.config.WebConfig, enabled: bool) -> (Option<
     }
 }
 
-/// The skills in use: the built-in ones (embedded from skills/), and the
-/// user's own markdown files, which replace a built-in skill of the same
-/// name. A file that cannot be read or has no description is skipped, with
-/// a warning.
-priv fn load_skills(cfg: paraclet.config.SkillsConfig) -> Vec<paraclet.skills.Skill> needs { std.sys.Fs, std.sys.Stdio } {
+/// The skills: the built-in ones, the user's own markdown files (which
+/// replace a built-in skill of the same name), and the engagement's own in
+/// `paraclet.save/skills/` (which replace both). A file that cannot be read
+/// or has no description is skipped, with a warning.
+priv fn load_skills(cfg: paraclet.config.SkillsConfig, save: str) -> Vec<paraclet.skills.Skill> needs { std.sys.Fs, std.sys.Stdio } {
     let builtin: Vec<paraclet.skills.Skill> = []
     for e in paraclet.template.skills() {
         let (name, data) = e
@@ -49,22 +49,30 @@ priv fn load_skills(cfg: paraclet.config.SkillsConfig) -> Vec<paraclet.skills.Sk
             builtin.push(s)
         }
     }
-    let user: Vec<paraclet.skills.Skill> = []
-    if !cfg.dir.is_empty() && (std.sys.Fs.exists(cfg.dir) ?? false) {
-        let entries = std.sys.Fs.list(cfg.dir) ?? []
-        for e in entries {
-            if e.kind != std.sys.FileKind.File || !e.name.lower().ends_with(".md") || e.name.starts_with(".") {
-                continue
-            }
-            let path = "${cfg.dir}/${e.name}"
-            let text = std.sys.Fs.read_text(path) ?? ""
-            match paraclet.skills.parse(e.name, text, path) {
-                .Some(s) => user.push(s),
-                .None => std.sys.Stdio.eprintln("paraclet: warning: skill $path skipped (it needs a front matter with a description, and a guide)"),
-            }
+    let mine = paraclet.skills.merge(builtin, read_skill_dir(cfg.dir), [])
+    let here = if save.is_empty() { [] } else { read_skill_dir("$save/skills") }
+    paraclet.skills.merge(mine, here, cfg.disabled)
+}
+
+/// The skills in a folder, each `.md` file one skill; its path is its source.
+priv fn read_skill_dir(dir: str) -> Vec<paraclet.skills.Skill> needs { std.sys.Fs, std.sys.Stdio } {
+    let out: Vec<paraclet.skills.Skill> = []
+    if dir.is_empty() || !(std.sys.Fs.exists(dir) ?? false) {
+        return out
+    }
+    let entries = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        if e.kind != std.sys.FileKind.File || !e.name.lower().ends_with(".md") || e.name.starts_with(".") {
+            continue
+        }
+        let path = "$dir/${e.name}"
+        let text = std.sys.Fs.read_text(path) ?? ""
+        match paraclet.skills.parse(e.name, text, path) {
+            .Some(s) => out.push(s),
+            .None => std.sys.Stdio.eprintln("paraclet: warning: skill $path skipped (it needs a front matter with a description, and a guide)"),
         }
     }
-    paraclet.skills.merge(builtin, user, cfg.disabled)
+    out
 }
 
 /// Builds the application and runs the loop. Returns the exit code.
@@ -110,7 +118,7 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
             },
         }
     }
-    let skills = load_skills(cfg.skills)
+    let skills = load_skills(cfg.skills, opts.save)
     if cfg.skills.enabled {
         system_prompt.push(paraclet.skills.prompt_section(skills))
     }
