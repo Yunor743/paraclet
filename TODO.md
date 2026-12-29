@@ -62,3 +62,34 @@ millisecond, in `runs/NNN/events.jsonl`; what is missing:
   --from ... --to ... --target 10.10.11.42` to Markdown or HTML, to attach
   to an answer to the client.
 - **The time zone** written in run.json, and every time shown with it.
+
+### Ideas from Elastic Defend's Session View
+
+[Session View](https://www.elastic.co/docs/solutions/security/investigate/session-view)
+shows a Linux session as a process tree built from eBPF telemetry. Paraclet
+only sees what the tmux terminals show (no eBPF or auditd agent: that would
+need root on the attack box), but several of its ideas fit a pentest:
+
+- **A tree by entry point, host and user.** When `ssh user@10.10.11.42`,
+  `evil-winrm`, `docker exec` or a reverse shell (`nc -lvnp`) takes over a
+  pane and the prompt turns into `www-data@target:~$`, the next commands run
+  on that target, as that user. Read it from the prompt and file each
+  command under host / user / entry point: "what I did on 10.10.11.42, as
+  whom, and how I got in". For the report, and for the proof of what was
+  done (above).
+- **A badge when the user changes.** `$` turning into `#`, a `sudo -i` or a
+  `su` that worked, `uid=0(root)` in an output: often the key moment of a
+  pentest. Mark the command, maybe turn it into a finding ("root on X") with
+  the command as its evidence.
+- **Findings tied to the command that produced them**, not only to the
+  analysis: one click shows the output holding the evidence, and the
+  command carries a badge in the timeline.
+- **Replay with previous / next command**, the progress bar marking the
+  commands that printed something (with the asciinema recording above).
+- **Noise hidden by default** (`cd`, `ls`, `clear`, typos), with a switch to
+  show everything.
+- **A search that highlights and unfolds** in the Journal view.
+
+Their limits worth copying: output capped per process (512 KB by default,
+`linux.advanced.tty_io.max_kilobytes_per_process`), and passwords typed at a
+prompt never captured.
