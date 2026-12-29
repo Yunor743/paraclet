@@ -1,0 +1,81 @@
+namespace paraclet.config
+
+test "opsec: standard by default, changes nothing" {
+    let d = parse("", "", "/home/me")?
+    assert d.opsec == "standard" && !d.tools.websearch && !d.tools.webfetch && d.intel.enabled
+    // Nothing is capped: what the config writes runs.
+    let c = parse("[redact]\nenabled = false\n[tools]\nwebfetch = true\n", "", "/home/me")?
+    assert !c.redact.enabled && c.tools.webfetch
+}
+
+test "opsec: permissive turns the web tools on, unless the config turns them off" {
+    let p = parse("opsec = \"permissive\"\n", "", "/home/me")?
+    assert p.tools.websearch && p.tools.webfetch
+    let q = parse("opsec = \"permissive\"\n[tools]\nwebfetch = false\n", "", "/home/me")?
+    assert q.tools.websearch && !q.tools.webfetch
+}
+
+test "opsec: strict refuses what loosens past it, never replaces it" {
+    let base = "opsec = \"strict\"\n"
+    assert parse(base, "", "/home/me")?.opsec == "strict"
+    assert (try parse("$base[redact]\nenabled = false\n", "", "/home/me")) is .Err(_)
+    assert (try parse("$base[tools]\nwebfetch = true\n", "", "/home/me")) is .Err(_)
+    assert (try parse("$base[tools]\nwebsearch = true\n", "", "/home/me")) is .Err(_)
+    assert parse("$base[tools]\nwebsearch = true\nsearch_provider = \"searxng\"\nsearxng_url = \"https://searx.example\"\n", "", "/home/me")?.tools.websearch
+    // The suggester sends the screen unredacted: only to a local model.
+    assert (try parse("$base[llm]\nbase_url = \"https://openrouter.ai/api/v1\"\n[suggester]\nenabled = true\n", "", "/home/me")) is .Err(_)
+    assert parse("$base[llm]\nbase_url = \"http://192.168.1.20:11434/v1\"\n[suggester]\nenabled = true\n", "", "/home/me")?.suggester.enabled
+    // The CVE lookups stay: they send a product and a version.
+    assert parse(base, "", "/home/me")?.intel.enabled
+}
+
+test "opsec: airgap keeps everything on a local model" {
+    let base = "opsec = \"airgap\"\n"
+    let a = parse(base, "", "/home/me")?
+    assert !a.intel.enabled && !a.tools.websearch
+    assert (try parse("$base[llm]\nbase_url = \"https://openrouter.ai/api/v1\"\n", "", "/home/me")) is .Err(_)
+    assert (try parse("$base[llm]\nbase_url = \"http://ollama.lan:11434/v1\"\n", "", "/home/me")) is .Err(_)
+    assert (try parse("$base[intel]\nenabled = true\n", "", "/home/me")) is .Err(_)
+    assert (try parse("$base[tools]\nwebsearch = true\nsearch_provider = \"searxng\"\nsearxng_url = \"http://127.0.0.1:8888\"\n", "", "/home/me")) is .Err(_)
+    assert parse("$base[intel]\nenabled = true\nbase_url = \"http://10.0.0.5:8080\"\n", "", "/home/me")?.intel.enabled
+}
+
+test "opsec: a level that does not exist, or written in a section" {
+    assert (try parse("opsec = \"paranoid\"\n", "", "/home/me")) is .Err(_)
+    assert (try parse("opsec = 2\n", "", "/home/me")) is .Err(_)
+    match try parse("[tools]\nopsec = \"strict\"\n", "", "/home/me") {
+        .Err(e) => assert e.msg.contains("before the first [section]"),
+        .Ok(_) => assert false,
+    }
+}
+
+test "local URLs: loopback and private addresses, never a name" {
+    for u in ["http://127.0.0.1:11434/v1", "http://localhost:8080", "http://[::1]:11434/v1", "http://10.1.2.3/v1", "http://172.16.0.1", "http://172.31.255.255:80", "http://192.168.0.10:11434/v1", "http://user@127.0.0.1/x"] {
+        assert is_local_url(u)
+    }
+    for u in ["https://openrouter.ai/api/v1", "http://172.32.0.1", "http://8.8.8.8", "http://ollama.lan:11434", "http://127.0.0.1.evil.com", "http://192.169.1.1", "http://300.1.1.1"] {
+        assert !is_local_url(u)
+    }
+    assert url_host("https://user@api.example.com:8443/v1") == "api.example.com"
+}
+
+priv fn offline(c: Config) -> Config {
+    let o = c.clone()
+    o.llm.offline = true
+    o
+}
+
+priv fn unredacted(c: Config) -> Config {
+    let o = c.clone()
+    o.redact.enabled = false
+    o
+}
+
+test "what leaves the machine, as the banner says it" {
+    let d = parse("[llm]\nbase_url = \"https://openrouter.ai/api/v1\"\n", "", "/home/me")?
+    assert opsec_line(d) == "opsec standard: leaves the machine: the model calls to openrouter.ai, CVE lookups to api.securitycontext.com"
+    assert opsec_line(offline(d)) == "opsec standard: nothing leaves the machine"
+    assert opsec_line(parse("opsec = \"airgap\"\n", "", "/home/me")?) == "opsec airgap: nothing leaves the machine"
+    let p = parse("opsec = \"permissive\"\n[llm]\nbase_url = \"https://openrouter.ai/api/v1\"\n", "", "/home/me")?
+    assert opsec_line(unredacted(p)) == "opsec permissive: leaves the machine: the model calls to openrouter.ai (unredacted), CVE lookups to api.securitycontext.com, web searches (random), web pages read by webfetch"
+}

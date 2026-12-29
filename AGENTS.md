@@ -99,6 +99,13 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    sends the model is not redacted (the suggestion may hold a password seen
    on the screen); its suggestions are never written to the engagement
    folder. Nothing else may use these commands.
+17. **The opsec level caps, it never overrides.** `opsec` (top of the
+   config, `src/opsec.blood`) moves the defaults of what the config does
+   not write; under `strict` and `airgap`, a setting or an option that
+   loosens past the level is an error at startup with its reason, never a
+   value silently replaced. It is read from the config only, never from the
+   engagement file. A new setting that sends something out must be added
+   to its checks and to `leaves()`.
 
 ## Commands
 

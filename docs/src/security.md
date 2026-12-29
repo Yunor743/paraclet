@@ -5,6 +5,11 @@ Pentest terminals hold credentials, hashes and client data. Paraclet
 masked**. The [suggester](suggester.md), off by default, is the one
 exception to both: see [below](#the-suggester).
 
+How much may leave depends on the engagement: one line at the top of the
+config, `opsec = "strict"` (or `permissive`, `standard`, `airgap`), sets the
+settings below and refuses at startup any that would loosen past it. See
+[OPSEC levels](opsec.md); the startup banner says what leaves the machine.
+
 ## Read-only, enforced by the code
 
 Paraclet never sends tmux anything that changes its state (`send-keys`,

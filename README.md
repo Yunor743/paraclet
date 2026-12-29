@@ -11,7 +11,9 @@ and findings show up on its standard output and in a local web UI at
 `http://127.0.0.1:6660`. It never types anything for you, and it masks
 secrets before anything is sent to the model. The one exception is off by
 default: the suggester, which completes the command you are typing when you
-press M-s.
+press M-s. One line of the config, `opsec = "strict"` (or `permissive`,
+`airgap`), decides what may leave your machine, and refuses the settings
+that would break it.
 
 It also keeps its own notes on the engagement, an Obsidian-style vault, and
 when you step away it rereads everything and proposes attack paths you may

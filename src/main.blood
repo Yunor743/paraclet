@@ -1,7 +1,7 @@
 /// Paraclet: entry point and command line.
 namespace paraclet
 
-pub const VERSION: str = "0.2.1"
+pub const VERSION: str = "0.2.2"
 
 /// Options shared by every command.
 @derive(cli.Command)
@@ -87,7 +87,7 @@ pub struct InitOpts {
 
 /// Paraclet: it stands behind you. A pentest advisor that watches tmux, read-only.
 @derive(cli.Command)
-@cli.Command(name: "paraclet", version: "0.2.1")
+@cli.Command(name: "paraclet", version: "0.2.2")
 pub enum Cmd {
     /// Attach to tmux, give advice on standard output and serve the web UI (default command).
     Attach { common: Common, run: AttachOpts }
@@ -313,12 +313,21 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         return paraclet.check.run(cfg, path)
     }
     let opts = paraclet.app.Options { no_redact: common.no_redact, targets: common.target.clone(), color: color_wanted(), journal: cfg.journal.path.clone(), self_pane: std.sys.Env.var("TMUX_PANE") ?? "" }
+    // The opsec level caps the command line too.
+    if common.no_redact && paraclet.config.opsec_caps(cfg.opsec) {
+        std.sys.Stdio.eprintln("paraclet: --no-redact is above opsec \"${cfg.opsec}\": secrets must be masked (or lower opsec in the config)")
+        return 1
+    }
     match cmd {
         .Attach { run, .. } => {
             opts.dry_run = run.dry_run
             opts.offline = run.offline || cfg.llm.offline
             opts.web_password_hash = web_password(cfg, run.password)
             opts.web = !run.no_web && cfg.web.enabled
+            if opts.web && opts.web_password_hash.is_empty() && paraclet.config.opsec_caps(cfg.opsec) {
+                std.sys.Stdio.eprintln(web_password_wanted(cfg.opsec))
+                return 1
+            }
             opts.events = run.events
             if run.no_intel {
                 cfg.intel.enabled = false
@@ -348,6 +357,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
             opts.mode = paraclet.app.Mode.View
             opts.web = true
             opts.web_password_hash = web_password(cfg, view.password)
+            if opts.web_password_hash.is_empty() && paraclet.config.opsec_caps(cfg.opsec) {
+                std.sys.Stdio.eprintln(web_password_wanted(cfg.opsec))
+                return 1
+            }
             opts.save = paraclet.config.expand_path(view.save.clone() ?? "paraclet.save", "", home_dir())
             match view.port {
                 .Some(port) => cfg.web.port = port,
@@ -392,6 +405,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     provide { std.tasks.PoolTasks } {
         paraclet.app.run(cfg, opts, key)
     }
+}
+
+/// The web UI shows the terminals in clear: strict and airgap want a password.
+priv fn web_password_wanted(level: str) -> str {
+    "paraclet: opsec \"$level\" wants a password on the web UI, which shows your terminals in clear: set [web] password_env (or -p), or run with --no-web"
 }
 
 /// The web UI's password: from `-p` (with a warning: anyone on the machine

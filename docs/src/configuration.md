@@ -13,6 +13,23 @@ it never replaces a file unless you add `--force`.
 Command line options win over the file: `-e`, `-m`, `-t`, `-L`, `-S`,
 `--port`, `--journal`. `-L` clears a `socket_path`, `-S` a `socket_name`.
 
+## `opsec`
+
+The one key outside a section, at the top of the file, before the first
+`[section]`:
+
+```toml
+opsec = "standard"   # permissive, standard, strict, airgap
+```
+
+It moves the defaults of what may leave the machine (`permissive` turns
+the web tools on, `airgap` the CVE lookups off), and `strict` and `airgap`
+**refuse at startup** a setting that loosens past them: redaction off,
+`webfetch`, `websearch` but through your SearXNG, the suggester with a
+remote model, a web UI without a password, and for `airgap` a model that is
+not local. Read from this file only, never from the engagement file. The
+whole story is in [OPSEC levels](opsec.md).
+
 ## `[tmux]`
 
 | Key | Default | Role |
@@ -227,8 +244,8 @@ Tools the learning and the introspection may call, see
 | `roots` | `[]` | More folders the file tools may read: your loot, your scans. |
 | `subagent` | `true` | Hand a side question to a subagent with the same tools. |
 | `subagent_max_steps` | `5` | Its rounds of tool calls. |
-| `websearch` | `false` | Search the web. Off by default: a query goes to a third party ([why](brain.md#why-they-are-off-by-default)). |
-| `webfetch` | `false` | Read a public web page. Off by default, like `websearch`. |
+| `websearch` | `false` | Search the web. Off by default: a query goes to a third party ([why](brain.md#why-they-are-off-by-default)). On with `opsec = "permissive"`; only through `searxng` with `"strict"`; refused with `"airgap"`. |
+| `webfetch` | `false` | Read a public web page. Off by default, like `websearch`. On with `opsec = "permissive"`; refused with `"strict"` and `"airgap"`. |
 | `search_provider` | `"random"` | `random` (Exa or Parallel, whichever answers, no key needed), `exa`, `parallel` or `searxng`. |
 | `searxng_url` | `""` | Your SearXNG instance, for `searxng`. |
 | `search_api_key_env` | `""` | **Name** of the variable holding a key for `search_provider` (optional). |

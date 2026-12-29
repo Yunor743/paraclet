@@ -78,7 +78,7 @@ Watch, wait for the right moment, speak briefly, remember everything.
 <pre class="term"><span class="t-prompt">$</span> <span class="t-cmd">nix run</span> <span class="t-arg">github:Yunor743/paraclet</span> <span class="t-flag">--</span> <span class="t-cmd">init</span> <span class="t-flag">-c</span> <span class="t-arg">paraclet.toml</span>
 <span class="t-prompt">$</span> <span class="t-cmd">nvim</span> <span class="t-arg">engagement.md</span> <span class="t-comment"># the scope and rules of the pentest</span>
 <span class="t-prompt">$</span> <span class="t-cmd">nix run</span> <span class="t-arg">github:Yunor743/paraclet</span> <span class="t-flag">--</span> <span class="t-flag">-c</span> <span class="t-arg">paraclet.toml</span> <span class="t-flag">-e</span> <span class="t-arg">engagement.md</span>
-<span class="t-info">paraclet 0.2.1: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at http://127.0.0.1:6660</span>
+<span class="t-info">paraclet 0.2.2: tmux 3.5 (default server), model qwen2.5-coder:14b on 127.0.0.1:11434, web UI at http://127.0.0.1:6660</span>
 
 <span class="t-head">[14:02:13] paraclet · command_finished · %3 (audit:recon)</span>
 <span class="t-label">CONTEXT:</span> nmap scan finished on 10.10.11.42.
@@ -145,6 +145,19 @@ One call at a time; what comes meanwhile is merged. The context hash unchanged? 
 </div>
 
 <p class="muted small">Any OpenAI-compatible API: Ollama on your machine, or a provider. With a local model, nothing leaves.</p>
+
+---
+
+# One line for OPSEC
+
+`opsec = "strict"` at the top of the config.
+
+- **permissive**: a lab, a CTF. The web tools on.
+- **standard**: the defaults.
+- **strict**: a real client. Redaction forced, no webfetch, searches only through your SearXNG, a password on the web UI.
+- **airgap**: nothing leaves but to a local model.
+
+A setting that loosens past the level is refused at startup, with its reason, never silently replaced. The banner says what leaves the machine.
 
 ---
 

@@ -98,5 +98,9 @@ the one exception to both, and only when you turn it on:
   engagement, give the suggester a local model (`model`), or leave it off.
 - Suggestions are never written to the engagement folder or a journal.
 
+With `opsec = "strict"`, the suggester only starts when the model is local
+(`[llm] base_url` on your machine or your network): the screen it sends is
+not redacted. See [OPSEC levels](opsec.md).
+
 The details are in [Security and privacy](security.md#the-suggester), and
 what it cannot do yet in [Known limitations](limitations.md#suggester).

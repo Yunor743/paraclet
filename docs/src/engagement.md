@@ -24,6 +24,10 @@ engagement_path = "~/audits/lantern/engagement.md"
   windows, VPN address.
 - **Your notes**: what you already saw or ruled out.
 
+What Paraclet may send out is not set here: an `OPSEC:` line is read by the
+model like the rest, and changes no setting. The level lives in the config,
+`opsec = "strict"` ([OPSEC levels](opsec.md)).
+
 Full example: [`engagement.example.md`](https://github.com/Yunor743/paraclet/blob/main/engagement.example.md).
 
 ```markdown

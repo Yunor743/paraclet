@@ -1163,7 +1163,7 @@ function renderSide(s) {
   const f = s.focus;
   $("status-left").textContent = `[${(s.sessions || []).join(" ") || "no session"}]${f ? ` ${f.pane} ${f.label}*` : ""}`;
   $("status-mid").textContent = `${(s.findings || []).length} finding(s) · ${(s.analyses || []).length} advice`;
-  $("status-right").textContent = s.read_only ? "read-only view" : busy ? "analysis running" : s.offline ? "offline: recording only" : s.dry_run ? "dry run: no model calls" : "watching";
+  $("status-right").textContent = (s.read_only ? "read-only view" : busy ? "analysis running" : s.offline ? "offline: recording only" : s.dry_run ? "dry run: no model calls" : "watching") + (s.opsec ? ` · opsec ${s.opsec}` : "");
   renderHealth(s);
   renderScope(s);
 }

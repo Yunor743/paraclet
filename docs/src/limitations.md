@@ -67,6 +67,13 @@
 - The folder's **history** keeps every state: a note archived or rewritten
   is still in the commits before it.
 
+## OPSEC levels
+
+- A local model is recognized by its address only (`localhost` or a private
+  IP in `base_url`): a name is refused under `airgap` even when it is local,
+  and what a local box forwards to is out of sight.
+- A level caps Paraclet's own traffic, not your tools.
+
 ## Suggester
 
 - It only adds at the cursor, and the cursor must be at the end of the

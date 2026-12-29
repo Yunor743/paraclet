@@ -187,6 +187,10 @@ So:
 They only serve the learning and the introspection, never the live advice:
 turning them off costs you nothing while you work.
 
+The [OPSEC level](opsec.md) does this for you: `opsec = "permissive"` turns
+them both on, `"strict"` refuses `webfetch` and allows `websearch` only
+through `searxng`, and `"airgap"` refuses both.
+
 Each call shows up under its pass in the Introspection tab ("4 tool
 calls"), refusals included, and stays in the run's journal.
 

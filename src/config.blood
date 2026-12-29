@@ -319,6 +319,9 @@ pub struct ToolsConfig {
 }
 
 pub struct Config {
+    /// What may leave the machine (see src/opsec.blood): "permissive",
+    /// "standard", "strict" or "airgap". Read from the config only.
+    opsec: str = "standard"
     tmux: TmuxConfig = TmuxConfig {}
     state: StateConfig = StateConfig {}
     focus: FocusConfig = FocusConfig {}
@@ -361,9 +364,22 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
     }
     let cfg = Config {}
     let .Table(sections) = doc else { fail bad("the TOML document is not a table") }
+    // The keys the config writes: the opsec level leaves them alone.
+    let written: Vec<str> = []
     for e in sections {
         let section = e.key.clone()
+        // The one setting outside a section.
+        if section == "opsec" {
+            match e.value {
+                .Str { v } => { cfg.opsec = v.clone() },
+                _ => fail bad("opsec must be a string: \"permissive\", \"standard\", \"strict\" or \"airgap\""),
+            }
+            continue
+        }
         let .Table(entries) = e.value else { fail bad("\"$section\" must be a [${section}] section") }
+        for kv in entries {
+            written.push("$section.${kv.key}")
+        }
         if section == "tmux" {
             for kv in entries { read_tmux(mut cfg.tmux, kv)? }
         } else if section == "state" {
@@ -414,12 +430,19 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
         roots.push(expand_path(r, base_dir, home))
     }
     cfg.tools.roots = roots
+    if is_opsec(cfg.opsec) {
+        apply_opsec(mut cfg, written)
+    }
     validate(cfg)?
     cfg
 }
 
 /// Consistency checks once everything is read.
 pub fn validate(cfg: Config) fails { ConfigError } {
+    if !is_opsec(cfg.opsec) {
+        fail bad("opsec must be \"permissive\", \"standard\", \"strict\" or \"airgap\" (at the top of the config, before any [section])")
+    }
+    check_opsec(cfg)?
     if cfg.web.port == 0 || cfg.web.port > 65535 {
         fail bad("[web] port must be between 1 and 65535")
     }
@@ -550,6 +573,10 @@ priv fn want_strs(sec: str, kv: toml.Entry) -> Vec<str> fails { ConfigError } {
 }
 
 priv fn unknown(sec: str, kv: toml.Entry) -> ConfigError {
+    if kv.key == "opsec" {
+        // TOML reads a key written after a [section] as part of it.
+        return bad("opsec is read at the top of the config only: move it before the first [section] (here it is under [$sec])")
+    }
     bad("unknown key [$sec] ${kv.key}")
 }
 

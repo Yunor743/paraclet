@@ -31,6 +31,7 @@ src/
                         webview-only, init)
   check.blood           diagnostics
   config.blood          TOML config
+  opsec.blood           the opsec level: defaults, cap, what leaves
   util.blood            substrings, JSON, hashes
   tmux/protocol.blood   control mode protocol
   tmux/tmux.blood       read commands, allowlist

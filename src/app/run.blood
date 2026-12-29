@@ -180,6 +180,11 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
         let web_line = if web_on { "web UI at http://${cfg.web.bind}:$port$protected" } else { "no web UI" }
         let llm_line = if opts.offline { "offline (recording only: nothing leaves, the catch-up reviews it later)" } else if opts.dry_run { "dry run (no model calls)" } else { "model ${cfg.llm.model} on ${host_of(cfg.llm.base_url)}" }
         std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION}: tmux ${version.0}.${version.1} (${tmux.describe()}), $llm_line, $web_line")
+        // What leaves, as it runs: the command line applied.
+        let running = cfg.clone()
+        running.llm.offline = opts.offline
+        running.redact.enabled = cfg.redact.enabled && !opts.no_redact
+        std.sys.Stdio.eprintln("paraclet: ${paraclet.config.opsec_line(running)}")
     }
     let code: u8 = 0
     let orders = std.sync.Channel.new<paraclet.tmux.Order>(0)

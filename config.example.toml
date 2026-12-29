@@ -6,6 +6,19 @@
 # otherwise. An unknown key is rejected at startup.
 # Relative paths are resolved from the directory of this file.
 
+# OPSEC level: what may leave the machine. It moves the defaults of the
+# settings this file does not write, and strict and airgap refuse at startup
+# a setting that loosens past them (never silently replaced).
+#   permissive  a lab, a CTF: websearch and webfetch on
+#   standard    the defaults written below
+#   strict      a real client: redaction forced, no webfetch, websearch only
+#               through your SearXNG, the suggester only with a local model,
+#               a password on the web UI
+#   airgap      strict, and nothing leaves but to a local model: [llm]
+#               base_url local (an IP or localhost), no CVE lookups, no web
+# Read here only, never from the engagement file. Keep it above [tmux].
+opsec = "standard"
+
 [tmux]
 # tmux server to watch. Nothing set means the default server.
 # socket_name = "work"                  # like tmux -L work

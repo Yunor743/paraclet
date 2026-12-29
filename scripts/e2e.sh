@@ -89,11 +89,26 @@ done
 
 # 1. Setup check.
 "$bin" check -c "$work/config.toml" -S "$sock" >"$work/check.txt" 2>&1 || fail "check: $(cat "$work/check.txt")"
+grep -q 'opsec standard: nothing leaves the machine' "$work/check.txt" || fail "check does not say what leaves the machine"
 pass "check"
+
+# The opsec level caps the config and the command line: refused at once,
+# never silently replaced. (timeout: a refusal missed would start watching.)
+printf 'opsec = "strict"\n[llm]\nbase_url = "http://127.0.0.1:%s/v1"\nmodel = "mock"\n' "$llm_port" >"$work/strict.toml"
+{ cat "$work/strict.toml"; printf '[tools]\nwebfetch = true\n'; } >"$work/strict-bad.toml"
+timeout 10 "$bin" check -c "$work/strict-bad.toml" -S "$sock" >"$work/opsec.txt" 2>&1 && fail "opsec strict let webfetch through"
+grep -q 'webfetch is above opsec "strict"' "$work/opsec.txt" || fail "opsec strict: no reason given: $(cat "$work/opsec.txt")"
+timeout 10 "$bin" -c "$work/strict.toml" -S "$sock" --no-save --no-redact >"$work/opsec.txt" 2>&1 && fail "opsec strict let --no-redact through"
+grep -q -- '--no-redact is above opsec "strict"' "$work/opsec.txt" || fail "opsec strict: --no-redact refused without a reason: $(cat "$work/opsec.txt")"
+timeout 10 "$bin" -c "$work/strict.toml" -S "$sock" --no-save >"$work/opsec.txt" 2>&1 && fail "opsec strict let a web UI without a password through"
+grep -q 'wants a password on the web UI' "$work/opsec.txt" || fail "opsec strict: the web UI password was not asked for: $(cat "$work/opsec.txt")"
+pass "opsec: strict refuses webfetch, --no-redact and a web UI without a password, each with its reason"
 
 # 2. Paraclet watching.
 "$bin" -c "$work/config.toml" -S "$sock" --journal "$work/run.jsonl" --save "$work/paraclet.save" >"$work/out.txt" 2>"$work/err.txt" &
 paraclet=$!
+for _ in $(seq 50); do grep -q '^paraclet: opsec ' "$work/err.txt" && break; sleep 0.1; done
+grep -q '^paraclet: opsec standard: nothing leaves the machine' "$work/err.txt" || fail "the banner does not say what leaves the machine"
 pids+=("$paraclet")
 
 for _ in $(seq 100); do

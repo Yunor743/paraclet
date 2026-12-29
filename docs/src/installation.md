@@ -39,7 +39,7 @@ The build runs offline in the Nix sandbox, tests included.
 Each release ships a static (musl) binary:
 
 ```console
-$ VERSION=0.2.1
+$ VERSION=0.2.2
 $ curl -LO https://github.com/Yunor743/paraclet/releases/download/v$VERSION/paraclet-$VERSION-x86_64-linux.tar.gz
 $ curl -LO https://github.com/Yunor743/paraclet/releases/download/v$VERSION/paraclet-$VERSION-x86_64-linux.tar.gz.sha256
 $ sha256sum -c paraclet-$VERSION-x86_64-linux.tar.gz.sha256
@@ -69,7 +69,7 @@ and mdBook. Without Nix: the Blood 0.0.25 toolchain
 
 ```console
 $ paraclet check
-ok  paraclet 0.2.1: no config file, using defaults
+ok  paraclet 0.2.2: no config file, using defaults
 ok  tmux 3.5
 ok  tmux server (default server): 2 session(s): audit, notes
 ok  engagement: no file configured, the model won't know the scope (option -e)

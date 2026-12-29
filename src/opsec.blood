@@ -1,0 +1,175 @@
+/// The OPSEC level: `opsec` at the top of the config, and only there (the
+/// engagement file never changes it). One setting that moves the defaults of
+/// what may leave the machine, and caps it.
+///
+/// - `permissive`: a lab, a CTF. The web tools are on, unless the config
+///   turns them off.
+/// - `standard`: the defaults as they are, nothing capped.
+/// - `strict`: a real client. Redaction stays on, no webfetch, websearch
+///   only through your own SearXNG, the suggester (unredacted) only with a
+///   local model, a password on the web UI.
+/// - `airgap`: strict, and nothing leaves but to a local model: the model on
+///   this machine or the local network, no CVE lookups, no web tools.
+///
+/// A level only moves the settings the config does not write. A setting the
+/// config writes that loosens past the level is an error at startup, never
+/// silently replaced: what the config says is what runs.
+namespace paraclet.config
+
+pub fn is_opsec(s: str) -> bool {
+    s == "permissive" || s == "standard" || s == "strict" || s == "airgap"
+}
+
+/// strict and airgap cap the config; permissive and standard do not.
+pub fn opsec_caps(level: str) -> bool {
+    level == "strict" || level == "airgap"
+}
+
+/// Moves the settings the config did not write (`written`, as
+/// `section.key`) to the level's defaults.
+pub fn apply_opsec(mut cfg: Config, written: Vec<str>) {
+    if cfg.opsec == "permissive" {
+        if !has(written, "tools.websearch") {
+            cfg.tools.websearch = true
+        }
+        if !has(written, "tools.webfetch") {
+            cfg.tools.webfetch = true
+        }
+    }
+    if cfg.opsec == "airgap" && !has(written, "intel.enabled") {
+        cfg.intel.enabled = false
+    }
+}
+
+/// What the level refuses in the config.
+pub fn check_opsec(cfg: Config) fails { ConfigError } {
+    let level = cfg.opsec.clone()
+    if !opsec_caps(level) {
+        return
+    }
+    let lower = "or lower opsec"
+    if !cfg.redact.enabled {
+        fail bad("[redact] enabled = false is above opsec \"$level\": secrets must be masked ($lower)")
+    }
+    if cfg.tools.webfetch {
+        fail bad("[tools] webfetch is above opsec \"$level\": it reads pages on third-party sites ($lower)")
+    }
+    if level == "airgap" {
+        if !is_local_url(cfg.llm.base_url) {
+            fail bad("[llm] base_url is above opsec \"airgap\": the model must run on this machine or the local network, written as localhost or a private IP address ($lower)")
+        }
+        if cfg.intel.enabled && !is_local_url(cfg.intel.base_url) {
+            fail bad("[intel] enabled is above opsec \"airgap\": the lookups go to ${url_host(cfg.intel.base_url)} ($lower)")
+        }
+        if cfg.tools.websearch {
+            fail bad("[tools] websearch is above opsec \"airgap\": a search leaves the machine, even through SearXNG ($lower)")
+        }
+        return
+    }
+    if cfg.tools.websearch && cfg.tools.search_provider != "searxng" {
+        fail bad("[tools] websearch is above opsec \"strict\": use search_provider = \"searxng\" with your own instance ($lower)")
+    }
+    if cfg.suggester.enabled && !is_local_url(cfg.llm.base_url) {
+        fail bad("[suggester] is above opsec \"strict\": it sends the screen unredacted, so it needs a local model, [llm] base_url on this machine or the local network ($lower)")
+    }
+}
+
+/// What leaves the machine with this config, as it runs (`llm.offline`
+/// and `redact.enabled` with the command line applied): empty for nothing.
+priv fn leaves(cfg: Config) -> Vec<str> {
+    let out: Vec<str> = []
+    let redacted = cfg.redact.enabled
+    if cfg.llm.offline {
+        return out
+    }
+    if !is_local_url(cfg.llm.base_url) {
+        out.push("the model calls to ${url_host(cfg.llm.base_url)}${if redacted { "" } else { " (unredacted)" }}")
+        if cfg.suggester.enabled && redacted {
+            out.push("the suggester's screens to ${url_host(cfg.llm.base_url)} (unredacted)")
+        }
+    }
+    if cfg.intel.enabled && !is_local_url(cfg.intel.base_url) {
+        out.push("CVE lookups to ${url_host(cfg.intel.base_url)}")
+    }
+    if cfg.tools.websearch {
+        out.push(if cfg.tools.search_provider == "searxng" { "web searches through ${url_host(cfg.tools.searxng_url)}" } else { "web searches (${cfg.tools.search_provider})" })
+    }
+    if cfg.tools.webfetch {
+        out.push("web pages read by webfetch")
+    }
+    out
+}
+
+/// The line the banner and `paraclet check` print, for the config as it
+/// runs (see `leaves`).
+pub fn opsec_line(cfg: Config) -> str {
+    let l = leaves(cfg)
+    if l.is_empty() {
+        return "opsec ${cfg.opsec}: nothing leaves the machine"
+    }
+    "opsec ${cfg.opsec}: leaves the machine: ${std.text.join(l, ", ")}"
+}
+
+/// The host of a URL, without its port or brackets.
+pub fn url_host(url: str) -> str {
+    let rest = url.trim()
+    if paraclet.util.find(rest, "://", 0) is .Some(i) {
+        rest = paraclet.util.from(rest, i + 3)
+    }
+    if paraclet.util.find(rest, "/", 0) is .Some(i) {
+        rest = paraclet.util.sub(rest, 0, i)
+    }
+    if paraclet.util.find(rest, "@", 0) is .Some(i) {
+        rest = paraclet.util.from(rest, i + 1)
+    }
+    if rest.starts_with("[") {
+        return match paraclet.util.find(rest, "]", 0) {
+            .Some(i) => paraclet.util.sub(rest, 1, i),
+            .None => rest,
+        }
+    }
+    if paraclet.util.find(rest, ":", 0) is .Some(i) {
+        rest = paraclet.util.sub(rest, 0, i)
+    }
+    rest
+}
+
+/// Whether a URL points at this machine or the local network: `localhost`,
+/// `::1`, or a loopback or private IPv4 address. A name is not trusted, it
+/// may resolve anywhere.
+pub fn is_local_url(url: str) -> bool {
+    let h = url_host(url)
+    if h == "localhost" || h == "::1" {
+        return true
+    }
+    let parts = h.split(".")
+    if parts.len() != 4 {
+        return false
+    }
+    let n: Vec<u64> = []
+    for p in parts {
+        if p.is_empty() || p.len() > 3 {
+            return false
+        }
+        for i in 0..p.len() {
+            if p.byte(i) < '0' || p.byte(i) > '9' {
+                return false
+            }
+        }
+        let v = std.num.parse_u64(p) ?? 256
+        if v > 255 {
+            return false
+        }
+        n.push(v)
+    }
+    n[0] == 127 || n[0] == 10 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && n[1] >= 16 && n[1] <= 31)
+}
+
+priv fn has(v: Vec<str>, s: str) -> bool {
+    for x in v {
+        if x == s {
+            return true
+        }
+    }
+    false
+}

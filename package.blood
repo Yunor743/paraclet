@@ -1,6 +1,6 @@
 Package {
     name: "paraclet"
-    version: "0.2.1"
+    version: "0.2.2"
     entry: "paraclet.main"
     src: "src"
     deps: [Dep { name: "regex", source: .Blood }, Dep { name: "toml", source: .Blood }]

@@ -14,6 +14,7 @@
 - [Skills and vulnerability intel](skills.md)
 - [How it works](how-it-works.md)
 - [Security and privacy](security.md)
+- [OPSEC levels](opsec.md)
 - [Known limitations](limitations.md)
 - [Development](development.md)
 - [Art direction](art-direction.md)
