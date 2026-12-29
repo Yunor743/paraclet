@@ -59,6 +59,6 @@ Everything else lives at **<https://yunor743.github.io/paraclet/>**:
 installation, configuration, shell marks, web UI, the brain, security and
 development.
 The sources of the documentation are in [`docs/`](docs/src).
-A presentation (Slidev) is in [`slides/`](slides/slides.md).
+A presentation (Slidev) is in [`slides/`](slides/slides.md), also as a [PDF](slides/paraclet.pdf).
 
 [Vibecoded in blood 🩸](https://blood-lang.org/)

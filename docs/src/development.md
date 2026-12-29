@@ -168,8 +168,14 @@ GitHub Actions**); until then `configure-pages` fails and the site answers
 
 ```console
 $ slidev slides/slides.md                    # present, with live reload
-$ slidev build slides/slides.md --out dist   # a static site in slides/dist
+$ scripts/build-slides.sh                     # slides/dist and slides/paraclet.pdf
 ```
+
+`slides/dist` (a static site with relative paths, it opens from any folder
+behind a web server) and `slides/paraclet.pdf` are committed: run
+`scripts/build-slides.sh` again after any change in `slides/`. The PDF is
+made of screenshots at twice the resolution, so its text is not
+selectable.
 
 It follows the [art direction](art-direction.md): its own theme in
 `slides/styles/` and `slides/layouts/` (cover, section, one symbol per

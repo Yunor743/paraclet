@@ -89,7 +89,8 @@ scripts/e2e.sh ./paraclet      # full scenario: isolated tmux, fake model, web U
 nix flake check                # offline package + tests + embedded files up to date
 nix build .#release            # archive with the static binary
 mdbook serve docs              # documentation
-slidev slides/slides.md        # presentation (slidev build slides/slides.md to check it builds)
+slidev slides/slides.md        # presentation
+scripts/build-slides.sh        # slides/dist and slides/paraclet.pdf (committed)
 ```
 
 Before you call a change done: `blood test --all-reaching`, `blood lint`,
@@ -122,7 +123,9 @@ dependencies, the flake or `web/` change.
 - **Slides** (`slides/`, Slidev, in the dev shell): the same art direction
   as the web UI and the docs (`docs/src/art-direction.md`), red only for the
   AI stepping in. Fonts and engravings are symbolic links to `web/` and
-  `docs/src/`, never copies.
+  `docs/src/`, never copies. After a change in `slides/`, run
+  `scripts/build-slides.sh` and commit `slides/dist` and `slides/paraclet.pdf`
+  with it.
 - **Tests next to the code** (`foo_tests.blood`). Pure logic is tested
   without the system (injected clock in `trigger.blood`, pure functions in
   `context.blood`, `findings.blood`, `brain.blood`, `app/save.blood`,

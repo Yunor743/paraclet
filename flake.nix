@@ -71,6 +71,10 @@
           pkgs.nodejs
           # The presentation (slides/, Slidev).
           pkgs.slidev-cli
+          # scripts/build-slides.sh: the PDF, from screenshots.
+          pkgs.chromium
+          pkgs.img2pdf
+          pkgs.python3
         ];
         shellHook = ''
           echo "paraclet: $(blood --version)"
@@ -78,7 +82,7 @@
           echo "  blood build -o paraclet   binary"
           echo "  scripts/e2e.sh    end-to-end scenario"
           echo "  mdbook serve docs documentation"
-          echo "  slidev slides/slides.md   presentation"
+          echo "  slidev slides/slides.md   presentation (scripts/build-slides.sh: dist + PDF)"
         '';
       };
 

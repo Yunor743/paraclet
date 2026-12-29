@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" font-family="IBM Plex Mono, ui-monospace, monospace" font-size="13">
+  <defs>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#dc2440"/></marker>
+    <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#99938e"/></marker>
+  </defs>
+  <rect width="960" height="360" fill="#0a0909"/>
+
+  <!-- The human's audit -->
+  <text x="20" y="74" fill="#f1eeea" letter-spacing="1.5">YOU</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="110" y="56" width="160" height="26" fill="#f1eeea"/>
+    <text x="190" y="74" fill="#0a0909">recon</text>
+    <rect x="276" y="56" width="200" height="26" fill="#f1eeea"/>
+    <text x="376" y="74" fill="#0a0909">enumeration</text>
+    <rect x="482" y="56" width="110" height="26" fill="none" stroke="#99938e" stroke-dasharray="4 4"/>
+    <text x="537" y="74" fill="#99938e">stuck</text>
+    <rect x="598" y="56" width="190" height="26" fill="#f1eeea"/>
+    <text x="693" y="74" fill="#0a0909">exploitation</text>
+    <rect x="794" y="56" width="126" height="26" fill="#f1eeea"/>
+    <text x="857" y="74" fill="#0a0909">report</text>
+  </g>
+
+  <!-- Paraclet's pulse underneath -->
+  <text x="20" y="184" fill="#dc2440" letter-spacing="1.5">PARACLET</text>
+  <path d="M110 180 L160 180 L166 186 L172 160 L178 196 L184 180 L320 180 L326 186 L332 160 L338 196 L344 180 L524 180 L530 186 L536 152 L542 200 L548 180 L690 180 L696 186 L702 160 L708 196 L714 180 L860 180 L866 186 L872 160 L878 196 L884 180 L920 180" fill="none" stroke="#dc2440" stroke-width="2"/>
+
+  <line x1="537" y1="86" x2="537" y2="146" stroke="#99938e" stroke-dasharray="4 4" marker-end="url(#m)"/>
+  <text x="547" y="120" fill="#99938e" font-size="12">analyze now</text>
+
+  <g font-size="12">
+    <line x1="172" y1="204" x2="172" y2="236" stroke="#3b3533"/>
+    <text x="172" y="252" fill="#f1eeea">hypothesis: anon FTP</text>
+    <line x1="332" y1="204" x2="332" y2="276" stroke="#3b3533"/>
+    <text x="332" y="292" fill="#f1eeea">missed clue: a version in a banner</text>
+    <line x1="536" y1="206" x2="536" y2="236" stroke="#3b3533"/>
+    <text x="536" y="252" fill="#f1eeea">a fresh look</text>
+    <line x1="702" y1="204" x2="702" y2="276" stroke="#3b3533"/>
+    <text x="702" y="292" fill="#dc2440">warning: out of scope</text>
+    <line x1="872" y1="204" x2="872" y2="316" stroke="#3b3533"/>
+    <text x="920" y="332" fill="#f1eeea" text-anchor="end">leads still open, in the web UI</text>
+  </g>
+
+</svg>
