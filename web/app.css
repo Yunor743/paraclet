@@ -382,6 +382,9 @@ a:hover { color: #ff6a6a; }
 .meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0; font-size: 13px; }
 .meta dt { color: var(--ash); }
 .meta dd { margin: 0; overflow-wrap: anywhere; }
+/* The repository, discreet: grey, lighter on hover, never red. */
+.repo { display: inline-flex; align-self: flex-start; margin-top: 0; color: var(--ash); opacity: 0.6; }
+.repo:hover, .repo:focus-visible { color: var(--bone); opacity: 1; }
 
 /* --- status bar ---------------------------------------------------------- */
 

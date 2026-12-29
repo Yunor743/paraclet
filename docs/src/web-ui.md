@@ -43,6 +43,8 @@ startup line gives the address.
   - **Timeline**: where your focus went, and for how long.
   - **Engagement**: the engagement file as Paraclet reads it.
 - **Status bar**: sessions, the pane you are on, counts, model status.
+- A small GitHub mark at the bottom of the right column opens the
+  project's repository in a new tab.
 
 Each view has an address (`/#findings`, `/#brain`...); `a` asks for an
 analysis. Everything is built in, so it works offline.
