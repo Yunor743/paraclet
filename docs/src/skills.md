@@ -11,6 +11,7 @@ Each skill is a markdown file with a small front matter:
 ---
 name: smb-null-session
 description: An SMB service shows up.
+triggers: smb, 445, nxc, smbclient
 ---
 
 Try a null session before anything else: `nxc smb HOST -u '' -p ''`.
@@ -18,8 +19,18 @@ Try a null session before anything else: `nxc smb HOST -u '' -p ''`.
 ```
 
 `description` says **when** the skill applies; the body says **what to do**.
-Paraclet adds every skill to the system prompt of the analyses and of
-introspection (`paraclet prompt` shows them).
+
+**Live analyses** have no tool to load a guide, so the guides go in their
+system prompt, and every guide costs tokens on every call. `triggers` keeps
+that in check: a skill with triggers only joins a live analysis whose
+context mentions one of them, as a whole word, in any case (`445` matches
+`port 445`, not `14455`). A skill without triggers is always there. Keep
+triggers to what really signals the situation.
+
+**Learning and introspection** get only each skill's name and situation, and
+load a guide when they need it with their `skill` tool, triggers or not
+(see [Brain](brain.md#tools)). `paraclet prompt` shows what a live analysis
+would get now.
 
 - **Built-in skills** live in [`skills/`](https://github.com/Yunor743/paraclet/tree/main/skills)
   in the repository and are embedded in the binary.
@@ -35,6 +46,21 @@ introspection (`paraclet prompt` shows them).
 
 The Workspace tab of the [web UI](web-ui.md) shows every skill in use, with
 its guide and where it comes from; the Introspection tab lists them too.
+
+## Methodology lookup
+
+Always there (no triggers). It points the model at the reference
+methodologies first, the one that fits the target:
+
+- **OWASP WSTG** for a web application or an API, by test id (`WSTG-ATHN-03`);
+- **HackTricks** for a network service, a host, privilege escalation;
+- **PayloadsAllTheThings** for payloads and filter bypasses;
+- **The Hacker Recipes** for Active Directory, Kerberos, NTLM, ADCS.
+
+A live analysis cannot open them: it cites the exact section in its next
+steps, so you can open it. An introspection with the web tools on (`[tools]
+webfetch`, `websearch`, off by default) reads the relevant page first, and
+searches the web more broadly only when none of them covers the case.
 
 ## The first skill: vulnerability lookup
 

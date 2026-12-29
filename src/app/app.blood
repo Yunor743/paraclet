@@ -715,7 +715,7 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
     if a.opts.dry_run {
         an.status = "dry-run"
         an.advice = "Context of about ${built.approx_tokens()} tokens (dry run: no model call)."
-        let shown = "--- system prompt ---\n${a.system_prompt}\n--- message ---\n${built.text}\n"
+        let shown = "--- system prompt ---\n${a.advisor_prompt(built.text)}\n--- message ---\n${built.text}\n"
         emit(shown)
         a.journal_analysis(an)
         a.record(analysis_event(an))
@@ -724,7 +724,7 @@ pub fn App.fire(mut a: App, trigger: paraclet.trigger.Trigger, jobs: std.sync.Ch
         a.dirty = true
         return
     }
-    let messages: Vec<paraclet.llm.Msg> = [paraclet.llm.Msg.system(a.system_prompt), paraclet.llm.Msg.user(built.text)]
+    let messages: Vec<paraclet.llm.Msg> = [paraclet.llm.Msg.system(a.advisor_prompt(built.text)), paraclet.llm.Msg.user(built.text)]
     let gate: Option<paraclet.llm.Call> = if a.cfg.llm.gate_model.is_empty() || trigger.kind == paraclet.trigger.Kind.Manual {
         .None
     } else {
@@ -1022,4 +1022,14 @@ pub fn App.keep_command(mut a: App, idx: u64, c: CmdRecord) {
         }
         a.panes[idx].commands = trimmed
     }
+}
+
+/// The system prompt of a live analysis: the advisor's, then the skills
+/// this context calls for (no tool to load them later, unlike the
+/// background passes).
+pub fn App.advisor_prompt(a: App, context: str) -> str {
+    if a.skills.is_empty() {
+        return a.system_prompt.clone()
+    }
+    "${a.system_prompt}${paraclet.skills.prompt_section(paraclet.skills.select(a.skills, context))}"
 }

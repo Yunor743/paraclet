@@ -25,3 +25,17 @@ test "user skills replace built-in ones of the same name, disabled ones are left
     assert text.contains("# Skills") && text.contains("## Skill: a\nWhen: d") && !text.contains("built-in a")
     assert prompt_section([]) == ""
 }
+
+test "triggers bring a skill into a live analysis only when the context calls for it" {
+    let s = parse("smb.md", "---\ndescription: An SMB service shows up.\ntriggers: [SMB, 445, \"active directory\"]\n---\nTry a null session.", "x")
+    assert s is .Some(sk) && sk.triggers.len() == 3 && sk.triggers[0] == "smb" && sk.triggers[2] == "active directory"
+    assert mentions("21/tcp open ftp\n445/tcp open microsoft-ds", "445")
+    assert !mentions("seen 14455 times", "445")
+    assert mentions("an active directory domain", "active directory")
+    assert !mentions("smbclient", "smb")
+    let always = Skill { name: "always", description: "d", body: "b", source: "built-in" }
+    let smb = Skill { name: "smb", description: "d", body: "b", source: "built-in", triggers: ["smb", "445"] }
+    let skills: Vec<Skill> = [always, smb]
+    assert select(skills, "nmap: 22/tcp open ssh").len() == 1
+    assert select(skills, "Nmap: 445/tcp open").len() == 2
+}

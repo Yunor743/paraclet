@@ -828,7 +828,7 @@ pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, 
 /// On the way out: the queued events, engagement.json, and the run marked
 /// as over with its digest.
 /// What a skills folder says to whoever opens it.
-pub const SKILLS_README: str = "# Skills for this engagement\n\nEach markdown file here is a skill: a guide the model follows in one\nsituation. Paraclet reads them at start; they replace your own\n(~/.config/paraclet/skills) and the built-in ones of the same name.\nThis README is not a skill.\n\n```markdown\n---\nname: no-brute-force\ndescription: A login form or an authentication service shows up.\n---\n\nThe client forbids brute force: try default and leaked credentials only.\n```\n"
+pub const SKILLS_README: str = "# Skills for this engagement\n\nEach markdown file here is a skill: a guide the model follows in one\nsituation. Paraclet reads them at start; they replace your own\n(~/.config/paraclet/skills) and the built-in ones of the same name.\nThis README is not a skill. With triggers, a skill only joins the live\nanalyses whose context mentions one of them; without, it always does.\n\n```markdown\n---\nname: no-brute-force\ndescription: A login form or an authentication service shows up.\ntriggers: login, password, hydra, spray\n---\n\nThe client forbids brute force: try default and leaked credentials only.\n```\n"
 
 /// The folders a pentester looks for in paraclet.save: the brain's vault and
 /// the engagement's skills, there from the start even while empty.

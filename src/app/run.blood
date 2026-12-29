@@ -118,10 +118,9 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
             },
         }
     }
+    // The skills join the prompt per analysis, as their triggers say
+    // (App.advisor_prompt).
     let skills = load_skills(cfg.skills, opts.save)
-    if cfg.skills.enabled {
-        system_prompt.push(paraclet.skills.prompt_section(skills))
-    }
     let a = App {
         cfg: cfg.clone(),
         opts: opts.clone(),
@@ -477,7 +476,7 @@ pub fn App.print_prompt(mut a: App) -> u8 needs { std.sys.Stdio, std.sys.Clock, 
     let t = paraclet.trigger.Trigger { kind: .Manual, pane: focus }
     let built = paraclet.context.build(a.context_input(t), a.cfg.context.token_budget)
     built.text = a.redactor.mask_known(built.text)
-    emit("--- system prompt ---\n${a.system_prompt}\n--- message (about ${built.approx_tokens()} tokens, hash ${built.hash}) ---\n${built.text}")
+    emit("--- system prompt ---\n${a.advisor_prompt(built.text)}\n--- message (about ${built.approx_tokens()} tokens, hash ${built.hash}) ---\n${built.text}")
     if a.redactor.secrets_seen() > 0 {
         std.sys.Stdio.eprintln("paraclet: ${a.redactor.secrets_seen()} secret(s) masked")
     }

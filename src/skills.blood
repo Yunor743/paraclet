@@ -11,6 +11,9 @@ pub struct Skill {
     body: str
     /// "built-in" or the file it was read from.
     source: str
+    /// Words or ports that bring it into a live analysis when its context
+    /// holds one (`triggers: smb, 445, kerberos`). None: always there.
+    triggers: Vec<str> = []
 }
 
 /// Longest skill body kept, in characters: a skill is a guide, not a book.
@@ -35,6 +38,8 @@ pub fn parse(file_name: str, text: str, source: str) -> Option<Skill> {
                     s.name = value
                 } else if key == "description" {
                     s.description = value
+                } else if key == "triggers" {
+                    s.triggers = parse_triggers(value)
                 }
             }
             i += 1
@@ -119,6 +124,65 @@ pub fn prompt_section(skills: Vec<Skill>) -> str {
     let out = "\n\n# Skills\nEach skill is a guide for one situation. When the situation comes up, follow its guide.\n"
     for s in skills {
         out.push("\n## Skill: ${s.name}\nWhen: ${s.description}\n\n${s.body}\n")
+    }
+    out
+}
+
+/// `smb, 445, "active directory"` or `[smb, 445]`: lower case, trimmed.
+pub fn parse_triggers(raw: str) -> Vec<str> {
+    let t = raw.trim()
+    if t.starts_with("[") && t.ends_with("]") {
+        t = paraclet.util.sub(t, 1, t.len() - 1)
+    }
+    let out: Vec<str> = []
+    for part in t.split(",") {
+        let w = unquote(part).lower()
+        if !w.is_empty() && !out.contains(w) {
+            out.push(w)
+        }
+    }
+    out
+}
+
+priv fn word_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+/// Does `text` (lower case) hold `word` as a whole word, not inside another
+/// one (`445` in `port 445`, not in `14455`)?
+pub fn mentions(text: str, word: str) -> bool {
+    if word.is_empty() {
+        return false
+    }
+    let from: u64 = 0
+    while paraclet.util.find(text, word, from) is .Some(at) {
+        let end = at + word.len()
+        let before_ok = at == 0 || !word_byte(text.byte(at - 1)) || !word_byte(word.byte(0))
+        let after_ok = end >= text.len() || !word_byte(text.byte(end)) || !word_byte(word.byte(word.len() - 1))
+        if before_ok && after_ok {
+            return true
+        }
+        from = at + 1
+    }
+    false
+}
+
+/// The skills a live analysis gets for this context: those without
+/// triggers, and those whose triggers it mentions. The background passes
+/// load any skill with their `skill` tool instead.
+pub fn select(skills: Vec<Skill>, context: str) -> Vec<Skill> {
+    let text = context.lower()
+    let out: Vec<Skill> = []
+    for s in skills {
+        let hit = s.triggers.is_empty()
+        for t in s.triggers {
+            if !hit && mentions(text, t) {
+                hit = true
+            }
+        }
+        if hit {
+            out.push(s.clone())
+        }
     }
     out
 }
