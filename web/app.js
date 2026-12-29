@@ -1087,11 +1087,30 @@ function render() {
   if (ui.view === "engagement") renderEngagement(s);
 }
 
+// The views grouped under the Miscellaneous tab, as sub-tabs.
+const MISC = ["workspace", "terminals", "timeline", "engagement"];
+
 function show(view) {
+  // The tab itself opens the sub-tab last used there.
+  if (view === "misc") {
+    let last = null;
+    try { last = localStorage.getItem("paraclet.misc"); } catch (_) { /* storage not available */ }
+    view = MISC.includes(last) ? last : MISC[0];
+  }
   ui.view = view;
+  const inMisc = MISC.includes(view);
   for (const b of document.querySelectorAll(".tab")) {
-    if (b.dataset.view === view) b.setAttribute("aria-current", "page");
+    if (b.dataset.view === view || (inMisc && b.dataset.view === "misc")) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
+  }
+  $("subtabs").hidden = !inMisc;
+  for (const b of document.querySelectorAll(".subtab")) {
+    const on = b.dataset.view === view;
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  if (inMisc) {
+    try { localStorage.setItem("paraclet.misc", view); } catch (_) { /* storage not available */ }
   }
   for (const sec of document.querySelectorAll(".view")) sec.hidden = sec.id !== `view-${view}`;
   try { localStorage.setItem("paraclet.view", view); } catch (_) { /* storage not available */ }
@@ -1140,7 +1159,7 @@ async function analyze() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  for (const b of document.querySelectorAll(".tab")) b.addEventListener("click", () => show(b.dataset.view));
+  for (const b of document.querySelectorAll(".tab, .subtab")) b.addEventListener("click", () => show(b.dataset.view));
   $("analyze").addEventListener("click", analyze);
   $("think").addEventListener("click", think);
   setupGraph();
@@ -1155,6 +1174,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (!saved) {
     try { saved = localStorage.getItem("paraclet.view"); } catch (_) { /* storage not available */ }
   }
-  show(saved && document.getElementById(`view-${saved}`) ? saved : "findings");
+  show(saved && (saved === "misc" || document.getElementById(`view-${saved}`)) ? saved : "findings");
   poll();
 });

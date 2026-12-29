@@ -121,6 +121,12 @@ a:hover { color: #ff6a6a; }
 }
 .count { color: var(--ash); font-weight: 400; }
 
+/* Miscellaneous: its views as a row of sub-tabs, like the filters. */
+.subtabs { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 20px; }
+.subtabs[hidden] { display: none; }
+.subtab:not([aria-pressed="true"]) { color: var(--ash); }
+.subtab:hover { color: var(--bone); }
+
 .filters {
   display: flex;
   flex-direction: column;

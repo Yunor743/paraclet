@@ -32,21 +32,23 @@ startup line gives the address.
     there), every learning, introspection and catch-up with the tools it
     called and what it changed, the [vulnerability lookups](skills.md) with
     their CVEs, the tools that are on, and the skills in use.
-  - **Workspace**: what `paraclet.save` holds, as a tree: the brain's
-    vault (its markdown notes, by folder), the skills in use (this
-    engagement's, yours, the built-in ones) with their guides, the
-    vulnerability lookups, the findings and the runs. Click a file to read
-    it. It is built from what Paraclet holds: the server never reads a file
-    for the browser.
-  - **Terminals**: each pane, its running command, its last commands with
-    exit code and output, and the detection mode (`osc133` or `regex`).
-  - **Timeline**: where your focus went, and for how long.
-  - **Engagement**: the engagement file as Paraclet reads it.
+  - **Miscellaneous**: four sub-tabs under one tab, the last one used
+    opening again:
+    - **Workspace**: what `paraclet.save` holds, as a tree: the brain's
+      vault (its markdown notes, by folder), the skills in use (this
+      engagement's, yours, the built-in ones) with their guides, the
+      vulnerability lookups, the findings and the runs. Click a file to read
+      it. It is built from what Paraclet holds: the server never reads a file
+      for the browser.
+    - **Terminals**: each pane, its running command, its last commands with
+      exit code and output, and the detection mode (`osc133` or `regex`).
+    - **Timeline**: where your focus went, and for how long.
+    - **Engagement**: the engagement file as Paraclet reads it.
 - **Status bar**: sessions, the pane you are on, counts, model status.
 - **star on github**, with GitHub's mark, under the name at the top of the
   right column, opens the project's repository in a new tab.
 
-Each view has an address (`/#findings`, `/#brain`...); `a` asks for an
+Each view has an address (`/#findings`, `/#brain`, `/#workspace`...); `a` asks for an
 analysis. Everything is built in, so it works offline.
 
 ## Mission
