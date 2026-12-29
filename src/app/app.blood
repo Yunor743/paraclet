@@ -78,6 +78,8 @@ pub struct App {
     screen_next_ms: i64 = 0
     /// Questions the background work asked the human (ask_human).
     questions: Vec<Question> = []
+    /// The suggester (see suggester.blood).
+    sug: Suggester = Suggester {}
     /// Shells nested on the alternate screen, and the next capture (see nested.blood).
     nested: Vec<NestedPane> = []
     nested_next_ms: i64 = 0

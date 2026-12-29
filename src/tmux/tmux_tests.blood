@@ -34,3 +34,9 @@ test "control command never writes" {
     assert Tmux.new("a", "/tmp/s").server_args() == ["-S", "/tmp/s"]
     assert Tmux.new("", "").describe() == "default server"
 }
+
+test "the suggester's status line never runs a format" {
+    assert status_text("x #(rm -rf ~) #{pane_id}\nnext") == "x ##(rm -rf ~) ##{pane_id} next"
+    let b = suggester_binding("M-Tab")
+    assert b[0] == "bind-key" && b[2] == "M-Tab" && b.len() == 8
+}

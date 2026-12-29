@@ -110,6 +110,12 @@ priv fn Tmux.command(t: Tmux, args: Vec<str>) -> std.sys.Command {
     cmd
 }
 
+/// The command line for tmux, for the suggester's own commands
+/// (suggester.blood), which build their arguments themselves.
+priv fn command_for(t: Tmux, args: Vec<str>) -> std.sys.Command {
+    t.command(args)
+}
+
 /// Runs a read command and returns its output. With no tmux server running,
 /// the output is empty.
 pub fn Tmux.query(t: Tmux, args: Vec<str>) -> str needs { std.sys.Process } fails { TmuxError } {

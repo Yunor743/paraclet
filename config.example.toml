@@ -225,3 +225,15 @@ settle_secs = 30              # how long the file must stay still first
 git = true
 git_program = "git"
 commit_every_minutes = 15.0
+
+[suggester]
+# Stop in the middle of a command and press the key: Paraclet shows the
+# whole command in the tmux status line, and a second press types the rest
+# (nothing runs until Enter). Works in any pane: ssh, reverse shells... Not
+# redacted: the model sees the pane as it is.
+enabled = false
+key = "M-Tab"                 # as tmux bind-key spells it
+show_secs = 15
+context_lines = 60
+model = ""                    # empty: [llm] model
+max_tokens = 200

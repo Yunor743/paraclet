@@ -1,0 +1,32 @@
+namespace paraclet.app
+
+test "what to type so the line reads the suggestion" {
+    // The prompt does not matter: the end of the line that starts it counts.
+    assert continuation("user@box:~$$ nxc smb 10.10", "nxc smb 10.10.11.42 -u admin", false, 1) is .Some(r) && r == ".11.42 -u admin"
+    assert continuation("PS C:\\Users\\svc> Get-Child", "Get-ChildItem -Force", false, 1) is .Some(r) && r == "Item -Force"
+    // A trailing space is kept, so nothing is doubled.
+    assert continuation("$$ nxc smb ", "nxc smb 10.10.11.42", false, 1) is .Some(r) && r == "10.10.11.42"
+    // The longest end wins: a word inside the command is not a new start.
+    assert continuation("$$ cat cat", "cat cat.txt", false, 1) is .Some(r) && r == ".txt"
+    // Not a continuation: nothing to type.
+    assert continuation("$$ nxc smb 10.10", "crackmapexec smb 10.10.11.42", false, 1) is .None
+    assert continuation("$$ nxc", "nxc", false, 1) is .None
+    // Nothing typed yet: the whole suggestion, only when allowed.
+    assert continuation("www-data@web01:/$$ ", "sudo -l", true, 1) is .Some(r) && r == "sudo -l"
+    assert continuation("$$ ls ", "sudo -l", false, 1) is .None
+    // The shortest end accepted (the advice must match a real start).
+    assert continuation("$$ n", "nxc smb", false, 3) is .None
+}
+
+test "the model's answer as a command line" {
+    assert clean_suggestion("nxc smb 10.10.11.42\n") == "nxc smb 10.10.11.42"
+    assert clean_suggestion("```bash\n$$ sudo -l\n```") == "sudo -l"
+    assert clean_suggestion("`id`") == "id"
+    assert clean_suggestion("\n\n") == ""
+}
+
+test "commands between backticks in the advice" {
+    let c = code_spans("1. Try `ftp anonymous@10.10.11.42`\n2. List: `nxc ftp 10.10.11.42 -u anonymous -p ''`")
+    assert c.len() == 2 && c[0] == "ftp anonymous@10.10.11.42" && c[1] == "nxc ftp 10.10.11.42 -u anonymous -p ''"
+    assert code_spans("no command here").is_empty()
+}

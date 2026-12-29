@@ -1,0 +1,110 @@
+/// The suggester's tmux commands: the only ones that change tmux's state,
+/// for one feature that is off by default (`[suggester]`).
+///
+/// One key, bound in the root table, does two things:
+/// - no suggestion ready: it records which client and pane pressed it
+///   (`@paraclet-ask`) and sets the buffer `paraclet-ask`, which every
+///   control client hears at once (`%paste-buffer-changed paraclet-ask`);
+/// - a suggestion ready (`@paraclet-ready`): tmux itself pastes the buffer
+///   `paraclet-suggest` into the pane, as keys, and forgets it.
+///
+/// Every command here is built by this file, never from arguments the
+/// caller chose: the read allowlist (tmux.blood) still guards everything
+/// else, and nothing here can send keys to a pane by itself. What goes into
+/// the status line is escaped (`#` doubled), so a suggestion can never run a
+/// format or a shell command.
+namespace paraclet.tmux
+
+/// The buffer a key press sets, heard by the control clients.
+pub const ASK_BUFFER: str = "paraclet-ask"
+
+/// The bind-key arguments for the suggester's key.
+pub fn suggester_binding(key: str) -> Vec<str> {
+    ["bind-key", "-n", key.clone(), "if-shell", "-F", "#{@paraclet-ready}", "paste-buffer -d -b paraclet-suggest ; set -gu @paraclet-ready", "set -gF @paraclet-ask \"#{client_name} #{pane_id}\" ; set-buffer -b paraclet-ask x"]
+}
+
+/// Text for the status line: formats and shell commands escaped, one line.
+pub fn status_text(s: str) -> str {
+    s.replace("\n", " ").replace("\r", " ").replace("#", "##")
+}
+
+/// Runs one of this file's commands. (it worked, its error)
+priv fn Tmux.write(t: Tmux, args: Vec<str>) -> (bool, str) needs { std.sys.Process } {
+    let out = std.sys.Process.run_status(command_for(t, args)) catch {
+        std.sys.IoError { kind, .. } => return (false, "could not start ${t.program}: $kind"),
+    }
+    if out.timed_out {
+        return (false, "tmux ${args[0]}: timed out")
+    }
+    if out.status is .Code { code } && code == 0 {
+        return (true, out.stdout.clone())
+    }
+    (false, out.stderr.trim())
+}
+
+/// Whether the key is bound in the root table already.
+pub fn Tmux.key_bound(t: Tmux, key: str) -> bool needs { std.sys.Process } {
+    let (ok, _) = t.write(["list-keys", "-T", "root", key.clone()])
+    ok
+}
+
+/// Binds the suggester's key.
+pub fn Tmux.bind_suggester(t: Tmux, key: str) needs { std.sys.Process } fails { TmuxError } {
+    let (ok, err) = t.write(suggester_binding(key))
+    if !ok {
+        fail TmuxError { msg: "could not bind ${key}: $err" }
+    }
+}
+
+/// Unbinds the key and forgets everything the suggester left in tmux.
+pub fn Tmux.unbind_suggester(t: Tmux, key: str) needs { std.sys.Process } {
+    let _ = t.write(["unbind-key", "-n", key.clone()])
+    t.withdraw_suggestion()
+    let _ = t.write(["set-option", "-gu", "@paraclet-ask"])
+    let _ = t.write(["delete-buffer", "-b", ASK_BUFFER])
+}
+
+/// The client and the pane that pressed the key, once: the request is
+/// cleared, so the same press heard by several control clients counts once.
+pub fn Tmux.take_ask(t: Tmux) -> Option<(str, str)> needs { std.sys.Process } {
+    let (ok, out) = t.write(["show-options", "-gqv", "@paraclet-ask"])
+    let _ = t.write(["set-option", "-gu", "@paraclet-ask"])
+    let _ = t.write(["delete-buffer", "-b", ASK_BUFFER])
+    let v = out.trim()
+    if !ok || v.is_empty() {
+        return .None
+    }
+    // The client's name may hold spaces; the pane id never does.
+    let words = v.split(" ")
+    if words.len() < 2 {
+        return .None
+    }
+    let client: Vec<str> = []
+    for i in 0..words.len() - 1 {
+        client.push(words[i].clone())
+    }
+    .Some((std.text.join(client, " "), words[words.len() - 1].clone()))
+}
+
+/// The text the next press pastes.
+pub fn Tmux.offer_suggestion(t: Tmux, text: str) needs { std.sys.Process } fails { TmuxError } {
+    let (ok, err) = t.write(["set-buffer", "-b", "paraclet-suggest", "--", text.clone()])
+    if !ok {
+        fail TmuxError { msg: "could not set the suggestion: $err" }
+    }
+    let (ready, why) = t.write(["set-option", "-g", "@paraclet-ready", "1"])
+    if !ready {
+        fail TmuxError { msg: "could not set the suggestion: $why" }
+    }
+}
+
+/// No suggestion ready any more: the next press asks again.
+pub fn Tmux.withdraw_suggestion(t: Tmux) needs { std.sys.Process } {
+    let _ = t.write(["set-option", "-gu", "@paraclet-ready"])
+    let _ = t.write(["delete-buffer", "-b", "paraclet-suggest"])
+}
+
+/// Shows a line in a client's status line for a while.
+pub fn Tmux.show_status(t: Tmux, client: str, text: str, ms: u64) needs { std.sys.Process } {
+    let _ = t.write(["display-message", "-c", client.clone(), "-d", "$ms", "--", status_text(text)])
+}

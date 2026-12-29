@@ -73,6 +73,14 @@ fi
 echo "chat: request" >&2
 
 # Gate: this fake model always finds something worth saying.
+# The suggester: the whole command, from the line being typed (the
+# password it saw on the screen included: nothing is redacted there).
+if [[ "$body" == *'You complete the command line'* ]]; then
+  echo "suggest: asked" >&2
+  [[ "$body" == *'hunter2'* ]] && echo "suggest: screen in clear" >&2
+  reply "200 OK" "application/json" '{"choices":[{"message":{"role":"assistant","content":"```\necho lantern-suggest-9 10.10.11.42 -p hunter2\n```"}}]}'
+  exit 0
+fi
 if [[ "$body" == *'decide whether a pentest advisor'* ]]; then
   reply "200 OK" "application/json" '{"choices":[{"message":{"role":"assistant","content":"{\"significant\": true, \"reason\": \"test\"}"}}]}'
   exit 0

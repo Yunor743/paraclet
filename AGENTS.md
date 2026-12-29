@@ -19,7 +19,7 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    (`src/tmux/tmux.blood`). The only exception is the control client
    (`Tmux.control_command`, `attach-session -f ignore-size`). Never widen the
    allowlist to a command that writes. Nothing is ever written to a control
-   client's input.
+   client's input. One exception, off by default: the suggester (see 16).
 2. **Redact before sending.** Any data coming from the terminals, the
    engagement file or paths goes through `Redactor.redact` before entering
    the context, then `mask_known` runs on the whole message.
@@ -89,6 +89,16 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    (`[scope] review = "ask"`), and the review only runs once accepted (or
    with `"auto"`, which the human chose). The scope is read in one place,
    `src/scope.blood`; the web UI draws from what it read.
+16. **The suggester is the one exception to 1 and 2, and only on the
+   human's key.** `[suggester]` is off by default. When on, Paraclet binds
+   one key and types into a pane only the rest of a command the human asked
+   for, through tmux's own `paste-buffer` on their second press, never a
+   line break: nothing runs until they press Enter. Its tmux commands are
+   built in `src/tmux/suggester.blood` and nowhere else, the status line
+   text is escaped (`#` doubled), and the key is unbound at the end. What it
+   sends the model is not redacted (the suggestion may hold a password seen
+   on the screen); its suggestions are never written to the engagement
+   folder. Nothing else may use these commands.
 
 ## Commands
 

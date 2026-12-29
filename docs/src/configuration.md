@@ -282,3 +282,28 @@ The engagement folder's history, see
 | `git_program` | `"git"` | The git program. |
 | `commit_every_minutes` | `15.0` | At most one ordinary commit this often, and only when something new is known; checkpoints (before and after a scope review, at the start and at the end) come whatever the time. |
 
+## `[suggester]`
+
+Off by default. You stop in the middle of a command and press the key:
+Paraclet shows the whole command it thinks you want in your tmux status
+line; press the key again and it types the rest of it. Nothing runs until
+you press Enter. It works whatever runs in the pane (your shell, ssh, a
+reverse shell, evil-winrm), since tmux types the text as keys.
+
+| Key | Default | Role |
+|---|---|---|
+| `enabled` | `false` | Bind the key and answer it. |
+| `key` | `"M-Tab"` | The tmux key, as `bind-key` spells it. Paraclet refuses to take a key that is already bound. |
+| `show_secs` | `15` | How long the suggestion stays in the status line, and can be typed. |
+| `context_lines` | `60` | Lines of the pane sent with the line being typed. |
+| `model` | `""` | Model for the suggestions (empty: `[llm] model`). A small fast one fits. |
+| `max_tokens` | `200` | |
+
+The command of the last advice that starts your line comes at once, without
+the model. Otherwise the model gets the engagement, the last lines of the
+pane and your line, **not redacted**: the suggestion can hold the password
+it saw on the screen. A suggestion is withdrawn when you type on, move to
+another pane, or after `show_secs`, so the second press never types a stale
+one. It types only after the cursor (the cursor must be at the end of the
+line); a suggestion that would change what you typed is only shown.
+

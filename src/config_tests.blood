@@ -100,3 +100,14 @@ test "changes of scope and the folder's history in the config" {
     assert (try parse("[scope]\nreview = \"sometimes\"\n", "", "/home/me")) is .Err(_)
     assert (try parse("[save]\ngit_program = \"\"\n", "", "/home/me")) is .Err(_)
 }
+
+test "the suggester in the config, off by default" {
+    let d = parse("", "", "/home/me")?
+    assert !d.suggester.enabled && d.suggester.key == "M-Tab" && d.suggester.show_secs == 15
+    let cfg = parse("[suggester]\nenabled = true\nkey = \"C-g\"\nshow_secs = 5\nmodel = \"small\"\n", "", "/home/me")?
+    assert cfg.suggester.enabled && cfg.suggester.key == "C-g" && cfg.suggester.show_secs == 5 && cfg.suggester.model == "small"
+    // A key that would chain a second tmux command is refused.
+    assert (try parse("[suggester]\nenabled = true\nkey = \"M-s ; kill-server\"\n", "", "/home/me")) is .Err(_)
+    assert (try parse("[suggester]\nenabled = true\nkey = \"\"\n", "", "/home/me")) is .Err(_)
+    assert (try parse("[suggester]\nkeyy = \"M-s\"\n", "", "/home/me")) is .Err(_)
+}

@@ -1,0 +1,303 @@
+/// The suggester (`[suggester]`, off by default): the human stops in the
+/// middle of a command and presses the key (M-Tab); Paraclet reads the line
+/// up to the cursor, shows the whole command it thinks they want in their
+/// status line, and a second press types the rest of it. It works whatever
+/// runs in the pane (the attack box, ssh, a reverse shell, evil-winrm),
+/// since tmux pastes the text as keys.
+///
+/// Two exceptions to Paraclet's rules, for this feature only: it types into
+/// a pane, on the human's key and never a line break (nothing runs until
+/// they press Enter); and what it sends the model is not redacted, so a
+/// suggestion can hold the password seen on the screen. The suggestions are
+/// never written to the engagement folder.
+///
+/// - A press with no suggestion ready asks: the command of the last advice
+///   that starts the line, at once, or else the model, on a worker of its
+///   own so it never waits behind an analysis.
+/// - The suggestion is withdrawn when the line changes, when the human moves
+///   to another pane, or after `show_secs`: a press never pastes a stale one,
+///   or into the wrong pane.
+namespace paraclet.app
+
+pub struct Suggester {
+    /// The key is bound.
+    on: bool = false
+    /// A press was heard and not handled yet.
+    asked: bool = false
+    /// The model call under way (0: none).
+    job: u64 = 0
+    client: str = ""
+    pane: str = ""
+    /// The pane's line up to the cursor when the key was pressed.
+    line: str = ""
+    /// Nothing typed yet after the prompt.
+    empty: bool = false
+    /// A suggestion is ready: the next press pastes it.
+    ready: bool = false
+    until_ms: i64 = 0
+}
+
+/// What to add to `line` (the pane's line up to the cursor) so that it reads
+/// `cand`: found from the longest end of the line that starts a word and
+/// starts `cand`, so the prompt before it does not matter. An empty end only
+/// counts when nothing is typed yet (`empty`). `min` is the shortest end
+/// accepted.
+pub fn continuation(line: str, cand: str, empty: bool, min: u64) -> Option<str> {
+    if cand.is_empty() {
+        return .None
+    }
+    for i in 0..line.len() {
+        if i > 0 && line.byte(i - 1) != ' ' {
+            continue
+        }
+        let tail = paraclet.util.from(line, i)
+        if tail.len() >= std.num.max(min, 1) && cand.starts_with(tail) && cand.len() > tail.len() {
+            return .Some(paraclet.util.from(cand, tail.len()))
+        }
+    }
+    if empty && (line.is_empty() || line.ends_with(" ")) {
+        return .Some(cand.clone())
+    }
+    .None
+}
+
+/// The model's answer as a command line: its first line, without the
+/// backticks or the prompt it may have added.
+pub fn clean_suggestion(text: str) -> str {
+    for l in text.lines() {
+        let s = l.trim()
+        if s.is_empty() || s.starts_with("```") {
+            continue
+        }
+        let t = s.trim_matches("`").trim()
+        if t.starts_with("$ ") || t.starts_with("# ") {
+            return paraclet.util.from(t, 2)
+        }
+        return t
+    }
+    ""
+}
+
+/// The commands between backticks in a piece of advice.
+pub fn code_spans(s: str) -> Vec<str> {
+    let parts = s.split("`")
+    let out: Vec<str> = []
+    let i: u64 = 1
+    while i < parts.len() {
+        let c = parts[i].trim()
+        if !c.is_empty() && !c.contains("\n") {
+            out.push(c)
+        }
+        i += 2
+    }
+    out
+}
+
+/// Characters, not bytes (a prompt may hold UTF-8 glyphs).
+priv fn char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) & 0xC0 != 0x80 {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Binds the key, when the suggester is on.
+pub fn App.suggester_start(mut a: App) needs { std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    if !a.cfg.suggester.enabled || a.opts.mode != Mode.Attach {
+        return
+    }
+    let key = a.cfg.suggester.key.clone()
+    if a.tmux.key_bound(key) {
+        a.warn("the suggester stays off: $key is already bound in tmux (choose another [suggester] key)")
+        return
+    }
+    a.tmux.bind_suggester(key) catch {
+        paraclet.tmux.TmuxError { msg } => {
+            a.warn("the suggester stays off: $msg")
+            return
+        },
+    }
+    a.sug.on = true
+    a.push_log("Suggester: press $key in a pane to get the command you are typing, and again to type it.", false)
+}
+
+/// Unbinds the key and leaves nothing behind in tmux.
+pub fn App.suggester_stop(mut a: App) needs { std.sys.Process } {
+    if a.sug.on {
+        a.tmux.unbind_suggester(a.cfg.suggester.key)
+        a.sug.on = false
+    }
+}
+
+/// On every turn of the main loop: a press heard, a suggestion gone stale.
+pub fn App.suggester_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if !a.sug.on {
+        return
+    }
+    if a.sug.asked {
+        a.sug.asked = false
+        if a.tmux.take_ask() is .Some((client, pane)) {
+            a.suggest_for(client, pane, jobs)
+        }
+    }
+    if a.sug.ready {
+        let moved = match a.timeline.current() {
+            .Some(e) => e.pane_id != a.sug.pane,
+            .None => false,
+        }
+        if moved || wall_ms() >= a.sug.until_ms || a.typed_in(a.sug.pane) != a.sug.line {
+            a.withdraw_suggestion()
+        }
+    }
+}
+
+/// The pane's line up to the cursor ("" when the pane is not watched).
+priv fn App.typed_in(a: App, pane: str) -> str {
+    for p in a.panes {
+        if p.meta.id == pane {
+            return p.tracker.before_cursor()
+        }
+    }
+    ""
+}
+
+priv fn App.withdraw_suggestion(mut a: App) needs { std.sys.Process } {
+    if a.sug.ready {
+        a.tmux.withdraw_suggestion()
+        a.sug.ready = false
+    }
+}
+
+priv fn App.sug_status(a: App, text: str, ms: u64) needs { std.sys.Process } {
+    a.tmux.show_status(a.sug.client, "paraclet > $text", ms)
+}
+
+/// A press in a pane: a suggestion for the line being typed.
+priv fn App.suggest_for(mut a: App, client: str, pane: str, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    a.withdraw_suggestion()
+    // A request still under way is forgotten: its answer will be dropped.
+    a.sug.job = 0
+    a.sug.client = client.clone()
+    a.sug.pane = pane.clone()
+    let found = false
+    let line = ""
+    let empty = false
+    let after = false
+    let alternate = false
+    let screen: Vec<str> = []
+    for p in a.panes {
+        if p.meta.id == pane {
+            found = true
+            line = p.tracker.before_cursor()
+            after = p.tracker.text_after_cursor()
+            alternate = p.tracker.alternate()
+            let trimmed = line.trim_end()
+            empty = match p.tracker.input_start() {
+                .Some(c) => char_count(trimmed) <= c,
+                .None => trimmed.ends_with("$") || trimmed.ends_with("#") || trimmed.ends_with(">") || trimmed.ends_with("%"),
+            }
+            screen = p.tracker.tail(a.cfg.suggester.context_lines)
+        }
+    }
+    if !found {
+        a.sug_status("this pane is not watched", 3000)
+        return
+    }
+    if alternate {
+        a.sug_status("a full-screen program: no suggestion", 3000)
+        return
+    }
+    if after {
+        a.sug_status("put the cursor at the end of the line first", 3000)
+        return
+    }
+    a.sug.line = line.clone()
+    a.sug.empty = empty
+    // The last advice often holds the very command being typed.
+    let advice: Vec<str> = []
+    let i = a.analyses.len()
+    while i > 0 && advice.len() < 5 {
+        i -= 1
+        if a.analyses[i].status == "done" && !a.analyses[i].advice.is_empty() {
+            advice.push(a.analyses[i].advice.clone())
+        }
+    }
+    for adv in advice {
+        for c in code_spans(adv) {
+            if continuation(line, c, false, 3) is .Some(rest) {
+                a.offer(c, rest)
+                return
+            }
+        }
+    }
+    if a.opts.offline || a.opts.dry_run {
+        a.sug_status("no suggestion: ${if a.opts.offline { "offline" } else { "dry run" }}, and no advice starts this line", 4000)
+        return
+    }
+    let last = if advice.is_empty() { "(none yet)" } else { advice[0].trim() }
+    let message = "# Engagement\n${if a.engagement.trim().is_empty() { "(no engagement file)" } else { a.engagement.trim() }}\n\n# The terminal, last lines\n${std.text.join(screen, "\n")}\n\n# Your last advice\n$last\n\n# The line being typed\n$line"
+    let model = if a.cfg.suggester.model.is_empty() { a.cfg.llm.model.clone() } else { a.cfg.suggester.model.clone() }
+    let id = a.next_id
+    a.next_id += 1
+    let job = paraclet.llm.Job {
+        id,
+        call: a.call_for(model, [paraclet.llm.Msg.system(paraclet.llm.SUGGEST_SYSTEM_PROMPT), paraclet.llm.Msg.user(paraclet.context.truncate_chars(message, 24000))], false, a.cfg.suggester.max_tokens),
+        max_retries: 0,
+        retry_initial_ms: a.cfg.llm.retry_initial_ms,
+    }
+    if jobs.send(job) is .Err(_) {
+        return
+    }
+    a.sug.job = id
+    a.sug_status("...", 30000)
+}
+
+/// The model's answer to a suggestion. Returns false when the outcome
+/// belongs to another job.
+pub fn App.on_suggestion(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if a.sug.job == 0 || o.job() != a.sug.job {
+        return false
+    }
+    if o.partial() {
+        return true
+    }
+    a.sug.job = 0
+    match o {
+        .Done { text, .. } => {
+            // Typed on meanwhile: the suggestion is for a line that is gone.
+            if a.typed_in(a.sug.pane) != a.sug.line {
+                return true
+            }
+            let cand = clean_suggestion(text)
+            match continuation(a.sug.line, cand, a.sug.empty, 1) {
+                .Some(rest) => a.offer(cand, rest),
+                .None => {
+                    if cand.is_empty() || a.sug.line.trim_end().ends_with(cand) {
+                        a.sug_status("no idea for this line", 3000)
+                    } else {
+                        a.sug_status("$cand   (does not extend your line: type it yourself)", a.cfg.suggester.show_secs * 1000)
+                    }
+                },
+            }
+        },
+        .Failed { error, .. } => a.sug_status("no suggestion: ${paraclet.util.clip(error, 120)}", 5000),
+        _ => a.sug_status("no suggestion", 3000),
+    }
+    true
+}
+
+/// A suggestion ready: shown in full, the next press types `rest`.
+priv fn App.offer(mut a: App, full: str, rest: str) needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    a.tmux.offer_suggestion(rest) catch {
+        paraclet.tmux.TmuxError { msg } => {
+            a.warn(msg)
+            return
+        },
+    }
+    a.sug.ready = true
+    a.sug.until_ms = wall_ms() + (a.cfg.suggester.show_secs * 1000).to_i64()
+    a.sug_status("$full   [${a.cfg.suggester.key}: type it]", a.cfg.suggester.show_secs * 1000)
+}

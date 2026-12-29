@@ -35,6 +35,8 @@ src/
   tmux/protocol.blood   control mode protocol
   tmux/tmux.blood       read commands, allowlist
   tmux/collector.blood  control clients (parallel task)
+  tmux/suggester.blood  the suggester's tmux commands, the only ones that
+                        write (off by default)
   pane/tracker.blood    small terminal emulator, archive, OSC 133, regex fallback
   pane/meta.blood       pane metadata
   focus.blood           human client, timeline
@@ -66,6 +68,8 @@ src/
   app/catchup.blood     the catch-up, model health, paraclet catchup
   app/scope.blood       a change of scope: weighed, proposed, reviewed, reread
   app/history.blood     the engagement folder's history (local git commits)
+  app/suggester.blood   the suggester: a key, a suggestion, a second press
+                        types it
   app/view.blood        paraclet webview-only, read only
   tools/                the brain's tools: memory, vault and findings writes,
                         files, web (search, fetch, guards), the tool loop

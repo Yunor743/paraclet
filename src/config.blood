@@ -232,6 +232,23 @@ pub struct SaveConfig {
     commit_every_minutes: f64 = 15.0
 }
 
+/// The suggester (see src/app/suggester.blood): a tmux key asks for the
+/// command being typed, a second press types the rest of it. The one place
+/// where Paraclet types into a pane, and only on the human's key; what it
+/// sends the model is not redacted. Off by default.
+pub struct SuggesterConfig {
+    enabled: bool = false
+    /// The tmux key, as bind-key spells it.
+    key: str = "M-Tab"
+    /// How long the suggestion stays in the status line.
+    show_secs: u64 = 15
+    /// Lines of the pane sent with the line being typed.
+    context_lines: u64 = 60
+    /// Model for the suggestions (empty: [llm] model).
+    model: str = ""
+    max_tokens: u64 = 200
+}
+
 /// Tools the learning and the introspection may call (see src/tools/):
 /// never the live analyses, where a round trip would make the advice late.
 pub struct ToolsConfig {
@@ -313,6 +330,7 @@ pub struct Config {
     catchup: CatchupConfig = CatchupConfig {}
     scope: ScopeConfig = ScopeConfig {}
     save: SaveConfig = SaveConfig {}
+    suggester: SuggesterConfig = SuggesterConfig {}
 }
 
 /// Configuration error, with a message ready to print.
@@ -374,6 +392,8 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
             for kv in entries { read_scope(mut cfg.scope, kv)? }
         } else if section == "save" {
             for kv in entries { read_save(mut cfg.save, kv)? }
+        } else if section == "suggester" {
+            for kv in entries { read_suggester(mut cfg.suggester, kv)? }
         } else {
             fail bad("unknown section [$section]")
         }
@@ -419,6 +439,9 @@ pub fn validate(cfg: Config) fails { ConfigError } {
     }
     if cfg.scope.review != "ask" && cfg.scope.review != "auto" && cfg.scope.review != "off" {
         fail bad("[scope] review must be \"ask\", \"auto\" or \"off\"")
+    }
+    if cfg.suggester.enabled && !is_tmux_key(cfg.suggester.key) {
+        fail bad("[suggester] key must be one tmux key, like \"M-Tab\" or \"C-g\"")
     }
     if cfg.save.git && cfg.save.git_program.trim().is_empty() {
         fail bad("[save] git_program is empty")
@@ -735,6 +758,33 @@ priv fn read_scope(mut c: ScopeConfig, kv: toml.Entry) fails { ConfigError } {
     if k == "review" { c.review = want_str("scope", kv)? }
     else if k == "settle_secs" { c.settle_secs = want_u64("scope", kv)? }
     else { fail unknown("scope", kv) }
+}
+
+priv fn read_suggester(mut c: SuggesterConfig, kv: toml.Entry) fails { ConfigError } {
+    let k = kv.key.clone()
+    if k == "enabled" { c.enabled = want_bool("suggester", kv)? }
+    else if k == "key" { c.key = want_str("suggester", kv)? }
+    else if k == "show_secs" { c.show_secs = want_u64("suggester", kv)? }
+    else if k == "context_lines" { c.context_lines = want_u64("suggester", kv)? }
+    else if k == "model" { c.model = want_str("suggester", kv)? }
+    else if k == "max_tokens" { c.max_tokens = want_u64("suggester", kv)? }
+    else { fail unknown("suggester", kv) }
+}
+
+/// One tmux key name: letters, digits, `-` and a few punctuation marks, no
+/// space, quote or `;` that could chain a second command.
+pub fn is_tmux_key(k: str) -> bool {
+    if k.is_empty() || k.len() > 32 {
+        return false
+    }
+    for i in 0..k.len() {
+        let c = k.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '/' || c == '.' || c == ',' || c == '[' || c == ']' || c == '='
+        if !ok {
+            return false
+        }
+    }
+    true
 }
 
 priv fn read_save(mut c: SaveConfig, kv: toml.Entry) fails { ConfigError } {

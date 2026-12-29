@@ -207,3 +207,15 @@ test "backspace does not climb to the previous row" {
     let r = t.feed(b"0123456789a\x08\x08b\n", 0)
     assert r.new_lines[0] == "0123456789b"
 }
+
+test "the line up to the cursor, and where the input starts" {
+    let t = plain(10)
+    let _ = t.feed(b"\x1b]133;A\x07user@box:~$ \x1b]133;B\x07nxc smb ", 0)
+    assert t.before_cursor() == "user@box:~$$ nxc smb "
+    assert t.input_start() is .Some(c) && c == 12
+    assert !t.text_after_cursor()
+    // The cursor moved back: something is written after it.
+    let _ = t.feed(b"\x1b[D\x1b[D", 0)
+    assert t.text_after_cursor()
+    assert t.before_cursor() == "user@box:~$$ nxc sm"
+}

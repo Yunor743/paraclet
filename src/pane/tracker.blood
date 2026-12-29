@@ -154,6 +154,33 @@ pub fn Tracker.partial_line(t: Tracker) -> str {
     chars_to_str(t.line).trim_end()
 }
 
+/// The current line up to the cursor, as typed: trailing spaces kept, so
+/// what is added after it fits.
+pub fn Tracker.before_cursor(t: Tracker) -> str {
+    let n = std.num.min(t.cursor(), t.line.len())
+    let s = ""
+    for i in 0..n {
+        std.text.push_scalar(mut s, t.line[i])
+    }
+    s
+}
+
+/// Something is written after the cursor on the current line.
+pub fn Tracker.text_after_cursor(t: Tracker) -> bool {
+    for i in t.cursor()..t.line.len() {
+        if t.line[i] != ' ' {
+            return true
+        }
+    }
+    false
+}
+
+/// Where the input starts on the current line, when the shell marks the end
+/// of its prompt (OSC 133 B).
+pub fn Tracker.input_start(t: Tracker) -> Option<u64> {
+    if t.has_input && t.input_line == t.total { .Some(t.input_col) } else { .None }
+}
+
 pub fn Tracker.osc133_seen(t: Tracker) -> bool {
     t.osc133
 }

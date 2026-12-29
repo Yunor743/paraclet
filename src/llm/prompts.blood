@@ -45,6 +45,14 @@ pub const DETAIL_SYSTEM_PROMPT: str = """
     Stay concrete, about this target and this output: no general lecture. Secrets appear as <SECRET_N> placeholders: keep them as they are. Never contradict the scope of the engagement.
     """
 
+pub const SUGGEST_SYSTEM_PROMPT: str = """
+    You complete the command line a pentester is typing in a terminal, cursor at its end. The terminal may be their attack box or a target they reached: an ssh session, a reverse shell, PowerShell, evil-winrm, a database client. Tell which from the last lines and the prompt, and answer in that shell's language.
+
+    You get the engagement, the last lines of the terminal, your last advice, and the line being typed (its prompt included when the shell did not mark where the input starts).
+
+    Answer with ONE line: the whole command as it should be typed after the prompt, starting with what is already typed, nothing else: no prompt, no backticks, no explanation, no line break. Use what the screen shows: hosts, ports, users, passwords, hashes, paths, the names of files just listed. Finish what they started rather than switching to another tool. Never chain a destructive command. If you cannot tell what they want, answer with what is typed, unchanged.
+    """
+
 pub const GATE_SYSTEM_PROMPT: str = """
     You decide whether a pentest advisor should be called. You get the state of a tmux session and the analyses already made. Answer ONLY with a JSON object on one line: {"significant": true|false, "reason": "<short reason>"}. Use significant=true when the state holds something new that deserves advice (new command output, a new discovery, a change of activity, an error to fix). Use significant=false when nothing really changed since the previous analyses.
     """

@@ -193,6 +193,9 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     // Vulnerability lookups: network calls of their own, never in the way.
     let intel_jobs = std.sync.Channel.new<paraclet.intel.Request>(0)
     let intel_out = std.sync.Channel.new<paraclet.intel.Intel>(0)
+    // The suggester's calls: a worker of their own, the human is waiting.
+    let sug_jobs = std.sync.Channel.new<paraclet.llm.Job>(0)
+    let sug_out = std.sync.Channel.new<paraclet.llm.Outcome>(0)
     let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState { password_hash: opts.web_password_hash.clone() })
     let stop = std.sync.Atomic.new(false)
     let bind = cfg.web.bind.clone()
@@ -202,18 +205,21 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
         let worker = fork { paraclet.llm.run_worker(jobs, outcomes, stop) }
         let thinker = fork { paraclet.llm.run_worker(bg_jobs, bg_outcomes, stop) }
         let looker = fork { paraclet.intel.run_worker(intel_jobs, intel_out, stop) }
+        let suggester = fork { paraclet.llm.run_worker(sug_jobs, sug_out, stop) }
         let web = fork { web_task(listener, bind, port, web_state, stop) }
-        code = main_loop(mut a, move signals, orders, tevents, jobs, outcomes, bg_jobs, bg_outcomes, intel_jobs, intel_out, web_state)
+        code = main_loop(mut a, move signals, orders, tevents, jobs, outcomes, bg_jobs, bg_outcomes, intel_jobs, intel_out, sug_jobs, sug_out, web_state)
         stop.store(true, std.sync.Ordering.Relaxed)
         let _ = orders.send(paraclet.tmux.Order.Stop)
         jobs.close()
         bg_jobs.close()
         intel_jobs.close()
+        sug_jobs.close()
         web.cancel()
         collector.join_ok()
         worker.join_ok()
         thinker.join_ok()
         looker.join_ok()
+        suggester.join_ok()
     }
     match move listener {
         .Some(fd) => std.sys.Net.close_quiet(move fd),
@@ -228,6 +234,8 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     bg_outcomes.release()
     intel_jobs.release()
     intel_out.release()
+    sug_jobs.release()
+    sug_out.release()
     release_lock(move lock)
     code
 }
@@ -265,6 +273,12 @@ priv fn App.on_tmux(mut a: App, ev: paraclet.tmux.Event, now: u64, mut sync_afte
                 .Pause { .. } => {},
                 .Continue { .. } => {},
                 .Message { .. } => {},
+                // The suggester's key was pressed (see suggester.blood).
+                .Other { name, args } if name == "%paste-buffer-changed" || name == "%paste-buffer-deleted" => {
+                    if name == "%paste-buffer-changed" && args.trim() == paraclet.tmux.ASK_BUFFER {
+                        a.sug.asked = a.sug.on
+                    }
+                },
                 _ => {
                     // Windows added, closed or renamed, layout changed: read the
                     // panes again, after a short delay that groups bursts together.
@@ -297,7 +311,7 @@ priv fn App.publish(mut a: App, web_state: view std.sync.Shared<std.sync.Mutex<p
     a.dirty = false
 }
 
-priv fn main_loop(mut a: App, move signals: std.sys.SignalWatcher, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, bg_jobs: std.sync.Channel<paraclet.llm.Job>, bg_outcomes: std.sync.Channel<paraclet.llm.Outcome>, intel_jobs: std.sync.Channel<paraclet.intel.Request>, intel_out: std.sync.Channel<paraclet.intel.Intel>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
+priv fn main_loop(mut a: App, move signals: std.sys.SignalWatcher, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, bg_jobs: std.sync.Channel<paraclet.llm.Job>, bg_outcomes: std.sync.Channel<paraclet.llm.Outcome>, intel_jobs: std.sync.Channel<paraclet.intel.Request>, intel_out: std.sync.Channel<paraclet.intel.Intel>, sug_jobs: std.sync.Channel<paraclet.llm.Job>, sug_out: std.sync.Channel<paraclet.llm.Outcome>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
     let start = mono_ms()
     let reconcile_ms = std.num.max((a.cfg.tmux.reconcile_secs * 1000.0).to_u64(), 1000)
     let focus_ms = std.num.max((a.cfg.focus.poll_secs * 1000.0).to_u64(), 250)
@@ -314,6 +328,7 @@ priv fn main_loop(mut a: App, move signals: std.sys.SignalWatcher, orders: std.s
     let saving = a.opts.mode == Mode.Attach && a.run.id > 0
     let known = a.engagement_mark()
     a.reconcile(orders)
+    a.suggester_start()
     loop {
         match tevents.recv_timeout(100_000_000) {
             .Ok(ev) => {
@@ -342,6 +357,15 @@ priv fn main_loop(mut a: App, move signals: std.sys.SignalWatcher, orders: std.s
         loop {
             match intel_out.try_recv() {
                 .Ok(done) => a.on_intel(done),
+                .Err(_) => break,
+            }
+        }
+        loop {
+            match sug_out.try_recv() {
+                .Ok(o) => {
+                    a.health(o)
+                    let _ = a.on_suggestion(o)
+                },
                 .Err(_) => break,
             }
         }
@@ -438,9 +462,11 @@ priv fn main_loop(mut a: App, move signals: std.sys.SignalWatcher, orders: std.s
         }
         a.intel_tick(intel_jobs)
         a.detail_tick(bg_jobs)
+        a.suggester_tick(sug_jobs)
         a.screen_tick()
         a.nested_tick()
     }
+    a.suggester_stop()
     if saving {
         a.close_store()
         a.checkpoints.push("Run ${a.run.id}: Paraclet stops")
