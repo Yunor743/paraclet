@@ -356,7 +356,7 @@ a:hover { color: #ff6a6a; }
 
 .side-body { padding: 22px 28px; display: flex; flex-direction: column; gap: 22px; min-height: 0; overflow: auto; }
 
-.log { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 76px minmax(0, 1fr); row-gap: 10px; }
+.log { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 92px minmax(0, 1fr); row-gap: 10px; }
 .log li { display: contents; }
 .log time { color: var(--ash); }
 .log .say { overflow-wrap: anywhere; }

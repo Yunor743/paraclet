@@ -985,6 +985,17 @@ async function think() {
   }
 }
 
+// Logs: what happened, newest first (verdicts, lookups, AI closes,
+// questions, warnings in red, a line per analysis).
+function renderLogs(s) {
+  const lines = (s.log || []).filter((l) => String(l.text || "").trim()).slice().reverse();
+  fill($("log"), lines.length
+    ? lines.map((l) => h("li", null,
+      h("time", null, l.at),
+      h("span", { class: l.warn ? "say warn" : "say" }, ...withCode(l.text))))
+    : h("li", { class: "empty" }, h("span", { class: "muted" }, "Nothing yet.")));
+}
+
 function renderEngagement(s) {
   const e = s.engagement || {};
   $("engagement-path").textContent = e.path ? e.path : "No engagement file: the scope is unknown.";
@@ -993,20 +1004,6 @@ function renderEngagement(s) {
 
 function renderSide(s) {
   const busy = s.llm && s.llm.busy;
-
-  // The feed carries what happened (verdicts, lookups, warnings), not the
-  // advice itself: that is in the box below and in the Advice tab.
-  const flat = (t) => String(t || "").replace(/[`*_]/g, "").replace(/\s+/g, " ").trim();
-  const said = (s.analyses || []).map((a) => flat(a.advice));
-  const events = (s.log || []).filter((l) => {
-    const t = flat(l.text);
-    if (!t) return false;
-    const head = t.slice(0, 60);
-    return l.warn || !said.some((x) => x.includes(head));
-  });
-  fill($("log"), events.slice(-8).map((l) => h("li", null,
-    h("time", null, l.at.slice(0, 5)),
-    h("span", { class: l.warn ? "say warn" : "say" }, ...withCode(l.text)))));
 
   // An analysis still streaming may not have reached its steps yet: keep
   // showing the previous ones until it does. A finished analysis without
@@ -1085,10 +1082,11 @@ function render() {
   if (ui.view === "terminals") renderPanes(s);
   if (ui.view === "timeline") renderTimeline(s);
   if (ui.view === "engagement") renderEngagement(s);
+  if (ui.view === "logs") renderLogs(s);
 }
 
 // The views grouped under the Miscellaneous tab, as sub-tabs.
-const MISC = ["workspace", "terminals", "timeline", "engagement"];
+const MISC = ["workspace", "terminals", "timeline", "engagement", "logs"];
 
 function show(view) {
   // The tab itself opens the sub-tab last used there.

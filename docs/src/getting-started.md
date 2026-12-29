@@ -104,7 +104,7 @@ paraclet.save/
 └── runs/
     ├── 001/                one run per tmux server
     │   ├── run.json        when, which server, recap
-    │   └── events.jsonl    commands, analyses, focus, feed
+    │   └── events.jsonl    commands, analyses, focus, logs
     └── 002/
 ```
 

@@ -41,7 +41,7 @@ Full example: [`engagement.example.md`](https://github.com/Yunor743/paraclet/blo
 ## Live reload and size
 
 The file is read again every two seconds; a change reaches the next trigger
-and the web UI's feed. If it becomes unreadable, the previous content is kept
+and the web UI's logs. If it becomes unreadable, the previous content is kept
 and the error reported once. It takes about 18% of the message budget (more
 when other sections leave room) and is cut in the middle when too long.
 

@@ -10,10 +10,9 @@ startup line gives the address.
   for a while, a banner above the views says so, since when and why.
   Everything is still recorded: the [catch-up](brain.md#the-catch-up)
   reviews it later.
-- **Right column**: status, the **feed** (what happened: verdicts,
-  lookups, AI closes, scope warnings in red; the advice itself is not
-  repeated there), **I suggest** (the latest next steps), the **audit
-  phase** as the model sees it, and **analyze now**.
+- **Right column**: **I suggest** (the latest next steps, seen from every
+  tab), **analyze now**, the **audit phase** as the model sees it, and the
+  model, tmux and redaction status.
 - **Views**:
   - **Mission**: the engagement on one circle (see [below](#mission)).
   - **Findings**: two rows of filters, **severity** (critical to
@@ -32,7 +31,7 @@ startup line gives the address.
     there), every learning, introspection and catch-up with the tools it
     called and what it changed, the [vulnerability lookups](skills.md) with
     their CVEs, the tools that are on, and the skills in use.
-  - **Miscellaneous**: four sub-tabs under one tab, the last one used
+  - **Miscellaneous**: five sub-tabs under one tab, the last one used
     opening again:
     - **Workspace**: what `paraclet.save` holds, as a tree: the brain's
       vault (its markdown notes, by folder), the skills in use (this
@@ -44,6 +43,8 @@ startup line gives the address.
       exit code and output, and the detection mode (`osc133` or `regex`).
     - **Timeline**: where your focus went, and for how long.
     - **Engagement**: the engagement file as Paraclet reads it.
+    - **Logs**: what happened, newest first: verdicts, lookups, AI closes,
+      questions, a line per analysis, warnings (out of scope...) in red.
 - **Status bar**: sessions, the pane you are on, counts, model status.
 - **star on github**, with GitHub's mark, under the name at the top of the
   right column, opens the project's repository in a new tab.
@@ -127,7 +128,7 @@ or to show it to someone without risking a change.
 
 | Method and path | Answer |
 |---|---|
-| `GET /api/state` | JSON snapshot: sessions, watched pane, findings, analyses, feed, terminals, timeline, engagement, runs, brain state, thoughts, lookups, skills. |
+| `GET /api/state` | JSON snapshot: sessions, watched pane, findings, analyses, logs, terminals, timeline, engagement, runs, brain state, thoughts, lookups, skills. |
 | `GET /api/state?since=N` | `{"rev": N, "unchanged": true}` when nothing changed since revision `N`. |
 | `GET /api/brain` | The brain's notes, links resolved; `?since=N` works the same way. |
 | `POST /api/analyze` | Asks for an analysis. Requires `X-Paraclet: analyze`. Answers `202`. |

@@ -28,6 +28,7 @@
       <button type="button" class="filter subtab" data-view="terminals">Terminals <span class="count" id="count-terminals">0</span></button>
       <button type="button" class="filter subtab" data-view="timeline">Timeline</button>
       <button type="button" class="filter subtab" data-view="engagement">Engagement</button>
+      <button type="button" class="filter subtab" data-view="logs">Logs</button>
     </nav>
     <section class="view" id="view-mission" hidden aria-labelledby="h-mission">
       <h2 class="visually-hidden" id="h-mission">Mission</h2>
@@ -130,6 +131,10 @@
       <p class="muted" id="engagement-path"></p>
       <pre class="engagement" id="engagement-text"></pre>
     </section>
+    <section class="view" id="view-logs" hidden aria-labelledby="h-logs">
+      <h2 class="visually-hidden" id="h-logs">Logs</h2>
+      <ol class="log" id="log" aria-label="Logs"></ol>
+    </section>
   </main>
 
   <aside class="side" aria-label="Paraclet">
@@ -141,7 +146,6 @@
       </a>
     </header>
     <div class="side-body">
-      <ol class="log" id="log" aria-label="Feed" aria-live="polite"></ol>
       <section class="propose" id="propose" aria-labelledby="h-propose">
         <h2 class="propose-title" id="h-propose">I suggest</h2>
         <div class="propose-text" id="propose-text"><p class="muted">Nothing yet. Watching.</p></div>
