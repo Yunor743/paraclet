@@ -14,9 +14,12 @@ const POLL_MS = 1000;
 // A finding's status, from the pentester's verdict.
 const STATUSES = [
   ["review", "to review"],
+  ["ai", "closed by AI"],
   ["confirmed", "confirmed"],
   ["dismissed", "false positives"],
 ];
+const AI_AUTOCLOSED = "autoclose by AI";
+const AI_MISCLASSIFIED = "AI Misclassification";
 
 const ui = {
   rev: 0,
@@ -24,8 +27,9 @@ const ui = {
   view: "findings",
   selected: null,
   filter: new Set(SEVERITIES),
-  // False positives are out of the way until asked for.
-  status: new Set(["review", "confirmed"]),
+  // False positives are out of the way until asked for; the ones the AI
+  // closed stay in sight until the pentester has looked at them.
+  status: new Set(["review", "ai", "confirmed"]),
   // What the pentester is typing, per finding: kept across refreshes.
   drafts: {},
   detailKey: "",
@@ -33,6 +37,7 @@ const ui = {
 };
 
 function statusOf(f) {
+  if (f.ai_tag === AI_AUTOCLOSED) return "ai";
   if (f.verdict === "false_positive") return "dismissed";
   if (f.verdict === "true_positive") return "confirmed";
   return "review";
@@ -199,7 +204,7 @@ function toggle(set, key) {
 
 function renderFilters(s) {
   const counts = s.counts || [0, 0, 0, 0, 0, 0];
-  const byStatus = { review: 0, confirmed: 0, dismissed: 0 };
+  const byStatus = { review: 0, ai: 0, confirmed: 0, dismissed: 0 };
   for (const f of s.findings || []) byStatus[statusOf(f)] += 1;
   fill($("filters"),
     SEVERITIES.map((sev, i) => h("button", {
@@ -237,6 +242,7 @@ function renderFindings(s) {
         h("span", { class: "row-when" },
           statusOf(f) === "confirmed" ? h("span", { class: "verdict-tag" }, "confirmed") : null,
           statusOf(f) === "dismissed" ? h("span", { class: "verdict-tag" }, "false positive") : null,
+          f.ai_tag ? h("span", { class: `verdict-tag ai-tag${f.ai_tag === AI_MISCLASSIFIED ? " overruled" : ""}` }, f.ai_tag) : null,
           f.notes && f.notes.length ? h("span", { class: "verdict-tag" }, `${f.notes.length} note(s)`) : null,
           f.seen > 1 ? `${f.last} · ${f.seen}×` : f.last)))));
   }
@@ -305,6 +311,14 @@ function renderDetail(f) {
       h("dt", null, "seen"), h("dd", null, `${f.seen} time(s), from ${f.first} to ${f.last}`)),
     f.evidence ? [h("p", { class: "muted" }, "Evidence"), h("pre", null, f.evidence)] : null,
     f.action ? [h("p", { class: "muted" }, "What to do"), h("p", null, ...withCode(f.action))] : null,
+    f.ai_tag === AI_AUTOCLOSED ? h("div", { class: "ai-banner" },
+      h("strong", null, AI_AUTOCLOSED),
+      h("p", null, "Paraclet closed this finding as a false positive during an introspection, on this proof:"),
+      h("blockquote", null, f.verdict_comment || "(no proof given)"),
+      h("p", { class: "muted small" }, "Rule it a true positive or reopen it if the AI got it wrong: it is then tagged AI Misclassification and the AI no longer touches it.")) : null,
+    f.ai_tag === AI_MISCLASSIFIED ? h("div", { class: "ai-banner overruled" },
+      h("strong", null, AI_MISCLASSIFIED),
+      h("p", null, "You overruled an autoclose by the AI. The AI no longer changes this finding.")) : null,
     h("section", { class: "verdict" },
       h("p", { class: "muted" }, "Your verdict"),
       h("div", { class: "verdict-buttons" },
@@ -807,6 +821,7 @@ function renderIntrospection(s) {
       b.last_introspect ? `last introspection ${b.last_introspect}` : "never thought it over yet",
     ].join(" · ");
   $("think").disabled = !b.on || Boolean(b.thinking) || s.dry_run;
+  renderIntel(s);
   const list = (s.thoughts || []).slice().reverse();
   if (list.length === 0) {
     fill($("thoughts-list"), h("li", { class: "empty" }, "Nothing yet. Paraclet learns and thinks when you leave it a quiet moment, or when you ask."));
@@ -825,8 +840,44 @@ function renderIntrospection(s) {
     (t.hypotheses || []).length ? [h("p", { class: "muted" }, "Hypotheses"),
       h("ul", { class: "related" }, t.hypotheses.map((id) => h("li", null,
         h("button", { type: "button", class: "wikilink", onclick: () => { ui.selected = id; show("findings"); } }, (byId.get(id) || { title: `finding ${id}` }).title))))] : null,
+    (t.closed || []).length ? [h("p", { class: "muted" }, "Closed as false positives (autoclose by AI)"),
+      h("ul", { class: "related" }, t.closed.map((id) => h("li", null,
+        h("button", { type: "button", class: "wikilink", onclick: () => { ui.selected = id; ui.status.add("ai"); show("findings"); } }, (byId.get(id) || { title: `finding ${id}` }).title))))] : null,
     (t.notes || []).length ? [h("p", { class: "muted" }, "Notes written"),
       h("p", { class: "note-links" }, t.notes.filter((n) => !n.startsWith("journal/")).map((n) => h("button", { type: "button", class: "wikilink", onclick: () => openLink(n) }, n)))] : null)));
+}
+
+// Vulnerability lookups the model asked for, and the skills it was given.
+function renderIntel(s) {
+  const intel = s.intel || { on: false, lookups: [] };
+  const looks = intel.lookups || [];
+  fill($("intel-list"), looks.length
+    ? looks.map((l) => {
+      const d = l.data || {};
+      return h("li", { class: `lookup ${d.status}` },
+        h("div", { class: "analysis-head" },
+          h("strong", null, l.label),
+          l.target ? h("span", null, l.target) : null,
+          d.matched ? h("span", null, d.matched) : null,
+          h("span", null, d.status === "pending" ? "pending…" : d.status === "not_found" ? "unknown" : d.status === "error" ? "failed" : `${d.total} CVE(s)`)),
+        d.status === "done" ? h("p", { class: "small" }, `${d.critical} critical · ${d.kev} known exploited${d.version_known ? "" : " · version matched by range only"}`) : null,
+        d.status === "error" ? h("p", { class: "error small" }, d.error) : null,
+        d.status === "not_found" && (d.candidates || []).length ? h("p", { class: "muted small" }, `close names: ${d.candidates.join(", ")}`) : null,
+        (d.hits || []).length ? h("ul", { class: "cves" }, d.hits.map((c) => h("li", { class: c.kev ? "kev" : null },
+          c.kev ? h("span", { class: "verdict-tag kev-tag" }, "CISA KEV") : null,
+          h("span", { class: "cve-id" }, c.cve),
+          ` ${c.severity} ${(c.cvss10 / 10).toFixed(1)}`,
+          c.exploit ? " · exploit" : "",
+          c.nuclei ? ` · nuclei ${c.nuclei}` : "",
+          c.name ? h("span", { class: "muted" }, ` ${c.name}`) : null))) : null);
+    })
+    : h("li", { class: "empty" }, intel.on
+      ? "No lookup yet. When the model spots a software and its version, it asks securitycontext.com for its CVEs."
+      : "Lookups are off ([intel] enabled = false, --no-intel or a dry run)."));
+  const skills = s.skills || [];
+  fill($("skills-list"), skills.length
+    ? skills.map((k) => h("li", null, h("strong", null, k.name), h("span", { class: "muted" }, ` ${k.source === "built-in" ? "built-in" : k.source}`), h("p", { class: "small" }, `When: ${k.description}`)))
+    : h("li", { class: "empty" }, "No skill in use."));
 }
 
 async function think() {
@@ -904,6 +955,7 @@ function render() {
   if (s.brain && s.brain.rev !== brain.rev) loadBrain(s.brain.rev);
   const key = JSON.stringify([(s.findings || []).map((f) => [f.id, f.severity, f.verdict, f.links, f.run]), (s.runs || []).map((r) => [r.id, r.recap.length])]);
   if (key !== ui.graphKey) { ui.graphKey = key; graphData(); }
+  if (ui.view === "mission") renderMission(s);
   if (ui.view === "findings") { renderFilters(s); renderFindings(s); }
   if (ui.view === "analyses") renderAnalyses(s);
   if (ui.view === "brain") renderBrain(s);
@@ -970,6 +1022,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("analyze").addEventListener("click", analyze);
   $("think").addEventListener("click", think);
   setupGraph();
+  setupMission();
   document.addEventListener("keydown", (e) => {
     if (e.target.closest("input, textarea")) return;
     if (e.key === "a" && !e.ctrlKey && !e.metaKey && !e.altKey) analyze();

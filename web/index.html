@@ -8,11 +8,13 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/app.css">
 <script src="/assets/app.js" defer></script>
+<script src="/assets/mission.js" defer></script>
 </head>
 <body>
 <div class="shell">
   <main class="main" id="main">
     <nav class="tabs" aria-label="Views">
+      <button type="button" class="tab" data-view="mission">Mission</button>
       <button type="button" class="tab" data-view="findings" aria-current="page">Findings <span class="count" id="count-findings">0</span></button>
       <button type="button" class="tab" data-view="analyses">Analyses <span class="count" id="count-analyses">0</span></button>
       <button type="button" class="tab" data-view="brain">Brain <span class="count" id="count-brain">0</span></button>
@@ -21,6 +23,33 @@
       <button type="button" class="tab" data-view="timeline">Timeline</button>
       <button type="button" class="tab" data-view="engagement">Engagement</button>
     </nav>
+    <section class="view" id="view-mission" hidden aria-labelledby="h-mission">
+      <h2 class="visually-hidden" id="h-mission">Mission</h2>
+      <div class="brain-split">
+        <div class="graph-box mission-box" id="mission-box">
+          <canvas id="mission" aria-label="Map of the mission: targets or kinds around it, their services, the findings, and what links them" role="img"></canvas>
+          <div class="graph-tools">
+            <span class="muted small">by</span>
+            <button type="button" class="filter" data-group="targets">target</button>
+            <button type="button" class="filter" data-group="kinds">kind</button>
+            <span class="filter-gap" aria-hidden="true"></span>
+            <button type="button" class="filter" data-layer="hypothesis">hypotheses</button>
+            <button type="button" class="filter" data-layer="dismissed">false positives</button>
+            <span class="muted small" id="mission-count"></span>
+          </div>
+          <ul class="graph-legend" aria-hidden="true">
+            <li><span class="dot dot-critical"></span>critical</li>
+            <li><span class="dot dot-finding"></span>high</li>
+            <li><span class="dot dot-medium"></span>medium</li>
+            <li><span class="dot dot-low"></span>low, info</li>
+            <li><span class="dot dot-hypothesis"></span>hypothesis</li>
+            <li><span class="dot dot-kev"></span>CISA KEV</li>
+            <li><span class="dot dot-confirmed"></span>confirmed</li>
+          </ul>
+        </div>
+        <article class="detail brain-detail" id="mission-detail" aria-live="polite"></article>
+      </div>
+    </section>
     <section class="view" id="view-findings" aria-labelledby="h-findings">
       <h2 class="visually-hidden" id="h-findings">Findings</h2>
       <div class="filters" role="group" aria-label="Filter by severity" id="filters"></div>
@@ -59,7 +88,15 @@
         <p class="muted" id="brain-status"></p>
         <button type="button" class="act" id="think">think now</button>
       </div>
-      <ol class="thoughts" id="thoughts-list"></ol>
+      <div class="intro-split">
+        <ol class="thoughts" id="thoughts-list"></ol>
+        <aside class="intel-side">
+          <h3 class="side-title">Vulnerability lookups</h3>
+          <ol class="lookups" id="intel-list"></ol>
+          <h3 class="side-title">Skills</h3>
+          <ul class="skills" id="skills-list"></ul>
+        </aside>
+      </div>
     </section>
     <section class="view" id="view-terminals" hidden aria-labelledby="h-terminals">
       <h2 class="visually-hidden" id="h-terminals">Terminals</h2>

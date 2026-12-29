@@ -458,3 +458,37 @@ a:hover { color: #ff6a6a; }
   .graph-box { height: 60vh; }
   .brain-detail { max-height: none; }
 }
+
+/* --- the AI's own rulings, lookups and skills ----------------------------------- */
+.ai-tag { border-color: var(--blood); color: var(--bone); }
+.ai-tag.overruled { border-style: dashed; color: var(--alert); border-color: var(--alert); }
+.finding.ai .row-title { color: var(--ash); }
+.ai-banner { border: 1px solid var(--blood); padding: 10px 14px; margin: 14px 0; }
+.ai-banner.overruled { border-style: dashed; border-color: var(--alert); }
+.ai-banner strong { color: var(--bone); font-weight: 600; }
+.ai-banner p { margin: 6px 0; }
+.ai-banner blockquote { margin: 6px 0; padding-left: 12px; border-left: 2px solid var(--blood); }
+.intro-split { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; align-items: start; }
+.side-title { font: 600 13px/1.4 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ash); margin: 0 0 10px; }
+.intel-side .side-title + * { margin-bottom: 24px; }
+.lookups, .skills { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.lookup { border-left: 2px solid var(--line-strong); padding: 2px 0 2px 12px; }
+.lookup.done { border-left-color: var(--blood); }
+.cves { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; }
+.cves li { padding: 2px 0; }
+.cve-id { color: var(--bone); }
+.kev-tag { border-color: var(--blood); background: var(--blood); color: var(--on-blood); }
+.skills p { margin: 2px 0 0; }
+@media (max-width: 1100px) {
+  .intro-split { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* --- mission --------------------------------------------------------------------- */
+.mission-box canvas { cursor: default; }
+.graph-tools .filter-gap { width: 6px; }
+.dot-critical { background: #ff5a5f; }
+.dot-medium { background: #8f2b23; }
+.dot-low { background: #7a6f62; }
+.dot-kev { border: 1px solid var(--blood); box-shadow: 0 0 0 2px var(--soot), 0 0 0 3px var(--blood); background: var(--blood); }
+.dot-confirmed { background: var(--blood); box-shadow: 0 0 0 1px var(--bone); }
+.related .wikilink, .note-links .wikilink { text-align: left; }
