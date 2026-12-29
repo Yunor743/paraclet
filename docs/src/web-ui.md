@@ -31,7 +31,10 @@ startup line gives the address.
     what to try if it fails), written on the background worker meanwhile.
     **I suggest** links to it too.
   - **Brain**: notes, findings and runs as an Obsidian-like graph. Scroll to
-    zoom, drag to pan or move a node, click to read. `/#brain:hosts/10.10.11.42`
+    zoom, drag to pan or move a node, click to read. Names show by level of
+    detail: the most linked nodes (and serious findings) keep theirs from
+    afar, the others appear as you zoom in or bring the pointer near, and a
+    name that would cover another waits. `/#brain:hosts/10.10.11.42`
     opens on a node. See [Brain and introspection](brain.md).
   - **Introspection**: the brain's state and the catch-up's progress,
     **think now**, the **questions** the AI asks you (answer or skip them
@@ -55,6 +58,9 @@ startup line gives the address.
 - **Status bar**: sessions, the pane you are on, counts, model status.
 - **star on github**, with GitHub's mark, under the name at the top of the
   right column, opens the project's repository in a new tab.
+
+The tab bar (and the Miscellaneous sub-tabs) stays at the top while a view
+scrolls.
 
 Each view has an address (`/#findings`, `/#brain`, `/#workspace`...); `a` asks for an
 analysis. Everything is built in, so it works offline.

@@ -15,21 +15,23 @@
 <div class="shell">
   <main class="main" id="main">
     <div class="health-banner" id="health-banner" role="alert" hidden></div>
-    <nav class="tabs" aria-label="Views">
-      <button type="button" class="tab" data-view="mission">Mission</button>
-      <button type="button" class="tab" data-view="findings" aria-current="page">Findings <span class="count" id="count-findings">0</span></button>
-      <button type="button" class="tab" data-view="analyses">Advice <span class="count" id="count-analyses">0</span></button>
-      <button type="button" class="tab" data-view="brain" title="notes Paraclet wrote in its brain">Brain <span class="count" id="count-brain">0</span></button>
-      <button type="button" class="tab" data-view="introspection">Introspection <span class="count" id="count-thoughts">0</span></button>
-      <button type="button" class="tab" data-view="misc">Miscellaneous</button>
-    </nav>
-    <nav class="subtabs" id="subtabs" aria-label="Miscellaneous" hidden>
-      <button type="button" class="filter subtab" data-view="workspace">Workspace</button>
-      <button type="button" class="filter subtab" data-view="terminals">Terminals <span class="count" id="count-terminals">0</span></button>
-      <button type="button" class="filter subtab" data-view="timeline">Timeline</button>
-      <button type="button" class="filter subtab" data-view="engagement">Engagement</button>
-      <button type="button" class="filter subtab" data-view="logs">Logs</button>
-    </nav>
+    <div class="tabbar">
+      <nav class="tabs" aria-label="Views">
+        <button type="button" class="tab" data-view="mission">Mission</button>
+        <button type="button" class="tab" data-view="findings" aria-current="page">Findings <span class="count" id="count-findings">0</span></button>
+        <button type="button" class="tab" data-view="analyses">Advice <span class="count" id="count-analyses">0</span></button>
+        <button type="button" class="tab" data-view="brain" title="notes Paraclet wrote in its brain">Brain <span class="count" id="count-brain">0</span></button>
+        <button type="button" class="tab" data-view="introspection">Introspection <span class="count" id="count-thoughts">0</span></button>
+        <button type="button" class="tab" data-view="misc">Miscellaneous</button>
+      </nav>
+      <nav class="subtabs" id="subtabs" aria-label="Miscellaneous" hidden>
+        <button type="button" class="filter subtab" data-view="workspace">Workspace</button>
+        <button type="button" class="filter subtab" data-view="terminals">Terminals <span class="count" id="count-terminals">0</span></button>
+        <button type="button" class="filter subtab" data-view="timeline">Timeline</button>
+        <button type="button" class="filter subtab" data-view="engagement">Engagement</button>
+        <button type="button" class="filter subtab" data-view="logs">Logs</button>
+      </nav>
+    </div>
     <section class="view" id="view-mission" hidden aria-labelledby="h-mission">
       <h2 class="visually-hidden" id="h-mission">Mission</h2>
       <div class="mission-wrap">

@@ -91,9 +91,12 @@ a:hover { color: #ff6a6a; }
 
 .main {
   min-width: 0;
-  padding: 20px 28px 28px;
+  padding: 0 28px 28px;
   border-right: 2px solid var(--blood);
 }
+
+/* The tab bar stays at the top while the view scrolls under it. */
+.tabbar { position: sticky; top: 0; z-index: 20; display: flow-root; background: var(--soot); margin: 0 -28px; padding: 20px 28px 0; }
 
 .tabs {
   display: flex;
@@ -227,7 +230,8 @@ a:hover { color: #ff6a6a; }
   border: 1px solid var(--line-strong);
   padding: 18px 20px;
   position: sticky;
-  top: 16px;
+  /* Below the sticky tab bar. */
+  top: 96px;
   min-height: 120px;
 }
 .detail h3 { margin: 0 0 10px; font-size: 17px; overflow-wrap: anywhere; }
@@ -438,6 +442,8 @@ a:hover { color: #ff6a6a; }
 
 @media (max-width: 600px) {
   .main, .side-body { padding: 16px; }
+  .main { padding-top: 0; }
+  .tabbar { margin: 0 -16px; padding: 16px 16px 0; }
   .halo { padding: 16px; height: 150px; }
   .name { font-size: 56px; }
   .panes { grid-template-columns: minmax(0, 1fr); }
@@ -627,7 +633,7 @@ a:hover { color: #ff6a6a; }
 .details-link { font-size: 12px; margin-top: 8px; }
 
 /* --- the model is not reviewing: offline, or down ------------------------------ */
-.health-banner { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--blood); color: var(--bone); background: var(--soot); }
+.health-banner { margin: 20px 0 0; padding: 10px 14px; border: 1px solid var(--blood); color: var(--bone); background: var(--soot); }
 /* A read-only view (paraclet webview-only): nothing to press. */
 .read-only #think, .read-only #analyze, .read-only #rail-analyze, .read-only .verdict, .read-only .notes .field, .read-only .notes .actions, .read-only .questions textarea, .read-only .questions .verdict-buttons { display: none; }
 .read-only .severity-pick { pointer-events: none; }

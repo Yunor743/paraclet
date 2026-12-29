@@ -643,16 +643,59 @@ function draw() {
       c.beginPath(); c.arc(n.x, n.y, r + 4, 0, Math.PI * 2);
       c.strokeStyle = COLORS.bone; c.lineWidth = 1 / graph.scale; c.stroke();
     }
-    const label = n === focus || (near && near.has(n)) || graph.scale > 1.6 || (n.type !== "journal" && (graph.nodes.length < 40 || (graph.scale > 0.9 && n.deg > 2)));
-    if (label) {
-      c.globalAlpha = dim ? 0.25 : 1;
-      c.fillStyle = n === focus ? COLORS.bone : COLORS.ash;
-      c.font = `${12 / graph.scale}px "IBM Plex Mono", monospace`;
-      const text = n.label.length > 36 ? `${n.label.slice(0, 35)}…` : n.label;
-      c.fillText(text, n.x + r + 4 / graph.scale, n.y + 4 / graph.scale);
-    }
   }
+  drawLabels(c, focus, near);
   c.globalAlpha = 1;
+}
+
+// How much a node matters for its name to show from afar: its links, a
+// finding's severity, the vault's index; journal notes least.
+function importance(n) {
+  let imp = Math.min(n.deg, 8);
+  if (n.type === "finding" && n.finding) imp += n.finding.rank;
+  if (n.id === "index") imp += 6;
+  if (n.type === "journal") imp -= 3;
+  return imp;
+}
+
+// Level of detail for the names: each node shows its name past a zoom that
+// depends on its importance (small graphs sooner), and near the pointer;
+// both fade in. Placed most important first, a name that would cover
+// another is left out. The focus and its neighbours always show theirs.
+function drawLabels(c, focus, near) {
+  const s = graph.scale;
+  const crowd = graph.nodes.length < 25 ? 0.6 : graph.nodes.length < 60 ? 0.8 : 1;
+  const p = graph.pointer;
+  const items = [];
+  for (const n of graph.nodes) {
+    const pinned = n === focus || Boolean(near && near.has(n));
+    const threshold = Math.min(1.6, Math.max(0.3, 1.6 - 0.22 * importance(n))) * crowd;
+    let alpha = Math.min(1, Math.max(0, (s / threshold - 0.85) / 0.15));
+    if (p) {
+      const dist = Math.hypot(n.x - p.x, n.y - p.y) * s;
+      alpha = Math.max(alpha, Math.min(1, Math.max(0, 1 - (dist - 50) / 90)));
+    }
+    if (pinned) alpha = 1;
+    if (alpha < 0.05) continue;
+    items.push({ n, alpha, pinned, imp: importance(n) });
+  }
+  items.sort((a, b) => (b.pinned - a.pinned) || (b.imp - a.imp));
+  c.font = `${12 / s}px "IBM Plex Mono", monospace`;
+  const placed = [];
+  const pad = 3 / s;
+  for (const it of items) {
+    const n = it.n;
+    const r = radius(n);
+    const text = n.label.length > 36 ? `${n.label.slice(0, 35)}…` : n.label;
+    const box = { x: n.x + r + 4 / s - pad, y: n.y - 8 / s - pad, w: c.measureText(text).width + pad * 2, h: 14 / s + pad * 2 };
+    const covers = placed.some((q) => box.x < q.x + q.w && q.x < box.x + box.w && box.y < q.y + q.h && q.y < box.y + box.h);
+    if (covers && !it.pinned) continue;
+    placed.push(box);
+    const dim = near && !near.has(n);
+    c.globalAlpha = it.alpha * (dim ? 0.25 : 1);
+    c.fillStyle = n === focus ? COLORS.bone : COLORS.ash;
+    c.fillText(text, n.x + r + 4 / s, n.y + 4 / s);
+  }
 }
 
 function wake() {
@@ -747,7 +790,9 @@ function setupGraph() {
       draw();
     } else {
       const n = nodeAt(ev);
-      if (n !== graph.hover) { graph.hover = n; cv.style.cursor = n ? "pointer" : "grab"; draw(); }
+      graph.pointer = toWorld(ev);
+      if (n !== graph.hover) { graph.hover = n; cv.style.cursor = n ? "pointer" : "grab"; }
+      draw();
     }
   });
   cv.addEventListener("pointerup", (ev) => {
@@ -761,7 +806,7 @@ function setupGraph() {
     }
     if (d && d.node) wake();
   });
-  cv.addEventListener("pointerleave", () => { graph.hover = null; draw(); });
+  cv.addEventListener("pointerleave", () => { graph.hover = null; graph.pointer = null; draw(); });
   $("graph-fit").addEventListener("click", () => { graph.auto = true; fit(); });
 }
 
