@@ -149,8 +149,17 @@ pub fn parse_report(text: str) -> Report {
     let data = ""
     if fence_start(text) is .Some(f) {
         let (at, body) = f
-        let end = paraclet.util.find(text, "```", body) ?? text.len()
-        data = paraclet.util.sub(text, body, end)
+        // The object itself, then its closing fence: evidence may hold ```.
+        let span = paraclet.util.json_object_at(text, body)
+        let close_from = match span {
+            .Some(s) => s.1,
+            .None => body,
+        }
+        let end = paraclet.util.find(text, "```", close_from) ?? text.len()
+        data = match span {
+            .Some(s) => paraclet.util.sub(text, s.0, s.1),
+            .None => paraclet.util.sub(text, body, end),
+        }
         let after = if end + 3 <= text.len() { paraclet.util.from(text, end + 3) } else { "" }
         advice = "${paraclet.util.sub(text, 0, at).trim_end()}\n${after.trim()}".trim()
     }

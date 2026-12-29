@@ -348,6 +348,10 @@ priv fn texts_of(v: std.json.Value, key: str) -> Vec<str> {
 priv fn json_part(text: str) -> str {
     if paraclet.util.find(text, "```brain", 0) is .Some(a) {
         let from = a + 8
+        // The object itself: a note may hold ``` in its body.
+        if paraclet.util.json_object_at(text, from) is .Some(span) {
+            return paraclet.util.sub(text, span.0, span.1)
+        }
         let end = paraclet.util.find(text, "```", from) ?? text.len()
         return paraclet.util.sub(text, from, end).trim()
     }

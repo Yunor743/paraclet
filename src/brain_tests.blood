@@ -80,3 +80,10 @@ test "a learning may report what the analyses missed" {
     assert t.ok && t.findings.len() == 1
     assert t.findings[0].title == "DB password in config.php" && t.findings[0].target == "10.10.10.7:3306"
 }
+
+test "a note holding a code block does not cut the brain block" {
+    let text = "Done.\n```brain\n{\"summary\": \"Mapped the host.\", \"notes\": [{\"path\": \"hosts/a\", \"body\": \"Recon:\\n```bash\\nnmap -sV a\\n```\\nThen } and {.\"}]}\n```\n"
+    let t = parse_thinking(text)
+    assert t.ok && t.summary == "Mapped the host."
+    assert t.notes.len() == 1 && t.notes[0].body.contains("```bash") && t.notes[0].body.contains("Then } and {.")
+}

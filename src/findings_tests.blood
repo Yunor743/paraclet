@@ -163,3 +163,10 @@ test "a duplicate merged into another is closed, and its traces kept" {
     assert s.ai_merge(1, 3, "x", 99).contains("already ruled")
     assert s.ai_merge(1, 3, "", 99).contains("reason")
 }
+
+test "evidence holding a code fence does not cut the data block" {
+    let text = "CONTEXT: x\nNEXT STEPS:\n1. y\n```paraclet\n{\"phase\": \"enum\", \"findings\": [{\"title\": \"Banner\", \"severity\": \"low\", \"target\": \"a:21\", \"evidence\": \"```220 ftp```\"}]}\n```\nafter"
+    let r = parse_report(text)
+    assert r.findings.len() == 1 && r.findings[0].evidence == "```220 ftp```"
+    assert !r.advice.contains("Banner") && r.advice.contains("after")
+}

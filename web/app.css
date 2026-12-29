@@ -503,7 +503,11 @@ a:hover { color: #ff6a6a; }
 .think-head .act { white-space: nowrap; flex: none; }
 .thoughts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; }
 /* The thinking is the AI's: a red rule, like the analyses. */
-.thought { border-left: 2px solid var(--blood); padding: 4px 0 4px 16px; }
+.thought { border-left: 2px solid var(--blood); padding: 4px 0 4px 16px; min-width: 0; overflow-wrap: anywhere; }
+/* A long line in a summary (code, JSON) wraps instead of covering the
+   column beside it. */
+.thought pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+.thoughts { min-width: 0; }
 .thought.nothing, .thought.error { border-left-color: var(--line-strong); }
 
 @media (max-width: 1100px) {
@@ -583,6 +587,9 @@ a:hover { color: #ff6a6a; }
 .workspace-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 24px; align-items: start; }
 .workspace-tree { border: 1px solid var(--line-strong); padding: 10px 0; max-height: calc(100vh - 170px); overflow: auto; }
 .tree { list-style: none; margin: 0; padding: 0; }
+/* An unfolded folder's content, shifted right under it, with a guide line. */
+.tree .tree { margin-left: 18px; border-left: 1px solid var(--line-strong); }
+.tree-empty { padding: 4px 12px 4px 30px; }
 .tree-row {
   display: flex;
   align-items: baseline;

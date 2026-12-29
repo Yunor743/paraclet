@@ -128,7 +128,6 @@ function findNode(node, id) {
 }
 
 function treeItem(node, depth) {
-  const pad = { style: `padding-left: ${depth * 16}px` };
   if (node.children) {
     const open = depth === 0 || workspace.open.has(node.id);
     return h("li", null,
@@ -136,20 +135,18 @@ function treeItem(node, depth) {
         type: "button",
         class: "tree-row tree-dir",
         "aria-expanded": open ? "true" : "false",
-        ...pad,
         onclick: () => { if (depth === 0) return; if (open) workspace.open.delete(node.id); else workspace.open.add(node.id); renderWorkspace(ui.state); },
       }, h("span", { class: "tree-mark", "aria-hidden": "true" }, open ? "▾" : "▸"), `${node.name}/`,
         h("span", { class: "muted small" }, ` ${countFiles(node)}`),
         node.hint ? h("span", { class: "tree-hint" }, node.hint) : null),
       open ? h("ul", { class: "tree" }, node.children.length
         ? node.children.map((c) => treeItem(c, depth + 1))
-        : [h("li", { class: "muted small", style: `padding-left: ${(depth + 1) * 16 + 18}px` }, "empty")]) : null);
+        : [h("li", { class: "muted small tree-empty" }, "empty")]) : null);
   }
   return h("li", null,
     h("button", {
       type: "button",
       class: workspace.selected === node.id ? "tree-row tree-file selected" : "tree-row tree-file",
-      ...pad,
       onclick: () => { workspace.selected = node.id; renderWorkspace(ui.state); },
     }, h("span", { class: "tree-mark", "aria-hidden": "true" }, " "), node.name, node.meta ? h("span", { class: "tree-hint" }, node.meta) : null));
 }

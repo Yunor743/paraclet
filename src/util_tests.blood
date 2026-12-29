@@ -17,3 +17,10 @@ test "owned slices and clipping" {
     assert hex64(255) == "00000000000000ff"
     assert fnv1a_hex("") == "cbf29ce484222325"
 }
+
+test "json objects found whole, strings skipped" {
+    let t = "x {\"a\": \"}```{\", \"b\": {\"c\": 1}} tail"
+    assert json_object_at(t, 0) is .Some(s) && sub(t, s.0, s.1) == "{\"a\": \"}```{\", \"b\": {\"c\": 1}}"
+    assert json_object_at("{\"open\": 1", 0) is .None
+    assert json_object_at("no object", 0) is .None
+}
