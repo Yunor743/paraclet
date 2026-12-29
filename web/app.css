@@ -451,7 +451,9 @@ a:hover { color: #ff6a6a; }
 
 /* --- brain: the graph of Paraclet's notes --------------------------------- */
 
-.brain-split { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
+/* The graph keeps the width it has with the side panel open (--side-w);
+   what the folded panel frees goes to the note being read. */
+.brain-split { display: grid; grid-template-columns: minmax(320px, calc(100vw - var(--side-w, 440px) - 380px - 80px)) minmax(380px, 1fr); gap: 20px; align-items: start; }
 .graph-box {
   position: relative;
   height: calc(100vh - 170px);

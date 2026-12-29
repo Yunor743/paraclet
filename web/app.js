@@ -1162,7 +1162,7 @@ async function analyze() {
 // it again. Width and fold are remembered.
 const SIDE_MIN = 340;
 const SIDE_FOLD = 190;
-const MAIN_MIN = 520;
+const MAIN_MIN = 760;
 
 function sideClamp(w) {
   return Math.round(Math.max(SIDE_MIN, Math.min(w, window.innerWidth - MAIN_MIN)));

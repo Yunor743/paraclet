@@ -13,11 +13,13 @@ startup line gives the address.
 - **Right column**: **I suggest** (the latest next steps, seen from every
   tab), **analyze now**, the **audit phase** as the model sees it, and the
   model, tmux and redaction status. Drag its left edge to make it wider
-  or narrower; drag it all the way right, or double-click the edge, and it
-  folds into a thin rail (like a browser's side panel) with the name, a
+  or narrower (the views keep at least 760 px); drag it all the way right,
+  or double-click the edge, and it folds into a thin rail (like a browser's side panel) with the name, a
   button to open it again, **[a]** and the GitHub link. The edge also works
   from the keyboard (arrows, Enter folds it). Width and fold are
   remembered; on a narrow window the column sits above the views instead.
+  In the Brain tab, what the folded panel frees goes to the note you read,
+  not to the graph.
 - **Views**:
   - **Mission**: the engagement on one circle (see [below](#mission)).
   - **Findings**: two rows of filters, **severity** (critical to
