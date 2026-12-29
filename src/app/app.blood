@@ -1031,5 +1031,5 @@ pub fn App.advisor_prompt(a: App, context: str) -> str {
     if a.skills.is_empty() {
         return a.system_prompt.clone()
     }
-    "${a.system_prompt}${paraclet.skills.prompt_section(paraclet.skills.select(a.skills, context))}"
+    "${a.system_prompt}${paraclet.skills.prompt_section(paraclet.skills.select(paraclet.skills.for_pass(a.skills, "live"), context))}"
 }

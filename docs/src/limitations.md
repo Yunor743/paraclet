@@ -49,6 +49,12 @@
   "off"` stops them, `idle` waits for you to be inactive, `scheduled` runs
   anyway, `max_load` holds them back on a busy machine.
 - The vault grows with the engagement and is only as good as the model.
+- The **catch-up** rereads a long absence in many passes: a week of work
+  is hundreds of them, which take time and tokens. A command's output is
+  kept up to `[state] command_output_lines` lines, so the catch-up never
+  sees the rest of a longer one.
+- A **question** to you waits for your answer in the web UI: the passes in
+  between go on without it, and at most three wait at once.
 
 ## Skills and lookups
 

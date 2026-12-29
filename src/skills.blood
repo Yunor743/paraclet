@@ -14,6 +14,9 @@ pub struct Skill {
     /// Words or ports that bring it into a live analysis when its context
     /// holds one (`triggers: smb, 445, kerberos`). None: always there.
     triggers: Vec<str> = []
+    /// The passes it is for: "live" (the analyses), "learn" (learning and
+    /// catch-up), "introspect" (`passes: introspect`). None: all of them.
+    passes: Vec<str> = []
 }
 
 /// Longest skill body kept, in characters: a skill is a guide, not a book.
@@ -40,6 +43,8 @@ pub fn parse(file_name: str, text: str, source: str) -> Option<Skill> {
                     s.description = value
                 } else if key == "triggers" {
                     s.triggers = parse_triggers(value)
+                } else if key == "passes" {
+                    s.passes = parse_triggers(value)
                 }
             }
             i += 1
@@ -181,6 +186,22 @@ pub fn select(skills: Vec<Skill>, context: str) -> Vec<Skill> {
             }
         }
         if hit {
+            out.push(s.clone())
+        }
+    }
+    out
+}
+
+/// Is this skill for this pass ("live", "learn" or "introspect")?
+pub fn Skill.for_pass(s: Skill, pass: str) -> bool {
+    s.passes.is_empty() || s.passes.contains(pass)
+}
+
+/// The skills for one pass.
+pub fn for_pass(skills: Vec<Skill>, pass: str) -> Vec<Skill> {
+    let out: Vec<Skill> = []
+    for s in skills {
+        if s.for_pass(pass) {
             out.push(s.clone())
         }
     }

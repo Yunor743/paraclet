@@ -43,7 +43,10 @@ $ ./paraclet -c paraclet.toml -e engagement.md
 
 Progress is saved as you go in `./paraclet.save/`: stop Paraclet whenever you
 like, even for a week, and start it again from the same folder: it remembers
-the engagement.
+the engagement. Everything is recorded even when the model does not answer,
+or when you run `--offline` on site: the catch-up rereads it later and
+catches what was missed (`paraclet catchup`), and `paraclet webview-only`
+shows a saved engagement read only.
 
 You need tmux 3.2 or newer, curl and an OpenAI-compatible model. By default
 that is Ollama running locally with `qwen2.5-coder:14b`. The models we

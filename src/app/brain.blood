@@ -362,7 +362,7 @@ pub fn App.toolbox(mut a: App, pass: str) -> Option<paraclet.tools.Toolbox> {
     let b = paraclet.tools.Toolbox {
         cfg: a.cfg.tools.clone(),
         save: a.opts.save.clone(),
-        skills: a.skills.clone(),
+        skills: paraclet.skills.for_pass(a.skills, pass),
         findings: docs,
         blocked,
         redact: a.cfg.redact.clone(),
@@ -409,8 +409,8 @@ pub fn App.start_thought(mut a: App, kind: str, reason: str) -> Option<paraclet.
     // With the skill tool, the guides are loaded when needed: only their
     // names and situations go in the prompt.
     let skills = match tools {
-        .Some(b) => if b.has("skill") { paraclet.skills.list_section(a.skills) } else { paraclet.skills.prompt_section(a.skills) },
-        .None => paraclet.skills.prompt_section(a.skills),
+        .Some(b) => if b.has("skill") { paraclet.skills.list_section(paraclet.skills.for_pass(a.skills, "introspect")) } else { paraclet.skills.prompt_section(paraclet.skills.for_pass(a.skills, "introspect")) },
+        .None => paraclet.skills.prompt_section(paraclet.skills.for_pass(a.skills, "introspect")),
     }
     let system = if kind == "learn" { paraclet.llm.LEARN_SYSTEM_PROMPT } else if kind == "catchup" { paraclet.llm.CATCHUP_SYSTEM_PROMPT } else { "${paraclet.llm.INTROSPECT_SYSTEM_PROMPT}$skills" }
     if tools is .Some(b) {

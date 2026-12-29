@@ -39,3 +39,12 @@ test "triggers bring a skill into a live analysis only when the context calls fo
     assert select(skills, "nmap: 22/tcp open ssh").len() == 1
     assert select(skills, "Nmap: 445/tcp open").len() == 2
 }
+
+test "a skill can be kept to some passes" {
+    let s = parse("m.md", "---\ndescription: d\npasses: introspect\n---\nbody", "x")
+    assert s is .Some(sk) && sk.for_pass("introspect") && !sk.for_pass("live") && !sk.for_pass("learn")
+    let all = Skill { name: "all", description: "d", body: "b", source: "built-in" }
+    let deep = Skill { name: "deep", description: "d", body: "b", source: "built-in", passes: ["introspect"] }
+    let skills: Vec<Skill> = [all, deep]
+    assert for_pass(skills, "live").len() == 1 && for_pass(skills, "introspect").len() == 2
+}

@@ -27,9 +27,11 @@ startup line gives the address.
   - **Brain**: notes, findings and runs as an Obsidian-like graph. Scroll to
     zoom, drag to pan or move a node, click to read. `/#brain:hosts/10.10.11.42`
     opens on a node. See [Brain and introspection](brain.md).
-  - **Introspection**: the brain's state, **think now**, every learning and
-    introspection, the [vulnerability lookups](skills.md) with their CVEs,
-    and the skills in use.
+  - **Introspection**: the brain's state and the catch-up's progress,
+    **think now**, the **questions** the AI asks you (answer or skip them
+    there), every learning, introspection and catch-up with the tools it
+    called and what it changed, the [vulnerability lookups](skills.md) with
+    their CVEs, the tools that are on, and the skills in use.
   - **Workspace**: what `paraclet.save` holds, as a tree: the brain's
     vault (its markdown notes, by folder), the skills in use (this
     engagement's, yours, the built-in ones) with their guides, the

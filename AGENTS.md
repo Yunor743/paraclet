@@ -64,6 +64,14 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    `guard_query` / `guard_url` first, and `cve_lookup` through
    `parse_lookups`, so an address, a host of the engagement or a blocked
    term never leaves. The live analyses get no tools.
+12. **Offline and read-only mean it.** `--offline` (`[llm] offline`) makes
+   no model call, no lookup and no web call; `webview-only`
+   (`Mode.View`) connects to no tmux, calls nothing, writes nothing, not
+   even the folder's lock, and refuses every request that would change
+   something (`read_only_refusal`). The e2e scenario checks both.
+13. **A failed model call moves nothing forward.** A learning, an
+   introspection or a catch-up that failed leaves its interval, its marks
+   and the review cursor (`reviewed_ms`) where they were.
 
 ## Commands
 

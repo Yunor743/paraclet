@@ -32,6 +32,10 @@ load a guide when they need it with their `skill` tool, triggers or not
 (see [Brain](brain.md#tools)). `paraclet prompt` shows what a live analysis
 would get now.
 
+`passes` keeps a skill to some passes: `live` (the analyses), `learn`
+(learning and catch-up), `introspect`. `passes: introspect` makes a guide
+for the introspection only; without `passes`, a skill is for all of them.
+
 - **Built-in skills** live in [`skills/`](https://github.com/Yunor743/paraclet/tree/main/skills)
   in the repository and are embedded in the binary.
 - **Your own** go in `~/.config/paraclet/skills/` (or `[skills] dir`). A file
@@ -49,18 +53,20 @@ its guide and where it comes from; the Introspection tab lists them too.
 
 ## Methodology lookup
 
-Always there (no triggers). It points the model at the reference
-methodologies first, the one that fits the target:
+For the introspection only (`passes: introspect`): that is where attack
+paths are planned, and where the web tools are. It points the model at the
+reference methodologies first, the one that fits the target:
 
 - **OWASP WSTG** for a web application or an API, by test id (`WSTG-ATHN-03`);
 - **HackTricks** for a network service, a host, privilege escalation;
 - **PayloadsAllTheThings** for payloads and filter bypasses;
 - **The Hacker Recipes** for Active Directory, Kerberos, NTLM, ADCS.
 
-A live analysis cannot open them: it cites the exact section in its next
-steps, so you can open it. An introspection with the web tools on (`[tools]
-webfetch`, `websearch`, off by default) reads the relevant page first, and
-searches the web more broadly only when none of them covers the case.
+With the web tools on (`[tools] webfetch`, `websearch`, off by default), the
+introspection reads the relevant page first, and searches the web more
+broadly only when none of them covers the case. Either way, its hypotheses
+cite the exact section (`WSTG-ATHN-04`, "HackTricks: pentesting-snmp") so
+you can open it.
 
 ## The first skill: vulnerability lookup
 

@@ -1,6 +1,7 @@
 ---
 name: methodology-lookup
 description: You decide how to test a target, a service, a web application or an Active Directory, or a technique needs its exact steps.
+passes: introspect
 ---
 
 Lean on the reference methodologies before your memory, in this order,
@@ -18,11 +19,11 @@ picking the one that fits the target:
 - **The Hacker Recipes** for Active Directory, Kerberos, NTLM, ADCS,
   movement. https://www.thehacker.recipes/
 
-During a live analysis you cannot open them: cite the exact section in
-your next steps ("WSTG-ATHN-04", "HackTricks: pentesting-snmp", "The Hacker
-Recipes: AS-REP roasting") instead of a long explanation.
-
 When you have the webfetch tool, read the relevant page of these first.
 Only when none of them covers the case, search the web more broadly
 (websearch): writeups, advisories, the vendor's documentation. Never put a
 target of the engagement in a query or a URL.
+
+Without the web tools, or as well: cite the exact section in the steps of
+your hypotheses ("WSTG-ATHN-04", "HackTricks: pentesting-snmp", "The Hacker
+Recipes: AS-REP roasting"), so the human can open it.

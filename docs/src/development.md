@@ -27,7 +27,8 @@ curl, socat, util-linux (`script`), jq, mdBook and zig.
 
 ```text
 src/
-  main.blood            command line (attach, state, prompt, check, init)
+  main.blood            command line (attach, state, prompt, check, catchup,
+                        webview-only, init)
   check.blood           diagnostics
   config.blood          TOML config
   util.blood            substrings, JSON, hashes
@@ -43,7 +44,8 @@ src/
   llm/                  prompts, curl client, SSE, retries, worker
   findings.blood        answer format, findings, severities, verdicts, phases
   brain.blood           the vault: notes, links, safe paths, the model's block
-  skills.blood          skills: parsing, merging, the system prompt section
+  skills.blood          skills: parsing, merging, triggers and passes, the
+                        system prompt section
   intel.blood           vulnerability lookups: cleaning, API answers, findings
   intel_net.blood       the intel worker (curl GETs, rate limit)
   output.blood          terminal output
@@ -54,6 +56,14 @@ src/
   app/save.blood        engagement folder: engagement.json, runs, journals
   app/brain.blood       brain scheduler, learning, introspection, AI closes
   app/intel.blood       lookups: queue, hourly limit, findings, intel.json
+  app/staged.blood      what the brain's tools staged, applied after the pass;
+                        questions to the human
+  app/screens.blood     full-screen views (vim, less) captured
+  app/nested.blood      shells nested on the alternate screen ([nested])
+  app/catchup.blood     the catch-up, model health, paraclet catchup
+  app/view.blood        paraclet webview-only, read only
+  tools/                the brain's tools: memory, vault and findings writes,
+                        files, web (search, fetch, guards), the tool loop
 skills/                 built-in skills (markdown)
 web/                    UI: HTML, CSS, JS, fonts, engraving
 tests/fixtures/         real tmux -C transcript, real SSE stream
@@ -74,7 +84,12 @@ answers the brain's prompts) and Paraclet. It covers `check`, streamed
 analyses and findings, `/api/state`, DNS rebinding and CSRF protections, the
 manual analysis, secrets kept out of the journal and the engagement folder,
 `SIGTERM`, resuming, verdicts and notes, the brain (vault, hypotheses, think
-now), a tmux restart (new run, recap), `state` and `prompt`. Processes are
+now), the brain's tools (session search, vault edits, finding updates and
+merges, a question answered, CVE lookups, web calls at targets refused),
+full-screen views, a tmux nested in a pane, an `--offline` session and its
+catch-up (by `paraclet catchup`, then on its own), `webview-only` (nothing
+written, every change refused), a tmux restart (new run, recap), `state` and
+`prompt`. It also checks that every script the web UI serves parses. Processes are
 tracked by PID; `KEEP=1` keeps the work folder.
 
 ```console

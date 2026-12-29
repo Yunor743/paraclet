@@ -123,7 +123,8 @@ not the heartbeat.
 | 9. Vulnerability intel: the lookups asked for and their CVEs | 8% |
 | 10. Full-screen views: what vim, less... showed, gone from the scrollback | 10% |
 
-The system prompt also carries the [skills](skills.md).
+The system prompt also carries the [skills](skills.md) for this context:
+the ones without triggers, and those whose triggers the context mentions.
 
 Shares are taken among the sections present; unused room goes to the watched
 terminal first, then the engagement, analyses, earlier runs, brain and other

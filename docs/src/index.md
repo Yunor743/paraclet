@@ -37,13 +37,19 @@ are allowed, checked by the code.
 - Attaches to every tmux session through a **control client** (`tmux -C`)
   that never resizes or changes your windows.
 - **Finds the commands** in each pane, from your shell's OSC 133 marks or a
-  prompt regex, and follows **your focus**.
+  prompt regex, even in a tmux nested inside a pane (`[nested]`), and
+  follows **your focus**.
 - **Speaks when it matters**: a command finished, you settled on a pane, a
   notable pattern showed up (`[+]`, `password`, `flag{`...), or you asked.
 - **Masks secrets** before anything reaches the model (`<SECRET_N>`).
 - **Keeps the findings**, without duplicates, with your verdicts and notes.
 - **Keeps a brain**: its own notes, which it learns from and thinks over
-  when you leave it a quiet moment.
+  when you leave it a quiet moment, with tools to search the session, edit
+  its notes, and ask you a question.
+- **Records everything**, model or not: a model down for a week, or a
+  session run `--offline` on site, is reread later by the catch-up, and the
+  findings it held are caught.
+- **Shows a saved engagement** read only (`paraclet webview-only`).
 
 ## Where to go next
 
