@@ -45,6 +45,15 @@ pub struct AttachOpts {
     offline: bool,
 }
 
+/// Options for `webview-only`.
+@derive(cli.Command)
+pub struct ViewOpts {
+    @cli.Command(help: "Engagement folder to look at (default: ./paraclet.save)", value_name: "DIR")
+    save: Option<str>,
+    @cli.Command(help: "Web UI port (overrides web.port)", value_name: "PORT")
+    port: Option<u64>,
+}
+
 /// Options for `catchup`.
 @derive(cli.Command)
 pub struct CatchupOpts {
@@ -84,6 +93,8 @@ pub enum Cmd {
     Prompt { common: Common, wait: SettleOpts }
     /// Review what was recorded and never reviewed (the model was down or offline), without tmux.
     Catchup { common: Common, opts: CatchupOpts }
+    /// Serve the web UI over a saved engagement, read only: no tmux, no model, no network, nothing written.
+    WebviewOnly { common: Common, view: ViewOpts }
     /// Check the config, tmux, curl and access to the model.
     Check { common: Common }
     /// Write a config file with every key, its default and a comment.
@@ -279,6 +290,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         .Prompt { common, .. } => common.clone(),
         .Check { common } => common.clone(),
         .Catchup { common, .. } => common.clone(),
+        .WebviewOnly { common, .. } => common.clone(),
         // `init` writes the config: it must not need one to start.
         .Init { opts } => return init(opts),
     }
@@ -326,6 +338,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         .Prompt { wait, .. } => {
             opts.mode = paraclet.app.Mode.Prompt
             opts.settle_ms = (std.num.max(wait.settle, 0.0) * 1000.0).to_u64()
+        },
+        .WebviewOnly { view, .. } => {
+            opts.mode = paraclet.app.Mode.View
+            opts.web = true
+            opts.save = paraclet.config.expand_path(view.save.clone() ?? "paraclet.save", "", home_dir())
+            match view.port {
+                .Some(port) => cfg.web.port = port,
+                .None => {},
+            }
+            if cfg.web.port == 0 || cfg.web.port > 65535 {
+                std.sys.Stdio.eprintln("paraclet: invalid web port: ${cfg.web.port}")
+                return 1
+            }
+            return provide { std.tasks.PoolTasks } { paraclet.app.webview(cfg, opts) }
         },
         .Catchup { opts: c, .. } => {
             opts.mode = paraclet.app.Mode.Catchup

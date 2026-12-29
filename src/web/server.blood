@@ -26,6 +26,9 @@ pub struct WebState {
     /// The brain's notes, apart: bigger, and changing far less often.
     brain_rev: u64 = 0
     brain_json: str = "{\"rev\":0,\"notes\":[]}"
+    /// `paraclet webview-only`: every request that would change something
+    /// is refused.
+    read_only: bool = false
 }
 
 /// What a request asks the main loop to do.
@@ -401,7 +404,11 @@ priv fn answer(move client: std.os.Fd, bind: str, port: u64, state: view std.syn
         .Some(req) => {
             let (rev, json) = std.sync.Shared.with_mutex(state) { mut s => (s.rev, s.json.clone()) }
             let brain = if req.path == "/api/brain" { std.sync.Shared.with_mutex(state) { mut s => (s.brain_rev, s.brain_json.clone()) } } else { (0u64, "") }
-            let (r, action) = route_full(req, bind, port, rev, json, brain.0, brain.1)
+            let read_only = std.sync.Shared.with_mutex(state) { mut s => s.read_only }
+            let (r, action) = match read_only_refusal(req, read_only) {
+                .Some(no) => (no, WebAction.Nothing),
+                .None => route_full(req, bind, port, rev, json, brain.0, brain.1),
+            }
             match action {
                 .Nothing => {},
                 .Analyze => std.sync.Shared.with_mutex(state) { mut s => { s.analyze_requests += 1 } },
@@ -412,6 +419,14 @@ priv fn answer(move client: std.os.Fd, bind: str, port: u64, state: view std.syn
         .None => serialize(Response.text(400, "Bad Request", "bad request\n"), false),
     }
     write_all(client, move resp, 5000)?
+}
+
+/// In a read-only view, anything but a GET is refused.
+pub fn read_only_refusal(r: Request, read_only: bool) -> Option<Response> {
+    if read_only && r.method != "GET" && r.method != "HEAD" {
+        return .Some(Response.text(403, "Forbidden", "read-only view: nothing can be changed here\n"))
+    }
+    .None
 }
 
 /// Accept loop, until the task is cancelled.

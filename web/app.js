@@ -1,5 +1,4 @@
-  const hl = s.health || {};
-  const span// Paraclet: the web UI to browse findings.
+// Paraclet: the web UI to browse findings.
 //
 // All data comes from /api/state and is inserted with textContent: terminal
 // output comes from the audited targets and may hold hostile HTML. innerHTML
@@ -995,7 +994,7 @@ function renderEngagement(s) {
 function renderSide(s) {
   const busy = s.llm && s.llm.busy;
   const watch = $("watch");
-  watch.textContent = s.dry_run ? "watching · dry run" : busy ? "watching · analysis running" : "watching";
+  watch.textContent = s.read_only ? "read-only view" : s.offline ? "recording · offline" : s.dry_run ? "watching · dry run" : busy ? "watching · analysis running" : "watching";
   watch.classList.toggle("busy", Boolean(busy));
 
   // The feed carries what happened (verdicts, lookups, warnings), not the
@@ -1044,7 +1043,7 @@ function renderSide(s) {
   const f = s.focus;
   $("status-left").textContent = `[${(s.sessions || []).join(" ") || "no session"}]${f ? ` ${f.pane} ${f.label}*` : ""}`;
   $("status-mid").textContent = `${(s.findings || []).length} finding(s) · ${(s.analyses || []).length} advice`;
-  $("status-right").textContent = busy ? "analysis running" : s.offline ? "offline: recording only" : s.dry_run ? "dry run: no model calls" : "watching";
+  $("status-right").textContent = s.read_only ? "read-only view" : busy ? "analysis running" : s.offline ? "offline: recording only" : s.dry_run ? "dry run: no model calls" : "watching";
   renderHealth(s);
 }
 
@@ -1054,13 +1053,16 @@ function renderHealth(s) {
   const hl = s.health || {};
   const span = (secs) => secs >= 3600 ? `${Math.floor(secs / 3600)} h ${Math.floor((secs % 3600) / 60)} min` : `${Math.max(1, Math.floor(secs / 60))} min`;
   let text = "";
-  if (s.offline) {
+  if (s.read_only) {
+    text = `Read-only view of ${s.save}: nothing is watched, asked or written here.`;
+  } else if (s.offline) {
     text = "Offline: Paraclet records everything and calls no model. Start it without --offline, or run paraclet catchup, and what was recorded gets reviewed.";
   } else if (hl.down_secs >= 60) {
     text = `The model has not answered for ${span(hl.down_secs)} (since ${hl.since}): ${hl.error || "no answer"}. Everything is recorded: the catch-up reviews it once the model answers again.`;
   }
   $("health-banner").hidden = !text;
   $("health-banner").textContent = text;
+  document.body.classList.toggle("read-only", Boolean(s.read_only));
 }
 
 function render() {

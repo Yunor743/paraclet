@@ -62,6 +62,7 @@ Paraclet never watches its own pane (`$TMUX_PANE`).
 | `paraclet prompt` | Prints the exact message the model would get, without calling it. |
 | `paraclet check` | Checks the config, tmux, curl, model access and the web port. |
 | `paraclet catchup` | Reviews what was recorded and never reviewed (the model was down or Paraclet offline), without tmux; `--save DIR`, `--from-start`, `--max N`. See [Brain](brain.md#the-catch-up). |
+| `paraclet webview-only` | Serves the web UI over a saved engagement, read only: no tmux, no model, no network but the local web server, nothing written, every change refused. `--save DIR`, `--port PORT`. |
 | `paraclet init` | Writes `~/.config/paraclet/config.toml` with every key and its default; `--force` overwrites, `-c FILE` writes elsewhere. |
 
 `paraclet --help` lists commands and `attach` options; `paraclet <command>

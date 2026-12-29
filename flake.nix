@@ -67,6 +67,8 @@
           pkgs.jq
           pkgs.mdbook
           pkgs.zig
+          # Only to check the web UI's scripts parse (node --check).
+          pkgs.nodejs
         ];
         shellHook = ''
           echo "paraclet: $(blood --version)"
@@ -88,6 +90,16 @@
             ''
               cp -r ${self}/. src && chmod -R u+w src && cd src
               bash scripts/gen-assets.sh --check
+              touch $out
+            '';
+        # The web UI's scripts must parse: a broken one leaves the UI blank.
+        web-syntax =
+          pkgs.runCommand "paraclet-web-syntax"
+            {
+              nativeBuildInputs = [ pkgs.nodejs ];
+            }
+            ''
+              for f in ${self}/web/*.js; do node --check "$f"; done
               touch $out
             '';
       };

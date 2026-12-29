@@ -404,8 +404,9 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
                     break
                 }
             },
-            // Not run through this loop (see catchup.blood).
+            // Not run through this loop (see catchup.blood, view.blood).
             .Catchup => break,
+            .View => break,
         }
         if a.dirty && now >= next_publish {
             a.publish(web_state)

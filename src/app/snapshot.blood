@@ -42,7 +42,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
     // The model's health and the catch-up: what the banner says.
     let down: i64 = if a.model_down_ms > 0 { (now_wall - a.model_down_ms) / 1000 } else { 0 }
     let behind = a.reviewed_ms >= 0 && a.last_event_ms > a.reviewed_ms
-    o.push_str(",\"offline\":${jb(a.opts.offline)},\"health\":{\"down_secs\":$down,\"since\":${js(if a.model_down_ms > 0 { date_time(a.model_down_ms, a.tz_offset) } else { "" })},\"error\":${js(a.model_error)}}")
+    o.push_str(",\"read_only\":${jb(a.opts.mode == Mode.View)},\"offline\":${jb(a.opts.offline)},\"health\":{\"down_secs\":$down,\"since\":${js(if a.model_down_ms > 0 { date_time(a.model_down_ms, a.tz_offset) } else { "" })},\"error\":${js(a.model_error)}}")
     o.push_str(",\"catchup\":{\"on\":${jb(a.cfg.catchup.enabled)},\"behind\":${jb(behind)},\"reviewed\":${js(if a.reviewed_ms > 0 { date_time(a.reviewed_ms, a.tz_offset) } else { "" })},\"pending\":${a.catchup_pending}}")
     o.push_str(",\"started\":${js(a.clock(a.started_ms))},\"now\":${js(a.clock(now_wall))}")
     o.push_str(",\"llm\":{\"busy\":${jb(a.busy)},\"current\":${a.current},\"calls\":${a.calls},\"skipped\":${a.skipped},\"errors\":${a.errors}}")

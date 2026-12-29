@@ -101,6 +101,13 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 [[ -s "$work/state.json" ]] || fail "the web UI does not answer"
+# The scripts it serves must parse: a broken one leaves the UI blank.
+if command -v node >/dev/null 2>&1; then
+  for js in app.js mission.js workspace.js; do
+    curl -sf "http://127.0.0.1:$web_port/assets/$js" >"$work/$js" || fail "the web UI does not serve $js"
+    node --check "$work/$js" || fail "the web UI's $js does not parse"
+  done
+fi
 pass "web UI reachable"
 
 tmux -S "$sock" send-keys -t recon:0 'echo "21/tcp open ftp vsftpd 3.0.3"; export DB_PASSWORD=hunter2' Enter
@@ -497,6 +504,35 @@ kill -TERM "$online" 2>/dev/null || true
 wait "$online" || true
 grep -q '"title":"Anonymous FTP login allowed (lantern-offline-66)"' "$off/engagement.json" || { cat "$work/err13.txt" >&2; fail "the catch-up did not start on its own once online"; }
 pass "offline: recorded, nothing asked; the catch-up catches what was missed (paraclet catchup, and on its own back online)"
+
+# A read-only view of a saved engagement: the web UI, nothing else. It
+# connects to no tmux and no model, refuses every change, writes nothing.
+view_port=$(free_port)
+sums() { find "$off" -type f -exec sha256sum {} + | sort; find "$off" -mindepth 1 -printf "%p %s %T@\n" | sort; }
+sums >"$work/sums.before"
+chats=$(grep -c '^chat: request' "$work/mock.log" || true)
+"$bin" webview-only -c "$work/offline.toml" --save "$off" --port "$view_port" >"$work/out14.txt" 2>"$work/err14.txt" &
+viewer=$!
+pids+=("$viewer")
+for _ in $(seq 100); do
+  curl -sf "http://127.0.0.1:$view_port/api/state" >"$work/view.json" 2>/dev/null && break
+  sleep 0.1
+done
+grep -q '"read_only":true' "$work/view.json" || { cat "$work/err14.txt" >&2; fail "the view does not say it is read only"; }
+grep -q 'Anonymous FTP login allowed (lantern-offline-55)' "$work/view.json" || fail "the view does not show the saved findings"
+curl -sf "http://127.0.0.1:$view_port/api/brain" >/dev/null || fail "the view does not serve the brain"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Paraclet: think' "http://127.0.0.1:$view_port/api/think")
+[[ "$code" == 403 ]] || fail "the view accepted a change ($code)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Paraclet: finding' -d '{"verdict":"false_positive"}' "http://127.0.0.1:$view_port/api/findings/1/verdict")
+[[ "$code" == 403 ]] || fail "the view accepted a verdict ($code)"
+sleep 6
+kill -TERM "$viewer" 2>/dev/null || true
+wait "$viewer" || true
+sums >"$work/sums.after"
+diff -q "$work/sums.before" "$work/sums.after" >/dev/null || { diff "$work/sums.before" "$work/sums.after" >&2; fail "the read-only view changed the folder"; }
+[[ "$(grep -c '^chat: request' "$work/mock.log" || true)" == "$chats" ]] || fail "the read-only view called the model"
+grep -q 'read-only view of' "$work/err14.txt" || fail "the view does not say what it is at start"
+pass "webview-only: the saved engagement in the web UI, no tmux, no model, every change refused, nothing written"
 
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &

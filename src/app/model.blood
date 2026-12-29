@@ -73,6 +73,8 @@ pub enum Mode {
     Prompt
     /// `paraclet catchup`: the engagement folder only, no tmux.
     Catchup
+    /// `paraclet webview-only`: the web UI over a saved folder, read only.
+    View
 }
 
 /// Launch options (command line).

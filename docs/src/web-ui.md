@@ -106,6 +106,17 @@ Severities go from **hypothesis** (a lead the model imagined) to info, low,
 medium, high and critical. Set one from a finding's details and the model
 leaves it alone.
 
+## A read-only view
+
+`paraclet webview-only --save DIR` serves this UI over a saved engagement
+and does nothing else: it connects to no tmux and no model, makes no
+lookup, writes nothing (not even the folder's lock, so it can look at a
+folder a Paraclet is working on), and refuses every request that would
+change something. The buttons that would are hidden, and a banner says
+what you are looking at. The folder is read again every 5 seconds, so a
+running Paraclet shows up live. Handy to review an engagement afterwards,
+or to show it to someone without risking a change.
+
 ## API
 
 | Method and path | Answer |

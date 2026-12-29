@@ -1,0 +1,191 @@
+/// `paraclet webview-only --save DIR`: the web UI over a saved engagement,
+/// and nothing else. No tmux, no model, no lookup, no network but the local
+/// web server; nothing is written (not even the folder's lock), and every
+/// request that would change something is refused. The folder is read
+/// again every few seconds, so a Paraclet still working on it shows up live.
+namespace paraclet.app
+
+/// How often the folder is read again.
+pub const VIEW_RELOAD_MS: i64 = 5000
+
+/// Reads an engagement folder into `a` without writing anything.
+pub fn App.open_readonly(mut a: App) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let dir = a.opts.save.clone()
+    let text = std.sys.Fs.read_text("$dir/engagement.json") catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("paraclet: cannot read $dir/engagement.json ($kind): is it a Paraclet folder?")
+            return false
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("paraclet: $dir/engagement.json is not text")
+            return false
+        },
+    }
+    let e = parse_engagement(text) catch {
+        SaveError { msg } => {
+            std.sys.Stdio.eprintln("paraclet: $dir: $msg")
+            return false
+        },
+    }
+    a.created_ms = e.created_ms
+    a.findings = e.findings.clone()
+    a.questions = e.questions.clone()
+    a.phase = e.phase
+    a.reviewed_ms = e.reviewed_ms
+    let ids = list_runs(dir) ?? []
+    let runs: Vec<RunInfo> = []
+    let replays: Vec<Replay> = []
+    for id in ids {
+        let info = parse_run(std.sys.Fs.read_text("$dir/runs/${run_dir_name(id)}/run.json") ?? "") ?? RunInfo { id }
+        info.id = id
+        runs.push(info)
+        replays.push(replay_events(std.sys.Fs.read_text("$dir/runs/${run_dir_name(id)}/events.jsonl") ?? "", id))
+    }
+    let all: Vec<Analysis> = []
+    let thoughts: Vec<Thought> = []
+    for r in replays {
+        for an in r.analyses {
+            all.push(an.clone())
+        }
+        for t in r.thoughts {
+            thoughts.push(t.clone())
+        }
+        a.last_event_ms = std.num.max(a.last_event_ms, r.last_ms)
+    }
+    let first = if all.len() > 150 { all.len() - 150 } else { 0 }
+    for i in first..all.len() {
+        a.analyses.push(all[i].clone())
+    }
+    let tfirst = if thoughts.len() > 50 { thoughts.len() - 50 } else { 0 }
+    for i in tfirst..thoughts.len() {
+        a.thoughts.push(thoughts[i].clone())
+    }
+    let n = runs.len()
+    if n > 0 {
+        a.run = runs[n - 1].clone()
+        a.started_ms = a.run.started_ms
+        a.log = tail_log(replays[n - 1].log, 150)
+        for t in replays[n - 1].timeline {
+            a.timeline.entries.push(t.clone())
+        }
+        for i in 0..(n - 1) {
+            a.earlier.push(runs[i].clone())
+        }
+    }
+    if a.cfg.brain.enabled {
+        a.load_brain()
+    }
+    a.load_intel()
+    true
+}
+
+/// The snapshot and the brain of a folder, read now.
+priv fn view_json(cfg: paraclet.config.Config, opts: Options, rev: u64) -> Option<(str, str)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let redactor = paraclet.redact.Redactor.new(cfg.redact, false) catch {
+        paraclet.redact.BadPattern { .. } => return .None,
+    }
+    let engine = paraclet.trigger.Engine.new(paraclet.config.TriggerConfig {}) catch {
+        paraclet.trigger.BadPattern { .. } => return .None,
+    }
+    let a = App {
+        cfg: cfg.clone(),
+        opts: opts.clone(),
+        tmux: paraclet.tmux.Tmux.new("", ""),
+        redactor,
+        engine,
+        prompt_re: .None,
+        system_prompt: "",
+        api_key: "",
+        printer: paraclet.output.Printer.new(false),
+        timeline: paraclet.focus.Timeline.new(cfg.focus.timeline_entries),
+    }
+    a.tz_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
+    a.skills = read_skill_dir("${opts.save}/skills")
+    if !a.open_readonly() {
+        return .None
+    }
+    .Some((a.snapshot(rev, wall_ms()), a.brain_json()))
+}
+
+/// Runs the read-only view until Ctrl-C. Returns the exit code.
+pub fn webview(cfg: paraclet.config.Config, opts: Options) -> u8 needs { std.tasks.Tasks, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Signals } {
+    let first = view_json(cfg, opts, 1)
+    let .Some(start) = first else { return 1 }
+    let (listener, port) = open_listener(cfg.web, true)
+    if listener is .None {
+        match move listener {
+            .Some(fd) => std.sys.Net.close_quiet(move fd),
+            .None => {},
+        }
+        return 1
+    }
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("paraclet: signals are not available ($kind)")
+            match move listener {
+                .Some(fd) => std.sys.Net.close_quiet(move fd),
+                .None => {},
+            }
+            return 1
+        },
+    }
+    std.sys.Stdio.eprintln("paraclet ${paraclet.VERSION}: read-only view of ${opts.save} at http://${cfg.web.bind}:$port (nothing is watched, asked or written; Ctrl-C to stop)")
+    let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState { rev: 1, json: start.0.clone(), brain_rev: 1, brain_json: start.1.clone(), read_only: true })
+    let stop = std.sync.Atomic.new(false)
+    let bind = cfg.web.bind.clone()
+    let last = start.clone()
+    let rev: u64 = 1
+    scope {
+        let web = fork { web_task(listener, bind, port, web_state, stop) }
+        let next = wall_ms() + VIEW_RELOAD_MS
+        loop {
+            let sig = std.sys.Signals.try_recv(signals) ?? .None
+            if sig is .Some(_) {
+                break
+            }
+            std.sys.Clock.sleep(std.time.millis(200))
+            if wall_ms() < next {
+                continue
+            }
+            next = wall_ms() + VIEW_RELOAD_MS
+            if view_json(cfg, opts, rev + 1) is .Some(now) {
+                // The snapshot holds its revision and the time: compared
+                // without them, the folder only counts when it changed.
+                if now.1 != last.1 || strip_clock(now.0) != strip_clock(last.0) {
+                    rev += 1
+                    let fresh = now.clone()
+                    let r = rev
+                    std.sync.Shared.with_mutex(web_state) { mut s =>
+                        s.rev = r
+                        s.json = fresh.0.clone()
+                        s.brain_rev = r
+                        s.brain_json = fresh.1.clone()
+                    }
+                    last = now.clone()
+                }
+            }
+        }
+        stop.store(true, std.sync.Ordering.Relaxed)
+        web.cancel()
+    }
+    match move listener {
+        .Some(fd) => std.sys.Net.close_quiet(move fd),
+        .None => {},
+    }
+    std.sync.Shared.release_mutex(move web_state)
+    let _ = try std.sys.Signals.close(move signals)
+    0
+}
+
+/// A snapshot without its revision and its clock, to compare two.
+priv fn strip_clock(json: str) -> str {
+    let out = json.clone()
+    if paraclet.util.find(out, ",\"version\"", 0) is .Some(i) {
+        out = paraclet.util.from(out, i)
+    }
+    if paraclet.util.find(out, ",\"now\":", 0) is .Some(i) {
+        let end = paraclet.util.find(out, ",", i + 7) ?? out.len()
+        out = "${paraclet.util.sub(out, 0, i)}${paraclet.util.from(out, end)}"
+    }
+    out
+}

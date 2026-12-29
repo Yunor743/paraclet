@@ -209,3 +209,10 @@ test "answering a question from the web UI" {
     let (bad, b) = post("/api/questions/x/answer", "{\"text\":\"yes\"}", true)
     assert bad.status == 404 && b is .Nothing
 }
+
+test "a read-only view refuses every change" {
+    let post = req("POST", "/api/think", "127.0.0.1:6660", "X-Paraclet: think\r\n")
+    assert read_only_refusal(post, true) is .Some(r) && r.status == 403
+    assert read_only_refusal(post, false) is .None
+    assert read_only_refusal(req("GET", "/api/state", "127.0.0.1:6660", ""), true) is .None
+}
