@@ -68,6 +68,9 @@ pub struct Call {
     tools_json: str = ""
     /// "none" once the tool calls are spent: the model must answer.
     tool_choice: str = ""
+    /// How long a reasoning model may think ("low"...), "" for the server's
+    /// default.
+    reasoning_effort: str = ""
 }
 
 /// A failed call, with what we need to decide whether to retry.
@@ -119,6 +122,14 @@ pub fn request_body(c: Call) -> str {
         out.push(",\"tools\":${c.tools_json}")
         if !c.tool_choice.is_empty() {
             out.push(",\"tool_choice\":${paraclet.util.json_str(c.tool_choice)}")
+        }
+    }
+    if !c.reasoning_effort.is_empty() {
+        // OpenRouter takes it as an object; OpenAI, Ollama and vLLM as a field.
+        if c.url.contains("openrouter.ai") {
+            out.push(",\"reasoning\":{\"effort\":${paraclet.util.json_str(c.reasoning_effort)}}")
+        } else {
+            out.push(",\"reasoning_effort\":${paraclet.util.json_str(c.reasoning_effort)}")
         }
     }
     out.push(",\"stream\":${if c.stream { "true" } else { "false" }}")

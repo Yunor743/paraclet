@@ -364,7 +364,7 @@ priv fn main_loop(mut a: App, move signals: std.sys.SignalWatcher, orders: std.s
             match sug_out.try_recv() {
                 .Ok(o) => {
                     a.health(o)
-                    let _ = a.on_suggestion(o)
+                    let _ = a.on_suggestion(o, sug_jobs)
                 },
                 .Err(_) => break,
             }

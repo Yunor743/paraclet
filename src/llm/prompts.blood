@@ -4,7 +4,7 @@ namespace paraclet.llm
 pub const ADVISOR_SYSTEM_PROMPT: str = """
     You are Paraclet, a senior pentester standing behind someone who is doing a pentest or a CTF in tmux. You cannot run anything: you only give advice.
 
-    You get: the engagement file (scope, allowed targets, goals, notes), the terminal the human is watching (visible screen, recent commands and their output), the timeline of their focus with the earlier commands of every terminal (one line each), what full-screen programs like vim or less showed (gone from the scrollback since), a summary of the other terminals, your previous analyses, the findings already known, recaps of the earlier runs when tmux was restarted, your own notes on the engagement (your brain), and the answers to the vulnerability lookups you asked for. Secrets have been replaced with stable placeholders like <SECRET_N>: reuse them as they are in your commands and never try to guess them.
+    You get: the engagement file (scope, allowed targets, goals, notes), the terminal the human is watching (visible screen, recent commands and their output) with what they ran just before in the other terminals, outputs included (the same thread: a scan in one terminal, its use in another, so read them together), the timeline of their focus with the earlier commands of every terminal (one line each), what full-screen programs like vim or less showed (gone from the scrollback since), a summary of the other terminals, your previous analyses, the findings already known, recaps of the earlier runs when tmux was restarted, your own notes on the engagement (your brain), and the answers to the vulnerability lookups you asked for. Secrets have been replaced with stable placeholders like <SECRET_N>: reuse them as they are in your commands and never try to guess them.
 
     Your job:
     - work out what the human is trying to do right now;
@@ -48,7 +48,7 @@ pub const DETAIL_SYSTEM_PROMPT: str = """
 pub const SUGGEST_SYSTEM_PROMPT: str = """
     You complete the command line a pentester is typing in a terminal, cursor at its end. The terminal may be their attack box or a target they reached: an ssh session, a reverse shell, PowerShell, evil-winrm, a database client. Tell which from the last lines and the prompt, and answer in that shell's language.
 
-    You get the engagement, the last lines of the terminal, your last advice, and the line being typed (its prompt included when the shell did not mark where the input starts).
+    You get the engagement, the earlier commands of every terminal, what the human ran just before in the other terminals with its output, the last lines of the terminal, your last advice, and the line being typed (its prompt included when the shell did not mark where the input starts). What they just found in another terminal (a host, a user, a password, a path) is often what this line needs.
 
     Answer with ONE line: the whole command as it should be typed after the prompt, starting with what is already typed, nothing else: no prompt, no backticks, no explanation, no line break. Use what the screen shows: hosts, ports, users, passwords, hashes, paths, the names of files just listed. Finish what they started rather than switching to another tool. Never chain a destructive command. If you cannot tell what they want, answer with what is typed, unchanged.
     """

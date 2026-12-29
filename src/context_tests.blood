@@ -33,6 +33,22 @@ test "all sections are present" {
     assert b.text.contains("/home/op (current)")
 }
 
+test "what the other terminals did just before, with its output, next to the watched pane" {
+    let i = sample()
+    i.recent = [RecentView { pane: "%2", label: "web:ffuf", cmd: CommandView { cmd: "ffuf -u http://10.10.10.5/FUZZ", at: "14:01:30", duration_secs: 20, exit_code: .Some(0), output: "admin [Status: 200]" } }]
+    i.recent_secs = 120
+    let b = build(i, 6000)
+    let f = b.text.find("# 2. Terminal the human is watching")?
+    let j = b.text.find("## Just before, in other terminals (last 120s, oldest first)")?
+    let t = b.text.find("# 3. What the human did")?
+    assert f < j && j < t
+    assert b.text.contains("%2 web:ffuf:\n### `ffuf -u http://10.10.10.5/FUZZ` (exit 0, 20s, 14:01:30)")
+    assert b.text.contains("admin [Status: 200]")
+    // Its output counts as observed: a new one is sent again.
+    assert b.hash != build(sample(), 6000).hash
+    assert !build(sample(), 6000).text.contains("Just before")
+}
+
 test "hash ignores times but not content" {
     let a = build(sample(), 6000)
     let later = sample()

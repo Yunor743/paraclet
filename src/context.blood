@@ -50,6 +50,14 @@ pub struct TrailView {
     exit_code: Option<i64> = .None
 }
 
+/// A command another terminal finished just before, with its output: part
+/// of the same thread (a scan in one terminal, its use in another).
+pub struct RecentView {
+    pane: str
+    label: str
+    cmd: CommandView
+}
+
 /// What a full-screen program (vim, less...) showed, no longer in any
 /// scrollback.
 pub struct ScreenView {
@@ -119,6 +127,10 @@ pub struct Input {
     intel: str = ""
     /// Earlier commands of every terminal, oldest first.
     trail: Vec<TrailView> = []
+    /// Commands the other terminals finished in the last `recent_secs`,
+    /// with their output, oldest first.
+    recent: Vec<RecentView> = []
+    recent_secs: u64 = 0
     /// Full-screen views, newest first.
     views: Vec<ScreenView> = []
 }
@@ -219,6 +231,21 @@ priv fn render_command(mut out: str, c: CommandView, running: bool) {
     }
 }
 
+/// The commands other terminals just finished, with their output ("" for
+/// none).
+pub fn render_recent(recent: Vec<RecentView>, secs: u64) -> str {
+    let out = ""
+    if recent.is_empty() {
+        return out
+    }
+    out.push("## Just before, in other terminals (last ${secs}s, oldest first)\n")
+    for r in recent {
+        out.push("${r.pane} ${r.label}:\n")
+        render_command(mut out, r.cmd, false)
+    }
+    out
+}
+
 /// Puts the message together, each section truncated to its share of the budget.
 pub fn build(input: Input, token_budget: u64) -> Built {
     let h = ""
@@ -268,6 +295,14 @@ pub fn build(input: Input, token_budget: u64) -> Built {
             focus.push("\n")
         },
         .None => focus.push("(no human client attached)\n\n"),
+    }
+    // What the human did elsewhere just before belongs with what they watch.
+    for r in input.recent {
+        h.push("\u{1}${r.pane}\u{1}${r.cmd.cmd}\u{1}${r.cmd.output}")
+    }
+    if !input.recent.is_empty() {
+        focus.push(render_recent(input.recent, input.recent_secs))
+        focus.push("\n")
     }
 
     // 3. Timeline

@@ -110,4 +110,8 @@ test "the suggester in the config, off by default" {
     assert (try parse("[suggester]\nenabled = true\nkey = \"M-s ; kill-server\"\n", "", "/home/me")) is .Err(_)
     assert (try parse("[suggester]\nenabled = true\nkey = \"\"\n", "", "/home/me")) is .Err(_)
     assert (try parse("[suggester]\nkeyy = \"M-s\"\n", "", "/home/me")) is .Err(_)
+    // It reasons briefly by default; "" leaves it to the server.
+    assert d.suggester.reasoning_effort == "low" && d.context.recent_other_secs == 120
+    assert parse("[suggester]\nreasoning_effort = \"\"\n[context]\nrecent_other_secs = 0\n", "", "/home/me")?.suggester.reasoning_effort == ""
+    assert (try parse("[suggester]\nreasoning_effort = \"turbo\"\n", "", "/home/me")) is .Err(_)
 }

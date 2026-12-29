@@ -87,6 +87,7 @@ notable_patterns = ['\[\+\]', '(?i)password', '(?i)login successful', 'Nmap done
 | `other_pane_lines` | `6` | Lines shown for each other pane. |
 | `max_other_panes` | `12` | Maximum number of other panes summarized. |
 | `trail_commands` | `20` | Earlier commands of every terminal, one line each without output, beyond the recent ones of the watched pane: what you did before, there or elsewhere. `0`: none. |
+| `recent_other_secs` | `120` | Commands the other terminals finished this recently (seconds) are shown with their output, next to the watched pane, up to `recent_commands` of them: a scan in one terminal and its use in another are one thread. `0`: none. |
 | `screen_views` | `3` | Full-screen views (what vim, less... showed) given to the model, newest first. `0`: none. |
 
 With a slow local model (long prefill, few tokens a second), every section
@@ -298,9 +299,11 @@ reverse shell, evil-winrm), since tmux types the text as keys.
 | `context_lines` | `60` | Lines of the pane sent with the line being typed. |
 | `model` | `""` | Model for the suggestions (empty: `[llm] model`). A small fast one fits. |
 | `max_tokens` | `200` | |
+| `reasoning_effort` | `"low"` | How long a reasoning model may think before it answers: `"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, or `""` to leave it to the server. Sent as `reasoning_effort` (`reasoning.effort` to OpenRouter). A server that refuses it gets the suggestions without it, and Paraclet says so once. |
 
 The command of the last advice that starts your line comes at once, without
-the model. Otherwise the model gets the engagement, the last lines of the
+the model. Otherwise the model gets the engagement, what you did just before
+in every terminal (`[context] recent_other_secs`), the last lines of the
 pane and your line, **not redacted**: the suggestion can hold the password
 it saw on the screen. A suggestion is withdrawn when you type on, move to
 another pane, or after `show_secs`, so the second press never types a stale

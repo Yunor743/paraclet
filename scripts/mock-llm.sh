@@ -78,6 +78,17 @@ echo "chat: request" >&2
 if [[ "$body" == *'You complete the command line'* ]]; then
   echo "suggest: asked" >&2
   [[ "$body" == *'hunter2'* ]] && echo "suggest: screen in clear" >&2
+  [[ "$body" == *'Just before, in other terminals'*'lantern-other-7'* ]] && echo "suggest: elsewhere seen" >&2
+  if [[ "$body" == *'"reasoning_effort":"low"'* ]]; then
+    echo "suggest: effort low" >&2
+    # A server that does not know the field.
+    if [[ "$body" == *'refuse-effort'* ]]; then
+      reply "400 Bad Request" "application/json" '{"error":{"message":"unknown field: reasoning_effort"}}'
+      exit 0
+    fi
+  else
+    echo "suggest: no effort" >&2
+  fi
   reply "200 OK" "application/json" '{"choices":[{"message":{"role":"assistant","content":"```\necho lantern-suggest-9 10.10.11.42 -p hunter2\n```"}}]}'
   exit 0
 fi

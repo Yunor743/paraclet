@@ -31,6 +31,19 @@ test "request body is valid JSON" {
     assert msgs is .Some(ms) && ms.len() == 2
 }
 
+test "reasoning effort: a field, an object for OpenRouter, nothing by default" {
+    assert !request_body(sample_call("http://x")).contains("reasoning")
+    let c = sample_call("http://127.0.0.1:11434/v1/chat/completions")
+    c.reasoning_effort = "low"
+    let v = std.json.Value.parse(request_body(c))?
+    assert v.get_view("reasoning_effort") is .Some(e) && e.as_str() == .Some("low")
+    let o = sample_call("https://openrouter.ai/api/v1/chat/completions")
+    o.reasoning_effort = "low"
+    let w = std.json.Value.parse(request_body(o))?
+    assert w.get_view("reasoning") is .Some(r) && r.get_view("effort") is .Some(e2) && e2.as_str() == .Some("low")
+    assert w.get_view("reasoning_effort") is .None
+}
+
 test "curl config keeps the key off the command line" {
     let cfg = curl_config(sample_call("http://127.0.0.1:9/v1/chat/completions"))
     assert cfg.contains("url = \"http://127.0.0.1:9/v1/chat/completions\"\n")

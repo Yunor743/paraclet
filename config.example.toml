@@ -57,6 +57,7 @@ recent_commands = 5
 other_pane_lines = 6
 max_other_panes = 12
 trail_commands = 20           # earlier commands of every terminal, one line each (0 = none)
+recent_other_secs = 120       # what other terminals finished this recently, outputs included (0 = none)
 screen_views = 3              # full-screen views (vim, less...) given to the model (0 = none)
 # With a slow local model, lower token_budget and set these two to 0.
 
@@ -237,3 +238,4 @@ show_secs = 15
 context_lines = 60
 model = ""                    # empty: [llm] model
 max_tokens = 200
+reasoning_effort = "low"      # none, minimal, low, medium, high; "" leaves it to the server

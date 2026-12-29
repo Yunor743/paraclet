@@ -45,7 +45,8 @@ key in your tmux and types into a pane, on your key only:
 ## What is sent to the model
 
 Only on a call: the system prompt, then the engagement, the watched pane's
-screen, recent commands and output, your recent path, the earlier commands of
+screen, recent commands and output, what the other terminals ran in the last
+two minutes with its output, your recent path, the earlier commands of
 every terminal (one line each), a few lines from other panes, what
 full-screen programs (vim, less) last showed, previous analyses, findings with your verdicts and notes, and the
 brain's notes and the answers to vulnerability lookups

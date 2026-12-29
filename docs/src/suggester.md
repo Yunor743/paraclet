@@ -28,6 +28,7 @@ show_secs = 15     # how long a suggestion can be typed
 context_lines = 60 # lines of the pane sent with your line
 model = ""         # empty: [llm] model; a small fast one fits
 max_tokens = 200
+reasoning_effort = "low"
 ```
 
 Paraclet binds the key when it starts, in tmux's root table, and unbinds it
@@ -48,6 +49,24 @@ the reason: choose another key.
   pane, the last advice and your line, and answers with one command. It runs
   on a worker of its own, so it never waits behind an analysis. The status
   line shows `paraclet > ...` meanwhile.
+- **What you did elsewhere counts.** The model also gets your earlier
+  commands in every terminal, and what the other terminals finished in the
+  last two minutes with its output (`[context] recent_other_secs`). Type
+  `ssh ` after finding a user and a password in another pane, and it
+  completes with them.
+
+## Reasoning effort
+
+A model that reasons thinks before it answers, and you are waiting with
+your hands on the keyboard. A one-line completion gains little from long
+thinking, so the suggester asks for `reasoning_effort = "low"`: an answer in
+a second or two instead of ten. Raise it if the suggestions miss, or set
+`"none"` for the fastest. A model that does not reason ignores it.
+
+Paraclet sends it as `reasoning_effort` (OpenAI, Ollama, vLLM), and as
+`reasoning.effort` to OpenRouter. A server that refuses the field gets the
+suggestions without it: Paraclet says so once and stops sending it. `""`
+never sends it.
 
 If the model's command does not continue what you typed (it would change
 it), it is only shown, with *type it yourself*: Paraclet never erases what

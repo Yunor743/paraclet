@@ -13,7 +13,9 @@
 ///
 /// - A press with no suggestion ready asks: the command of the last advice
 ///   that starts the line, at once, or else the model, on a worker of its
-///   own so it never waits behind an analysis.
+///   own so it never waits behind an analysis. The model also gets what the
+///   human did just before in the other terminals, and reasons briefly
+///   (`reasoning_effort`).
 /// - The suggestion is withdrawn when the line changes, when the human moves
 ///   to another pane, or after `show_secs`: a press never pastes a stale one,
 ///   or into the wrong pane.
@@ -35,6 +37,10 @@ pub struct Suggester {
     /// A suggestion is ready: the next press pastes it.
     ready: bool = false
     until_ms: i64 = 0
+    /// The last call sent, to send again without its reasoning effort.
+    call: Option<paraclet.llm.Call> = .None
+    /// The API refused `reasoning_effort` once: it is no longer sent.
+    effort_refused: bool = false
 }
 
 /// What to add to `line` (the pane's line up to the cursor) so that it reads
@@ -238,26 +244,45 @@ priv fn App.suggest_for(mut a: App, client: str, pane: str, jobs: std.sync.Chann
         return
     }
     let last = if advice.is_empty() { "(none yet)" } else { advice[0].trim() }
-    let message = "# Engagement\n${if a.engagement.trim().is_empty() { "(no engagement file)" } else { a.engagement.trim() }}\n\n# The terminal, last lines\n${std.text.join(screen, "\n")}\n\n# Your last advice\n$last\n\n# The line being typed\n$line"
-    let model = if a.cfg.suggester.model.is_empty() { a.cfg.llm.model.clone() } else { a.cfg.suggester.model.clone() }
-    let id = a.next_id
-    a.next_id += 1
-    let job = paraclet.llm.Job {
-        id,
-        call: a.call_for(model, [paraclet.llm.Msg.system(paraclet.llm.SUGGEST_SYSTEM_PROMPT), paraclet.llm.Msg.user(paraclet.context.truncate_chars(message, 24000))], false, a.cfg.suggester.max_tokens),
-        max_retries: 0,
-        retry_initial_ms: a.cfg.llm.retry_initial_ms,
+    // What the human did just before, in every terminal: the host, the user
+    // or the password this line needs was often found in another one.
+    let (skip, recent) = a.recent_elsewhere(pane, wall_ms(), true)
+    let trail = a.trail(pane, skip, true)
+    let earlier: Vec<str> = []
+    let from = if trail.len() > 10 { trail.len() - 10 } else { 0 }
+    for j in from..trail.len() {
+        earlier.push("- ${trail[j].at} ${trail[j].pane} ${trail[j].label}: ${trail[j].cmd}")
     }
-    if jobs.send(job) is .Err(_) {
+    let message = "# Engagement\n${if a.engagement.trim().is_empty() { "(no engagement file)" } else { a.engagement.trim() }}\n\n# Earlier commands, every terminal (oldest first)\n${if earlier.is_empty() { "(none)" } else { std.text.join(earlier, "\n") }}\n\n${paraclet.context.render_recent(recent, a.cfg.context.recent_other_secs)}\n# The terminal, last lines\n${std.text.join(screen, "\n")}\n\n# Your last advice\n$last\n\n# The line being typed\n$line"
+    let model = if a.cfg.suggester.model.is_empty() { a.cfg.llm.model.clone() } else { a.cfg.suggester.model.clone() }
+    let call = a.call_for(model, [paraclet.llm.Msg.system(paraclet.llm.SUGGEST_SYSTEM_PROMPT), paraclet.llm.Msg.user(paraclet.context.truncate_chars(message, 24000))], false, a.cfg.suggester.max_tokens)
+    // A one-line completion gains little from long thinking, and the human
+    // is waiting: the model reasons briefly.
+    if !a.sug.effort_refused {
+        call.reasoning_effort = a.cfg.suggester.reasoning_effort.clone()
+    }
+    if !a.send_suggestion(call, jobs) {
         return
     }
-    a.sug.job = id
     a.sug_status("...", 30000)
+}
+
+/// Sends a call to the suggester's worker. False when the worker is gone.
+priv fn App.send_suggestion(mut a: App, call: paraclet.llm.Call, jobs: std.sync.Channel<paraclet.llm.Job>) -> bool {
+    a.sug.call = .Some(call.clone())
+    let id = a.next_id
+    a.next_id += 1
+    let job = paraclet.llm.Job { id, call: call.clone(), max_retries: 0, retry_initial_ms: a.cfg.llm.retry_initial_ms }
+    if jobs.send(job) is .Err(_) {
+        return false
+    }
+    a.sug.job = id
+    true
 }
 
 /// The model's answer to a suggestion. Returns false when the outcome
 /// belongs to another job.
-pub fn App.on_suggestion(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+pub fn App.on_suggestion(mut a: App, o: paraclet.llm.Outcome, jobs: std.sync.Channel<paraclet.llm.Job>) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     if a.sug.job == 0 || o.job() != a.sug.job {
         return false
     }
@@ -283,7 +308,20 @@ pub fn App.on_suggestion(mut a: App, o: paraclet.llm.Outcome) -> bool needs { st
                 },
             }
         },
-        .Failed { error, .. } => a.sug_status("no suggestion: ${paraclet.util.clip(error, 120)}", 5000),
+        .Failed { error, .. } => {
+            // A server that does not know reasoning_effort refuses the call:
+            // this one and the next ones go without it.
+            if (error.starts_with("HTTP 400") || error.starts_with("HTTP 422")) && !a.sug.effort_refused && a.sug.call is .Some(c) && !c.reasoning_effort.is_empty() {
+                a.sug.effort_refused = true
+                a.warn("the API refused reasoning_effort: the suggestions go without it from now on (set [suggester] reasoning_effort = \"\" to stop asking)")
+                let again = c.clone()
+                again.reasoning_effort = ""
+                if a.send_suggestion(again, jobs) {
+                    return true
+                }
+            }
+            a.sug_status("no suggestion: ${paraclet.util.clip(error, 120)}", 5000)
+        },
         _ => a.sug_status("no suggestion", 3000),
     }
     true

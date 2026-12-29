@@ -113,7 +113,7 @@ not the heartbeat.
 |---|---|
 | Trigger | (short) |
 | 1. Engagement | 18% |
-| 2. Terminal the human is watching: screen, running command, recent commands and output | 40% |
+| 2. Terminal the human is watching: screen, running command, recent commands and output; then what the other terminals finished in the last 2 minutes, outputs included | 40% |
 | 3. What the human did over the last 15 minutes, and the earlier commands of every terminal | 8% (13% with them) |
 | 4. Other terminals: last command and last lines | 14% |
 | 5. Previous analyses (not to be repeated) | 12% |

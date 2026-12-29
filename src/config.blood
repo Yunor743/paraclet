@@ -94,6 +94,9 @@ pub struct ContextConfig {
     /// Earlier commands of every terminal, one line each without output,
     /// beyond the recent ones of the watched pane (0 = none).
     trail_commands: u64 = 20
+    /// Commands the other terminals finished in the last this many seconds
+    /// are shown with their output, next to the watched pane (0 = none).
+    recent_other_secs: u64 = 120
     /// Full-screen views (vim, less...) given to the model, newest first
     /// (0 = none).
     screen_views: u64 = 3
@@ -247,6 +250,9 @@ pub struct SuggesterConfig {
     /// Model for the suggestions (empty: [llm] model).
     model: str = ""
     max_tokens: u64 = 200
+    /// How long the model may reason: "none", "minimal", "low", "medium",
+    /// "high", or "" to leave it to the server.
+    reasoning_effort: str = "low"
 }
 
 /// Tools the learning and the introspection may call (see src/tools/):
@@ -440,6 +446,9 @@ pub fn validate(cfg: Config) fails { ConfigError } {
     if cfg.scope.review != "ask" && cfg.scope.review != "auto" && cfg.scope.review != "off" {
         fail bad("[scope] review must be \"ask\", \"auto\" or \"off\"")
     }
+    if !is_effort(cfg.suggester.reasoning_effort) {
+        fail bad("[suggester] reasoning_effort must be \"none\", \"minimal\", \"low\", \"medium\", \"high\" or \"\"")
+    }
     if cfg.suggester.enabled && !is_tmux_key(cfg.suggester.key) {
         fail bad("[suggester] key must be one tmux key, like \"M-s\" or \"C-g\"")
     }
@@ -598,6 +607,7 @@ priv fn read_context(mut c: ContextConfig, kv: toml.Entry) fails { ConfigError }
     else if k == "other_pane_lines" { c.other_pane_lines = want_u64("context", kv)? }
     else if k == "max_other_panes" { c.max_other_panes = want_u64("context", kv)? }
     else if k == "trail_commands" { c.trail_commands = want_u64("context", kv)? }
+    else if k == "recent_other_secs" { c.recent_other_secs = want_u64("context", kv)? }
     else if k == "screen_views" { c.screen_views = want_u64("context", kv)? }
     else { fail unknown("context", kv) }
 }
@@ -768,7 +778,13 @@ priv fn read_suggester(mut c: SuggesterConfig, kv: toml.Entry) fails { ConfigErr
     else if k == "context_lines" { c.context_lines = want_u64("suggester", kv)? }
     else if k == "model" { c.model = want_str("suggester", kv)? }
     else if k == "max_tokens" { c.max_tokens = want_u64("suggester", kv)? }
+    else if k == "reasoning_effort" { c.reasoning_effort = want_str("suggester", kv)? }
     else { fail unknown("suggester", kv) }
+}
+
+/// A reasoning effort the APIs know, or "" for the server's own.
+pub fn is_effort(s: str) -> bool {
+    s == "" || s == "none" || s == "minimal" || s == "low" || s == "medium" || s == "high"
 }
 
 /// One tmux key name: letters, digits, `-` and a few punctuation marks, no

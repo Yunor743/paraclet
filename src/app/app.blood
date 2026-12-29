@@ -487,8 +487,10 @@ priv fn App.command_view(mut a: App, c: CmdRecord) -> paraclet.context.CommandVi
 
 /// Earlier commands of every terminal, one line each, oldest first: what
 /// the human did before the recent commands of the watched pane, there or
-/// in another terminal (`[context] trail_commands`, 0 = none).
-priv fn App.trail(mut a: App, focus_pane: str) -> Vec<paraclet.context.TrailView> {
+/// in another terminal (`[context] trail_commands`, 0 = none). The commands
+/// in `skip` (`pane\u{1}started_ms`) are shown in full elsewhere. Redacted
+/// unless `raw` (the suggester).
+pub fn App.trail(mut a: App, focus_pane: str, skip: Vec<str>, raw: bool) -> Vec<paraclet.context.TrailView> {
     let want = a.cfg.context.trail_commands
     let all: Vec<(i64, paraclet.context.TrailView)> = []
     if want == 0 {
@@ -499,7 +501,17 @@ priv fn App.trail(mut a: App, focus_pane: str) -> Vec<paraclet.context.TrailView
         let shown = if p.meta.id == focus_pane { std.num.min(a.cfg.context.recent_commands, p.commands.len()) } else { 0 }
         for i in 0..(p.commands.len() - shown) {
             let c = p.commands[i].clone()
-            all.push((c.ended_ms, paraclet.context.TrailView { at: a.clock(c.started_ms), pane: p.meta.id.clone(), label: a.redactor.redact(p.meta.label()), cmd: paraclet.util.clip(a.redactor.redact(c.cmd), 200), exit_code: c.exit_code }))
+            let key = "${p.meta.id}\u{1}${c.started_ms}"
+            let skipped = false
+            for s in skip {
+                if s == key {
+                    skipped = true
+                }
+            }
+            if skipped {
+                continue
+            }
+            all.push((c.ended_ms, paraclet.context.TrailView { at: a.clock(c.started_ms), pane: p.meta.id.clone(), label: a.maybe_redact(p.meta.label(), raw), cmd: paraclet.util.clip(a.maybe_redact(c.cmd, raw), 200), exit_code: c.exit_code }))
         }
     }
     all.sort_by { x, y => x.0.cmp(y.0) }
@@ -509,6 +521,55 @@ priv fn App.trail(mut a: App, focus_pane: str) -> Vec<paraclet.context.TrailView
         out.push(all[i].1.clone())
     }
     out
+}
+
+priv fn App.maybe_redact(mut a: App, s: str, raw: bool) -> str {
+    if raw { s.clone() } else { a.redactor.redact(s) }
+}
+
+/// Commands the other terminals finished in the last `[context]
+/// recent_other_secs`, with their output, oldest first, at most
+/// `recent_commands`: what the human did just before elsewhere is part of
+/// the same thread. Also their keys, for `trail` to leave them out.
+/// Redacted unless `raw` (the suggester).
+pub fn App.recent_elsewhere(mut a: App, focus_pane: str, now: i64, raw: bool) -> (Vec<str>, Vec<paraclet.context.RecentView>) {
+    let want = a.cfg.context.recent_commands
+    let secs = a.cfg.context.recent_other_secs
+    if secs == 0 || want == 0 {
+        return ([], [])
+    }
+    let since = now - (secs * 1000).to_i64()
+    let found: Vec<(i64, str, paraclet.context.RecentView)> = []
+    for p in a.panes.clone() {
+        if p.meta.id == focus_pane {
+            continue
+        }
+        for c in p.commands {
+            if c.ended_ms < since {
+                continue
+            }
+            let run: u64 = if c.ended_ms > c.started_ms { ((c.ended_ms - c.started_ms) / 1000).to_u64() } else { 0 }
+            let view = paraclet.context.CommandView {
+                cmd: a.maybe_redact(c.cmd, raw),
+                at: a.clock(c.started_ms),
+                duration_secs: run,
+                exit_code: c.exit_code,
+                // Redacted whole, then cut in the middle: a long scan keeps
+                // its start and its end.
+                output: paraclet.context.truncate_chars(a.maybe_redact(c.output, raw), 3000),
+            }
+            found.push((c.ended_ms, "${p.meta.id}\u{1}${c.started_ms}", paraclet.context.RecentView { pane: p.meta.id.clone(), label: a.maybe_redact(p.meta.label(), raw), cmd: view }))
+        }
+    }
+    found.sort_by { x, y => x.0.cmp(y.0) }
+    let first = if found.len() > want { found.len() - want } else { 0 }
+    let keys: Vec<str> = []
+    let out: Vec<paraclet.context.RecentView> = []
+    for i in first..found.len() {
+        keys.push(found[i].1.clone())
+        out.push(found[i].2.clone())
+    }
+    (keys, out)
 }
 
 /// Full-screen views for the model, newest first (`[context] screen_views`,
@@ -579,7 +640,10 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
             path: a.redactor.redact(e.path),
         })
     }
-    input.trail = a.trail(focus_pane)
+    let (skip, recent) = a.recent_elsewhere(focus_pane, now, false)
+    input.recent = recent
+    input.recent_secs = a.cfg.context.recent_other_secs
+    input.trail = a.trail(focus_pane, skip, false)
     input.views = a.views_for(focus_pane)
     // Other panes, most recently active first.
     let others: Vec<PaneState> = []

@@ -463,6 +463,11 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 tmux -S "$sock" list-keys -T root M-s 2>/dev/null | grep -q paraclet-suggest || { cat "$work/err17.txt" >&2; fail "the suggester's key is not bound"; }
+# Something done in another terminal just before.
+tmux -S "$sock" select-window -t recon:web
+sleep 0.5
+printf 'echo lantern-other-7\r' >"$work/stdin"
+sleep 1
 tmux -S "$sock" select-window -t recon:0
 sleep 0.5
 ready() { [[ "$(tmux -S "$sock" show-options -gqv @paraclet-ready)" == 1 ]]; }
@@ -472,6 +477,8 @@ printf '\033s' >"$work/stdin"
 for _ in $(seq 100); do ready && break; sleep 0.1; done
 ready || { cat "$work/err17.txt" >&2; fail "no suggestion offered"; }
 grep -q 'suggest: screen in clear' "$work/mock.log" || fail "the suggester did not send the screen as it is"
+grep -q 'suggest: elsewhere seen' "$work/mock.log" || fail "the suggester did not get what another terminal did just before"
+grep -q 'suggest: effort low' "$work/mock.log" || fail "the suggester did not ask for a low reasoning effort"
 for _ in $(seq 50); do grep -aqF 'paraclet > echo lantern-suggest-9 10.10.11.42 -p hunter2' "$work/screen.log" && break; sleep 0.1; done
 grep -aqF 'paraclet > echo lantern-suggest-9 10.10.11.42 -p hunter2' "$work/screen.log" && grep -aqF '[M-s: type it]' "$work/screen.log" || fail "the suggestion is not in the human's status line"
 printf '\033s' >"$work/stdin"
@@ -493,11 +500,19 @@ printf 'x' >"$work/stdin"
 for _ in $(seq 50); do ready || break; sleep 0.1; done
 ready && fail "a stale suggestion was kept"
 printf '\025' >"$work/stdin"
+# A server that refuses reasoning_effort: asked again without it.
+printf 'echo refuse-effort' >"$work/stdin"
+sleep 0.5
+printf '\033s' >"$work/stdin"
+for _ in $(seq 50); do grep -q 'suggest: no effort' "$work/mock.log" && break; sleep 0.1; done
+grep -q 'suggest: no effort' "$work/mock.log" || fail "the suggester did not ask again without reasoning_effort"
+grep -q 'refused reasoning_effort' "$work/err17.txt" || fail "the refused reasoning_effort was not told"
+printf '\025' >"$work/stdin"
 kill -TERM "$suggester" 2>/dev/null || true
 wait "$suggester" || true
 tmux -S "$sock" list-keys -T root M-s >/dev/null 2>&1 && fail "the suggester's key is still bound"
 [[ -z "$(tmux -S "$sock" list-buffers -F '#{buffer_name}' | grep paraclet)" ]] || fail "the suggester left buffers behind"
-pass "suggester: M-s shows the command in the status line, M-s again types it, nothing runs before Enter, a stale one withdrawn, key unbound at the end"
+pass "suggester: what another terminal just did in its context, a low effort (dropped when refused), M-s shows the command in the status line, M-s again types it, nothing runs before Enter, a stale one withdrawn, key unbound at the end"
 
 # Earlier commands of every terminal, and full-screen programs: what less
 # showed is kept, though it leaves nothing in the scrollback.
