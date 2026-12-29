@@ -188,11 +188,16 @@ pub fn session_search(b: Toolbox, query: str, kind: str, limit: u64) -> str need
 }
 
 /// `read_note`: a note of the vault, or the list of them.
-pub fn read_note(b: Toolbox, path: str) -> str needs { std.sys.Fs } {
+pub fn read_note(b: Toolbox, st: Staging, path: str) -> str needs { std.sys.Fs } {
     let dir = "${b.save}/brain"
     if path.trim().is_empty() {
         let names: Vec<str> = []
         list_notes(dir, "", 1, mut names)
+        for n in st.notes {
+            if !names.contains(n.0) {
+                names.push(n.0.clone())
+            }
+        }
         if names.is_empty() {
             return "The vault is empty."
         }
@@ -200,6 +205,12 @@ pub fn read_note(b: Toolbox, path: str) -> str needs { std.sys.Fs } {
         return "${names.len()} note(s):\n${std.text.join(names, "\n")}"
     }
     let .Some(id) = paraclet.brain.safe_path(path.replace("[[", "").replace("]]", "")) else { return "Error: not a note path: $path" }
+    // A note this pass changed reads as it will be.
+    for n in st.notes {
+        if n.0 == id {
+            return "# [[$id]] (as your pass leaves it)\n${st.body(b, id) ?? n.1}"
+        }
+    }
     let found: Option<str> = try std.sys.Fs.read_text("$dir/$id.md")
     match found {
         .Some(text) => "# [[$id]]\n$text",

@@ -184,6 +184,24 @@ pub struct ToolsConfig {
     read_finding: bool = true
     /// Load a skill's guide when it is needed.
     skill: bool = true
+    /// Write the vault: edit a note in place, add to one. Applied when the
+    /// pass ends, like its brain block.
+    edit_note: bool = true
+    append_note: bool = true
+    /// What links to a note or a finding.
+    backlinks: bool = true
+    /// Introspection only: change a finding (severity, evidence, next step)
+    /// or merge a duplicate into another, with a reason the human sees.
+    update_finding: bool = true
+    merge_findings: bool = true
+    /// Ask the human a question in the web UI; the answer comes back to the
+    /// next passes.
+    ask_human: bool = true
+    /// Look up a version's CVEs and wait for the answer ([intel] must be on).
+    cve_lookup: bool = true
+    /// Most characters of tool results kept in one pass: past it, the
+    /// oldest results are dropped (the model may call again).
+    context_chars: u64 = 40000
     /// Hand a question to a subagent with the same tools (but this one).
     subagent: bool = true
     subagent_max_steps: u64 = 5
@@ -575,6 +593,14 @@ priv fn read_tools(mut c: ToolsConfig, kv: toml.Entry) fails { ConfigError } {
     else if k == "read_note" { c.read_note = want_bool("tools", kv)? }
     else if k == "read_finding" { c.read_finding = want_bool("tools", kv)? }
     else if k == "skill" { c.skill = want_bool("tools", kv)? }
+    else if k == "edit_note" { c.edit_note = want_bool("tools", kv)? }
+    else if k == "append_note" { c.append_note = want_bool("tools", kv)? }
+    else if k == "backlinks" { c.backlinks = want_bool("tools", kv)? }
+    else if k == "update_finding" { c.update_finding = want_bool("tools", kv)? }
+    else if k == "merge_findings" { c.merge_findings = want_bool("tools", kv)? }
+    else if k == "ask_human" { c.ask_human = want_bool("tools", kv)? }
+    else if k == "cve_lookup" { c.cve_lookup = want_bool("tools", kv)? }
+    else if k == "context_chars" { c.context_chars = want_u64("tools", kv)? }
     else if k == "subagent" { c.subagent = want_bool("tools", kv)? }
     else if k == "subagent_max_steps" { c.subagent_max_steps = want_u64("tools", kv)? }
     else if k == "websearch" { c.websearch = want_bool("tools", kv)? }

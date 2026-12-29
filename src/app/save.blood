@@ -67,6 +67,7 @@ pub struct EngagementState {
     phase: Option<paraclet.findings.Phase> = .None
     next_analysis: u64 = 1
     findings: paraclet.findings.Store = paraclet.findings.Store {}
+    questions: Vec<Question> = []
 }
 
 /// A run rebuilt from its events.
@@ -157,9 +158,15 @@ pub fn encode_engagement(e: EngagementState) -> str {
         for l in f.links {
             links.push(js(l))
         }
-        o.push_str("{\"links\":[${std.text.join(links, ",")}],\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis},\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"verdict_ms\":${f.verdict_ms},\"severity_locked\":${if f.severity_locked { "true" } else { "false" }},\"ai_tag\":${js(f.ai_tag)},\"notes\":[${std.text.join(notes, ",")}]}")
+        o.push_str("{\"links\":[${std.text.join(links, ",")}],\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis},\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"verdict_ms\":${f.verdict_ms},\"severity_locked\":${if f.severity_locked { "true" } else { "false" }},\"ai_tag\":${js(f.ai_tag)},\"ai_note\":${js(f.ai_note)},\"notes\":[${std.text.join(notes, ",")}]}")
     }
-    o.push_str("]}}\n")
+    o.push_str("]},\"questions\":[")
+    for i in 0..e.questions.len() {
+        let q = e.questions[i].clone()
+        if i > 0 { o.push_str(",") }
+        o.push_str("{\"id\":${q.id},\"thought\":${q.thought},\"run\":${q.run},\"at_ms\":${q.at_ms},\"text\":${js(q.text)},\"why\":${js(q.why)},\"answer\":${js(q.answer)},\"answered_ms\":${q.answered_ms}}")
+    }
+    o.push_str("]}\n")
     o.to_str() ?? ""
 }
 
@@ -193,6 +200,7 @@ pub fn parse_engagement(text: str) -> EngagementState fails { SaveError } {
                         verdict_ms: i64_of(f, "verdict_ms"),
                         severity_locked: bool_of(f, "severity_locked"),
                         ai_tag: text_of(f, "ai_tag"),
+                        ai_note: text_of(f, "ai_note"),
                     })
                     if f.get_view("links") is .Some(ls) {
                         let last = e.findings.findings.len() - 1
@@ -213,6 +221,13 @@ pub fn parse_engagement(text: str) -> EngagementState fails { SaveError } {
                         }
                     }
                 }
+            }
+        }
+    }
+    if v.get_view("questions") is .Some(qs) {
+        for i in 0..qs.len() {
+            if qs.at_view(i) is .Some(q) {
+                e.questions.push(Question { id: u64_of(q, "id"), thought: u64_of(q, "thought"), run: u64_of(q, "run"), at_ms: i64_of(q, "at_ms"), text: text_of(q, "text"), why: text_of(q, "why"), answer: text_of(q, "answer"), answered_ms: i64_of(q, "answered_ms") })
             }
         }
     }
@@ -405,6 +420,9 @@ pub fn replay_events(text: str, run: u64) -> Replay {
                     }
                 }
             }
+            t.updated = ids_of(v, "updated")
+            t.merged = ids_of(v, "merged")
+            t.asked = ids_of(v, "asked")
             r.last_ms = std.num.max(r.last_ms, t.at_ms)
             r.thoughts.push(t)
         }
@@ -601,12 +619,12 @@ pub fn App.engagement_mark(a: App) -> str {
         .Some(p) => p.label(),
         .None => "",
     }
-    "${a.findings.findings.len()}|$seen|$sev|$phase|${a.next_id}|$notes|$verdicts"
+    "${a.findings.findings.len()}|$seen|$sev|$phase|${a.next_id}|$notes|$verdicts|${a.ai_mark()}"
 }
 
 pub fn App.write_engagement(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
     let path = "${a.opts.save}/engagement.json"
-    let e = EngagementState { created_ms: a.created_ms, phase: a.phase, next_analysis: a.next_id, findings: a.findings.clone() }
+    let e = EngagementState { created_ms: a.created_ms, phase: a.phase, next_analysis: a.next_id, findings: a.findings.clone(), questions: a.questions.clone() }
     if (try write_private(path, encode_engagement(e))) is .Err(_) {
         a.store_warn(path)
     }
@@ -649,6 +667,7 @@ pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, 
         }
         a.created_ms = if e.created_ms > 0 { e.created_ms } else { now }
         a.findings = e.findings.clone()
+        a.questions = e.questions.clone()
         a.phase = e.phase
         a.next_id = std.num.max(a.next_id, e.next_analysis)
     }
@@ -885,7 +904,7 @@ pub fn App.on_recap(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.sys
     if a.recap_job == 0 || id != a.recap_job {
         return false
     }
-    if o is .Delta { .. } || o is .Step { .. } {
+    if o.partial() {
         return true
     }
     a.busy = false
@@ -905,4 +924,33 @@ pub fn App.on_recap(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.sys
         }
     }
     true
+}
+
+/// What the background work changed that the marks must see: the AI's
+/// notes on findings, the questions asked and answered.
+pub fn App.ai_mark(a: App) -> str {
+    let notes: u64 = 0
+    for f in a.findings.findings {
+        notes += f.ai_note.len()
+    }
+    let answered: u64 = 0
+    for q in a.questions {
+        if q.answered_ms > 0 {
+            answered += 1
+        }
+    }
+    "$notes|${a.questions.len()}|$answered"
+}
+
+/// A list of ids in a journal line (`"updated": [3, 5]`).
+priv fn ids_of(v: std.json.Value, key: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if v.get_view(key) is .Some(xs) {
+        for k in 0..xs.len() {
+            if xs.at_view(k) is .Some(x) {
+                out.push(x.as_u64() ?? 0)
+            }
+        }
+    }
+    out
 }

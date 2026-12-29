@@ -248,6 +248,9 @@ pub struct Finding {
     /// its proof as the comment) or AI_MISCLASSIFIED (the pentester undid
     /// that: the model may no longer touch it).
     ai_tag: str = ""
+    /// The last change the background work made, and why ("" for none):
+    /// shown with the finding, so the pentester sees it.
+    ai_note: str = ""
 }
 
 pub const AI_AUTOCLOSED: str = "autoclose by AI"
@@ -362,4 +365,121 @@ pub fn Store.counts(s: Store) -> [u64; 6] {
         c[r] += 1
     }
     c
+}
+
+/// A change the introspection asks for on a finding (`update_finding`).
+pub struct AiUpdate {
+    finding: u64
+    severity: str = ""
+    evidence: str = ""
+    action: str = ""
+    reason: str
+}
+
+/// Applies an AI update. Returns "" when done, otherwise why it was
+/// refused. Never on a finding the pentester took back from the model or
+/// ruled a false positive, and never the severity the pentester set.
+pub fn Store.ai_update(mut s: Store, u: AiUpdate, now_ms: i64) -> str {
+    if u.reason.trim().is_empty() {
+        return "a reason is required"
+    }
+    let sev: Option<Severity> = .None
+    if !u.severity.trim().is_empty() {
+        sev = severity_of_label(u.severity.trim().lower())
+        if sev is .None {
+            return "unknown severity \"${u.severity}\""
+        }
+    }
+    for f in mut s.findings {
+        if f.id != u.finding {
+            continue
+        }
+        if f.ai_locked() {
+            return "the human took F${f.id} back from you"
+        }
+        if f.verdict == FALSE_POSITIVE {
+            return "F${f.id} is closed as a false positive"
+        }
+        let changes: Vec<str> = []
+        if sev is .Some(x) && x != f.severity {
+            if f.severity_locked {
+                return "the human set the severity of F${f.id}"
+            }
+            changes.push("severity ${f.severity.label()} to ${x.label()}")
+            f.severity = x
+        }
+        if !u.evidence.trim().is_empty() && u.evidence.trim() != f.evidence {
+            f.evidence = u.evidence.trim()
+            changes.push("evidence")
+        }
+        if !u.action.trim().is_empty() && u.action.trim() != f.action {
+            f.action = u.action.trim()
+            changes.push("next step")
+        }
+        if changes.is_empty() {
+            return "nothing to change on F${f.id}"
+        }
+        f.ai_note = "Updated by the AI (${std.text.join(changes, ", ")}): ${u.reason.trim()}"
+        f.last_ms = now_ms
+        return ""
+    }
+    "there is no finding F${u.finding}"
+}
+
+/// Merges `drop` into `keep` (`merge_findings`): `keep` gets the sightings,
+/// the notes, the links and the evidence of `drop`, which is closed as a
+/// duplicate, tagged AI_AUTOCLOSED so the pentester can undo it. Returns ""
+/// when done, otherwise why it was refused. `drop` must still await the
+/// pentester's review.
+pub fn Store.ai_merge(mut s: Store, keep: u64, drop: u64, reason: str, now_ms: i64) -> str {
+    if keep == drop {
+        return "a finding cannot be merged into itself"
+    }
+    if reason.trim().is_empty() {
+        return "a reason is required"
+    }
+    let ki: Option<u64> = .None
+    let di: Option<u64> = .None
+    for i in 0..s.findings.len() {
+        if s.findings[i].id == keep {
+            ki = .Some(i)
+        }
+        if s.findings[i].id == drop {
+            di = .Some(i)
+        }
+    }
+    let .Some(k) = ki else { return "there is no finding F$keep" }
+    let .Some(d) = di else { return "there is no finding F$drop" }
+    if s.findings[k].ai_locked() || s.findings[d].ai_locked() {
+        return "the human took one of them back from you"
+    }
+    if s.findings[k].verdict == FALSE_POSITIVE {
+        return "F$keep is closed as a false positive"
+    }
+    if !s.findings[d].verdict.is_empty() || !s.findings[d].ai_tag.is_empty() {
+        return "F$drop was already ruled on: only a finding awaiting review is merged away"
+    }
+    let gone = s.findings[d].clone()
+    s.findings[k].seen += gone.seen
+    s.findings[k].last_ms = std.num.max(s.findings[k].last_ms, gone.last_ms)
+    for n in gone.notes {
+        s.findings[k].notes.push(n.clone())
+    }
+    for l in gone.links {
+        if !s.findings[k].links.contains(l) {
+            s.findings[k].links.push(l.clone())
+        }
+    }
+    if !gone.evidence.is_empty() && !s.findings[k].evidence.contains(gone.evidence) {
+        s.findings[k].evidence = paraclet.util.clip("${s.findings[k].evidence}\n${gone.evidence}".trim(), 2000)
+    }
+    if gone.severity > s.findings[k].severity && !s.findings[k].severity_locked {
+        s.findings[k].severity = gone.severity
+    }
+    s.findings[k].ai_note = "F$drop merged into it by the AI: ${reason.trim()}"
+    s.findings[d].verdict = FALSE_POSITIVE
+    s.findings[d].verdict_comment = "Duplicate of F$keep, merged by the AI: ${reason.trim()}"
+    s.findings[d].verdict_ms = now_ms
+    s.findings[d].ai_tag = AI_AUTOCLOSED
+    ""
 }

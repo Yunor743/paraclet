@@ -109,7 +109,7 @@ pub fn run(cfg: paraclet.config.Config, path: str) -> u8 needs { std.sys.Env, st
     // Tools of the learning and the introspection
     let on: Vec<str> = []
     for n in paraclet.tools.ALL_TOOLS {
-        if paraclet.tools.tool_on(cfg.tools, n, paraclet.tools.Setting { has_save: true, has_skills: true }) {
+        if paraclet.tools.tool_on(cfg.tools, n, paraclet.tools.Setting { has_save: true, has_skills: true, has_intel: cfg.intel.enabled }) {
             on.push(n.clone())
         }
     }

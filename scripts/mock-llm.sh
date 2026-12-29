@@ -95,13 +95,28 @@ fi
 # target, which must be refused), then reads their results.
 if [[ "$body" == *'think it through'* && "$body" == *'"tools":['* && "$body" != *'"role":"tool"'* ]]; then
   echo "introspect: tools offered" >&2
-  reply "200 OK" "application/json" '{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"t1","type":"function","function":{"name":"session_search","arguments":"{\"query\":\"vsftpd\"}"}},{"id":"t2","type":"function","function":{"name":"read_finding","arguments":"{\"id\":\"F1\"}"}},{"id":"t3","type":"function","function":{"name":"websearch","arguments":"{\"query\":\"vsftpd 3.0.3 exploit\"}"}},{"id":"t4","type":"function","function":{"name":"websearch","arguments":"{\"query\":\"anonymous ftp 10.10.11.42\"}"}},{"id":"t5","type":"function","function":{"name":"webfetch","arguments":"{\"url\":\"http://10.10.11.42/\"}"}}]},"finish_reason":"tool_calls"}]}'
+  calls='{"id":"t1","type":"function","function":{"name":"session_search","arguments":"{\"query\":\"vsftpd\"}"}}'
+  calls+=',{"id":"t2","type":"function","function":{"name":"read_finding","arguments":"{\"id\":\"F1\"}"}}'
+  calls+=',{"id":"t3","type":"function","function":{"name":"websearch","arguments":"{\"query\":\"vsftpd 3.0.3 exploit\"}"}}'
+  calls+=',{"id":"t4","type":"function","function":{"name":"websearch","arguments":"{\"query\":\"anonymous ftp 10.10.11.42\"}"}}'
+  calls+=',{"id":"t5","type":"function","function":{"name":"webfetch","arguments":"{\"url\":\"http://10.10.11.42/\"}"}}'
+  calls+=',{"id":"t6","type":"function","function":{"name":"edit_note","arguments":"{\"path\":\"hosts/10.10.11.42\",\"old_text\":\"vsftpd 3.0.3 on 21\",\"new_text\":\"vsftpd 3.0.3 on 21 (anonymous login to try)\"}"}}'
+  calls+=',{"id":"t7","type":"function","function":{"name":"append_note","arguments":"{\"path\":\"leads\",\"title\":\"Leads\",\"text\":\"- [ ] SMB signing on 10.10.11.42, never checked ([[hosts/10.10.11.42]])\"}"}}'
+  calls+=',{"id":"t8","type":"function","function":{"name":"backlinks","arguments":"{\"target\":\"F1\"}"}}'
+  calls+=',{"id":"t9","type":"function","function":{"name":"update_finding","arguments":"{\"id\":\"F3\",\"evidence\":\"vsftpd 3.0.3 matches CVE-2099-0001 exactly\",\"reason\":\"the version matches exactly\"}"}}'
+  calls+=',{"id":"t10","type":"function","function":{"name":"merge_findings","arguments":"{\"keep\":\"F3\",\"drop\":\"F4\",\"reason\":\"one FTP service\"}"}}'
+  calls+=',{"id":"t11","type":"function","function":{"name":"ask_human","arguments":"{\"question\":\"Is 10.10.12.7 in scope?\",\"why\":\"it shows up in the scans\"}"}}'
+  calls+=',{"id":"t12","type":"function","function":{"name":"cve_lookup","arguments":"{\"product\":\"vsftpd\",\"vendor\":\"vsftpd_project\",\"version\":\"3.0.3\"}"}}'
+  reply "200 OK" "application/json" "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$calls]},\"finish_reason\":\"tool_calls\"}]}"
   exit 0
 fi
 if [[ "$body" == *'think it through'* && "$body" == *'"role":"tool"'* ]]; then
   [[ "$body" == *'lantern-search-9'* ]] && echo "introspect: search results read" >&2
   [[ "$body" == *'hit(s) for'* ]] && echo "introspect: session searched" >&2
   [[ "$body" == *'Refused, nothing was sent'* && "$body" == *'Refused, nothing was fetched'* ]] && echo "introspect: target calls refused" >&2
+  [[ "$body" == *'Edited [[hosts/10.10.11.42]]'* && "$body" == *'[[hosts/10.10.11.42]]: vsftpd 3.0.3 on 21'* ]] && echo "introspect: note edited, backlinks read" >&2
+  [[ "$body" == *'CVE-2099-0001'* ]] && echo "introspect: lookup answered" >&2
+  [[ "$body" == *'no, leave it alone'* ]] && echo "introspect: answer read" >&2
 fi
 if [[ "$body" == *'think it through'* ]]; then
   brain_reply '{\"summary\": \"The FTP service and the backups may chain.\", \"hypotheses\": [{\"title\": \"Backups on FTP hold credentials\", \"target\": \"10.10.11.42:21\", \"rationale\": \"anonymous FTP may list backups\", \"steps\": [\"ftp anonymous@10.10.11.42\", \"get backup.zip\"], \"links\": [\"F1\", \"hosts/10.10.11.42\"]}], \"close\": [{\"finding\": \"F1\", \"proof\": \"already ruled by the human, must be refused\"}, {\"finding\": \"F2\", \"proof\": \"nc 10.10.11.42 21 now answers vsftpd 3.0.5, which is patched\"}]}'

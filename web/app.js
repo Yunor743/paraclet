@@ -34,6 +34,8 @@ const ui = {
   openAdvice: new Set(),
   // What the pentester is typing, per finding: kept across refreshes.
   drafts: {},
+  answers: {},
+  questionsKey: "",
   detailKey: "",
   failures: 0,
 };
@@ -328,6 +330,10 @@ function renderDetail(f) {
       h("dt", null, "seen"), h("dd", null, `${f.seen} time(s), from ${f.first} to ${f.last}`)),
     f.evidence ? [h("p", { class: "muted" }, "Evidence"), h("pre", null, f.evidence)] : null,
     f.action ? [h("p", { class: "muted" }, "What to do"), h("p", null, ...withCode(f.action))] : null,
+    f.ai_note ? h("div", { class: "ai-banner" },
+      h("strong", null, "changed by the AI"),
+      h("p", null, f.ai_note),
+      h("p", { class: "muted small" }, "Set the severity yourself to keep it, or reopen the finding a duplicate was merged from.")) : null,
     f.ai_tag === AI_AUTOCLOSED ? h("div", { class: "ai-banner" },
       h("strong", null, AI_AUTOCLOSED),
       h("p", null, "Paraclet closed this finding as a false positive during an introspection, on this proof:"),
@@ -857,6 +863,7 @@ function renderIntrospection(s) {
     ].join(" · ");
   $("think").disabled = !b.on || Boolean(b.thinking) || s.dry_run;
   renderIntel(s);
+  renderQuestions(s);
   const list = (s.thoughts || []).slice().reverse();
   if (list.length === 0) {
     fill($("thoughts-list"), h("li", { class: "empty" }, "Nothing yet. Paraclet learns and thinks when you leave it a quiet moment, or when you ask."));
@@ -872,6 +879,13 @@ function renderIntrospection(s) {
       t.run ? h("span", null, `run ${t.run}`) : null),
     t.summary ? markdown(t.summary) : null,
     t.error ? h("p", { class: "error" }, t.error) : null,
+    (t.updated || []).length ? [h("p", { class: "muted" }, "Findings updated"),
+      h("ul", { class: "related" }, t.updated.map((id) => h("li", null,
+        h("button", { type: "button", class: "wikilink", onclick: () => { ui.selected = id; show("findings"); } }, (byId.get(id) || { title: `finding ${id}` }).title))))] : null,
+    (t.merged || []).length ? [h("p", { class: "muted" }, "Merged as duplicates (autoclose by AI)"),
+      h("ul", { class: "related" }, t.merged.map((id) => h("li", null,
+        h("button", { type: "button", class: "wikilink", onclick: () => { ui.selected = id; ui.status.add("ai"); show("findings"); } }, (byId.get(id) || { title: `finding ${id}` }).title))))] : null,
+    (t.asked || []).length ? h("p", { class: "muted small" }, `${t.asked.length} question(s) for you, above`) : null,
     (t.tools || []).length ? h("details", { class: "tool-trace" },
       h("summary", null, `${t.tools.length} tool call${t.tools.length > 1 ? "s" : ""}`),
       h("ol", null, t.tools.map((line) => h("li", { class: /refused/.test(line) ? "refused" : null }, line)))) : null,
@@ -886,6 +900,38 @@ function renderIntrospection(s) {
         h("button", { type: "button", class: "wikilink", onclick: () => { ui.selected = id; ui.status.add("ai"); show("findings"); } }, (byId.get(id) || { title: `finding ${id}` }).title))))] : null,
     (t.notes || []).length ? [h("p", { class: "muted" }, "Notes written"),
       h("p", { class: "note-links" }, t.notes.filter((n) => !n.startsWith("journal/")).map((n) => h("button", { type: "button", class: "wikilink", onclick: () => openLink(n) }, n)))] : null)));
+}
+
+// Questions the background work asked you (ask_human). Rebuilt only when
+// they change, so an answer being typed stays put.
+function renderQuestions(s) {
+  const qs = s.questions || [];
+  const key = JSON.stringify(qs);
+  if (key === ui.questionsKey) return;
+  ui.questionsKey = key;
+  const open = qs.filter((q) => !q.answered);
+  const done = qs.filter((q) => q.answered).slice(0, 5);
+  $("questions").hidden = qs.length === 0;
+  $("count-questions").textContent = open.length ? `· ${open.length} waiting` : "";
+  fill($("questions-list"), [
+    ...open.map((q) => {
+      const box = h("textarea", { class: "field", rows: 2, placeholder: "Your answer. Ctrl+Enter to send it.", "aria-label": `Answer to: ${q.text}` });
+      box.value = ui.answers[q.id] || "";
+      const answer = (text) => send(`/api/questions/${q.id}/answer`, { text }).then((ok) => { if (ok) delete ui.answers[q.id]; });
+      box.oninput = (e) => { ui.answers[q.id] = e.target.value; };
+      box.onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && box.value.trim()) answer(box.value.trim()); };
+      return h("li", { class: "question open" },
+        h("p", null, h("strong", null, q.text)),
+        q.why ? h("p", { class: "muted small" }, q.why) : null,
+        box,
+        h("div", { class: "verdict-buttons" },
+          h("button", { type: "button", class: "act", onclick: () => { if (box.value.trim()) answer(box.value.trim()); } }, "answer"),
+          h("button", { type: "button", class: "filter", onclick: () => answer("I do not know, or I would rather not say.") }, "skip")));
+    }),
+    ...done.map((q) => h("li", { class: "question answered" },
+      h("p", null, q.text),
+      h("p", { class: "muted small" }, `you: ${q.answer}`))),
+  ]);
 }
 
 // Vulnerability lookups the model asked for, and the skills it was given.

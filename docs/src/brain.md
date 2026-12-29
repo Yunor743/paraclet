@@ -66,26 +66,67 @@ agent in opencode does (OpenAI-style function calling). The live analyses
 never get any: a round trip to a tool would make the advice late, and small
 local models are poor at it.
 
-| Tool | What it gives |
-|---|---|
-| `session_search` | Every run's journal, searched by words: the commands with their output, your analyses, what vim or less showed. An output from two hours ago, without carrying the whole session in the context. |
-| `read_note` | A note of the vault, or the list of them. |
-| `read_finding` | A finding in full: evidence, next step, your verdict and notes. |
-| `skill` | A skill's guide, loaded when its situation comes up (the prompt then lists the skills instead of holding them all). |
-| `read`, `glob`, `grep` | Files of the engagement folder, and of the folders you list in `[tools] roots` (your loot, your scans). |
-| `subagent` | A side question handed to a fresh model with the same tools. It answers in a few paragraphs. |
-| `websearch` | The web, through a search provider. **Off by default.** |
-| `webfetch` | One public page, as text. **Off by default.** |
+| Tool | What it does | Passes |
+|---|---|---|
+| `session_search` | Searches every run's journal by words: the commands with their output, your analyses, what vim or less showed. An output from two hours ago, without carrying the whole session in the context. | both |
+| `read_note` | Reads a note of the vault, or lists them. | both |
+| `read_finding` | Reads a finding in full: evidence, next step, your verdict and notes. | both |
+| `backlinks` | Lists the notes and findings that link to a note or a finding. | both |
+| `edit_note` | Changes a note in place: a piece of text, found exactly once, replaced. Cheaper than rewriting the note. | both |
+| `append_note` | Adds to a note, or creates it: `leads.md` grows this way. | both |
+| `ask_human` | Asks you a question in the web UI (see below). | both |
+| `cve_lookup` | Looks up a version's CVEs on securitycontext.com and waits for the answer. | both |
+| `skill` | Loads a skill's guide when its situation comes up (the prompt then lists the skills instead of holding them all). | both |
+| `read`, `glob`, `grep` | Reads, finds and searches the files of the engagement folder, and of the folders you list in `[tools] roots` (your loot, your scans). | both |
+| `update_finding` | Changes a finding's severity, evidence or next step, with a reason. | introspection |
+| `merge_findings` | Closes a duplicate into another finding. | introspection |
+| `websearch` | Searches the web through a search provider. **Off by default.** | introspection |
+| `webfetch` | Reads one public page, as text. **Off by default.** | introspection |
+| `subagent` | Hands a side question to a fresh model with the read-only tools; it answers in a few paragraphs. | introspection |
 
-Every tool is read-only and never touches a target or tmux, and each one
-can be turned off in [`[tools]`](configuration.md#tools). A pass has
-`max_steps` rounds of calls, then it must answer. A model or a server
+No tool touches a target or tmux, and each one can be turned off in
+[`[tools]`](configuration.md#tools). A pass has `max_steps` rounds of calls,
+then it must answer. Past `context_chars` characters of tool results, the
+oldest results are dropped (the model may call again). A model or a server
 without function calling gets the pass without tools.
+
+**Changes wait for the end of the pass.** `edit_note`, `append_note`,
+`update_finding`, `merge_findings` and `ask_human` write nothing while the
+pass runs: they stage their change, and Paraclet applies it once the pass is
+done, with the same checks as the brain block (notes stay inside the vault
+and are redacted, nothing is deleted). A pass that fails applies nothing. A
+`read_note` after an `edit_note` reads the note as the pass will leave it.
+
+**The findings stay yours.** `update_finding` and `merge_findings` never
+touch a finding you took back from the AI (`AI Misclassification`) or ruled
+a false positive, and never the severity you set. `merge_findings` only
+merges away a finding still awaiting your review: it is closed as a
+duplicate, tagged `autoclose by AI`, and the finding it went into gets its
+sightings, notes and evidence. Each change shows on the finding ("changed
+by the AI", with the reason) and under its pass; reopen a duplicate if the
+AI got it wrong.
+
+**Questions.** When a doubt blocks it (is this host in scope, may it try
+that), the AI asks with `ask_human`. The question shows up at the top of the
+Introspection tab and on the standard output; answer it there (or skip it).
+Your answer goes to the next learnings and introspections, which treat it
+like your notes. At most three questions wait at once, and a question is
+never asked twice. They are kept in `engagement.json`.
+
+**`leads.md`** is a note the learning keeps: a checklist of the small leads
+still open, too light for a hypothesis (a check never run, credentials never
+tried elsewhere). It ticks them as the session shows them done. You can
+read and edit it like any note.
 
 **The file tools** stay inside their folders: a path with `..` or outside
 them is refused, and a symbolic link is never followed (one could point at
 `~/.ssh`). What they read is redacted before the model sees it, with
 placeholders of their own (`<SECRET_T1>`).
+
+**`cve_lookup`** sends what the lookups of the analyses send, nothing more:
+a product, its vendor and a version, cleaned the same way. A lookup already
+known is answered without asking again, and a pass makes four at most.
+Their answers show in the lookups list and become findings like the others.
 
 **The web tools** do what opencode does. The default provider, `random`,
 takes Exa or Parallel, which run free hosted search servers that need no
@@ -129,8 +170,11 @@ finding you already ruled on is never closed by the AI.
   a node.
 - **Introspection**: the brain's state, the think now button, and every
   learning and introspection with its summary, the notes it wrote, the
-  hypotheses it found, the findings it closed and the tools it called;
-  beside them, the [vulnerability lookups](skills.md), the tools that are on
-  and the skills in use.
+  hypotheses it found, the findings it closed, updated or merged, and the
+  tools it called; above them, the questions waiting for your answer;
+  beside them, the [vulnerability lookups](skills.md), the tools that are
+  on and the skills in use.
+- **Findings**: a finding the AI changed says so ("changed by the AI"),
+  with its reason.
 
 See [Configuration](configuration.md#brain) for every setting.

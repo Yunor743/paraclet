@@ -1,0 +1,248 @@
+/// The tools that change something: notes of the vault, findings,
+/// questions to the human. None of them writes: each one checks what it
+/// can, then stages the change as one JSON line, which the main loop
+/// applies when the pass ends (`App.apply_staged`), with the checks of the
+/// brain block. Also `backlinks` and `cve_lookup`, which need the staging
+/// too.
+namespace paraclet.tools
+
+/// Longest note body a tool may leave, in characters.
+pub const MAX_NOTE_BODY: u64 = 20000
+
+priv fn js(s: str) -> str {
+    paraclet.util.json_str(s)
+}
+
+/// The staged line for a note: its whole body as it will be.
+pub fn note_stage(e: paraclet.brain.NoteEdit) -> str {
+    "{\"op\":\"note\",\"path\":${js(e.path)},\"body\":${js(e.body)},\"title\":${js(e.title)},\"kind\":${js(e.kind)}}"
+}
+
+priv fn Staging.put(mut st: Staging, id: str, body: str) {
+    st.notes.push((id.clone(), body.clone()))
+}
+
+/// How many times `needle` is in `hay` (0, 1, or 2 meaning "more").
+priv fn count_upto2(hay: str, needle: str) -> u64 {
+    let .Some(first) = paraclet.util.find(hay, needle, 0) else { return 0 }
+    if paraclet.util.find(hay, needle, first + 1) is .Some(_) { 2 } else { 1 }
+}
+
+/// `edit_note`: (text for the model, staged line or "").
+pub fn edit_note(b: Toolbox, mut st: Staging, path: str, old: str, new: str) -> (str, str) needs { std.sys.Fs } {
+    let .Some(id) = paraclet.brain.safe_path(path.replace("[[", "").replace("]]", "")) else { return ("Error: not a note path: $path", "") }
+    if old.is_empty() {
+        return ("Error: old_text is empty; append_note adds text.", "")
+    }
+    let .Some(body) = st.body(b, id) else { return ("Error: there is no note $id; append_note creates one.", "") }
+    let n = count_upto2(body, old)
+    if n == 0 {
+        return ("Error: old_text is not in the body of $id (the front matter cannot be edited). Read the note again.", "")
+    }
+    if n > 1 {
+        return ("Error: old_text is in $id more than once: give more of the text around it.", "")
+    }
+    let at = paraclet.util.find(body, old, 0) ?? 0
+    let next = "${paraclet.util.sub(body, 0, at)}$new${paraclet.util.from(body, at + old.len())}"
+    if next.char_count() > MAX_NOTE_BODY {
+        return ("Error: the note would be longer than $MAX_NOTE_BODY characters: split it.", "")
+    }
+    st.put(id, next)
+    ("Edited [[$id]]; the change is applied when your pass ends.", note_stage(paraclet.brain.NoteEdit { path: id.clone(), body: next.clone() }))
+}
+
+/// `append_note`: `add.body` goes at the end of the note `add.path` (its
+/// title and kind only count for a new note). (text for the model, staged
+/// line or "").
+pub fn append_note(b: Toolbox, mut st: Staging, add: paraclet.brain.NoteEdit) -> (str, str) needs { std.sys.Fs } {
+    let path = add.path.clone()
+    let text = add.body.clone()
+    let .Some(id) = paraclet.brain.safe_path(path.replace("[[", "").replace("]]", "")) else { return ("Error: not a note path: $path", "") }
+    if text.trim().is_empty() {
+        return ("Error: the text is empty.", "")
+    }
+    let old = st.body(b, id)
+    let next = match old {
+        .Some(body) => if body.trim().is_empty() { text.trim() } else { "${body.trim_end()}\n${text.trim_end()}" },
+        .None => text.trim(),
+    }
+    if next.char_count() > MAX_NOTE_BODY {
+        return ("Error: the note would be longer than $MAX_NOTE_BODY characters: split it.", "")
+    }
+    let created = old is .None
+    st.put(id, next)
+    (if created { "Created [[$id]]; it is written when your pass ends." } else { "Added to [[$id]]; the change is applied when your pass ends." }, note_stage(paraclet.brain.NoteEdit { path: id.clone(), body: next.clone(), title: if created { add.title.trim() } else { "" }, kind: if created { add.kind.trim() } else { "" } }))
+}
+
+/// `backlinks`: the notes and findings that link to `target`.
+pub fn backlinks(b: Toolbox, st: Staging, target: str) -> str needs { std.sys.Fs } {
+    let t = target.trim().replace("[[", "").replace("]]", "")
+    if t.is_empty() {
+        return "Error: the target is empty."
+    }
+    let want = t.lower()
+    let ids: Vec<str> = []
+    list_notes("${b.save}/brain", "", 1, mut ids)
+    for n in st.notes {
+        if !ids.contains(n.0) {
+            ids.push(n.0.clone())
+        }
+    }
+    ids.sort()
+    let out: Vec<str> = []
+    for id in ids {
+        let .Some(body) = st.body(b, id) else { continue }
+        let hit = false
+        for l in paraclet.brain.links_in(body) {
+            if l.lower() == want {
+                hit = true
+            }
+        }
+        if !hit {
+            continue
+        }
+        let line = ""
+        for l in body.lines() {
+            if line.is_empty() && l.lower().contains("[[$want") {
+                line = paraclet.util.clip(l.trim(), 200)
+            }
+        }
+        out.push("- [[$id]]: $line")
+    }
+    for f in b.findings {
+        for l in f.links {
+            if l.lower() == want {
+                out.push("- [[F${f.id}]] (finding): ${f.line}")
+            }
+        }
+    }
+    if out.is_empty() {
+        return "Nothing links to [[$t]]."
+    }
+    "${out.len()} link(s) to [[$t]]:\n${std.text.join(out, "\n")}"
+}
+
+priv fn doc_of(b: Toolbox, id: u64) -> Option<FindingDoc> {
+    for f in b.findings {
+        if f.id == id {
+            return .Some(f.clone())
+        }
+    }
+    .None
+}
+
+/// `update_finding`: (text for the model, staged line or "", trace line).
+pub fn stage_update(b: Toolbox, args: std.json.Value) -> (str, str, str) {
+    let id = finding_id(arg_str(args, "id"))
+    let reason = arg_str(args, "reason").trim()
+    let line = "F$id"
+    let .Some(f) = doc_of(b, id) else { return ("Error: there is no finding ${arg_str(args, "id")}.", "", line) }
+    if f.locked {
+        return ("Refused: the human took F$id back from you.", "", line)
+    }
+    if f.verdict == paraclet.findings.FALSE_POSITIVE {
+        return ("Refused: F$id is closed as a false positive.", "", line)
+    }
+    if reason.is_empty() {
+        return ("Error: give the reason the human will read.", "", line)
+    }
+    let severity = arg_str(args, "severity").trim().lower()
+    if !severity.is_empty() && paraclet.findings.severity_of_label(severity) is .None {
+        return ("Error: severity is info, low, medium, high or critical.", "", line)
+    }
+    let staged = "{\"op\":\"update\",\"finding\":$id,\"severity\":${js(severity)},\"evidence\":${js(arg_str(args, "evidence"))},\"action\":${js(arg_str(args, "action"))},\"reason\":${js(reason)}}"
+    ("F$id will be updated when your pass ends (unless the human set what you change).", staged, "F$id${if severity.is_empty() { "" } else { " to $severity" }}")
+}
+
+/// `merge_findings`: (text for the model, staged line or "", trace line).
+pub fn stage_merge(b: Toolbox, args: std.json.Value) -> (str, str, str) {
+    let keep = finding_id(arg_str(args, "keep"))
+    let drop = finding_id(arg_str(args, "drop"))
+    let reason = arg_str(args, "reason").trim()
+    let line = "F$drop into F$keep"
+    if keep == drop {
+        return ("Error: keep and drop are the same finding.", "", line)
+    }
+    let .Some(k) = doc_of(b, keep) else { return ("Error: there is no finding ${arg_str(args, "keep")}.", "", line) }
+    let .Some(d) = doc_of(b, drop) else { return ("Error: there is no finding ${arg_str(args, "drop")}.", "", line) }
+    if k.locked || d.locked {
+        return ("Refused: the human took one of them back from you.", "", line)
+    }
+    if k.verdict == paraclet.findings.FALSE_POSITIVE {
+        return ("Refused: F$keep is closed as a false positive.", "", line)
+    }
+    if !d.verdict.is_empty() || !d.ai_tag.is_empty() {
+        return ("Refused: F$drop was already ruled on; only a finding awaiting review is merged away.", "", line)
+    }
+    if reason.is_empty() {
+        return ("Error: give the reason the human will read.", "", line)
+    }
+    ("F$drop will be merged into F$keep when your pass ends.", "{\"op\":\"merge\",\"keep\":$keep,\"drop\":$drop,\"reason\":${js(reason)}}", line)
+}
+
+/// Most questions waiting for an answer at once (the same as the app's).
+pub const MAX_OPEN: u64 = 3
+
+/// `ask_human`: (text for the model, staged line or "", trace line).
+pub fn stage_question(b: Toolbox, mut st: Staging, args: std.json.Value) -> (str, str, str) {
+    let q = paraclet.util.clip(arg_str(args, "question").trim(), 400)
+    let why = paraclet.util.clip(arg_str(args, "why").trim(), 300)
+    let line = paraclet.util.clip(q, 120)
+    if q.is_empty() {
+        return ("Error: the question is empty.", "", line)
+    }
+    let all: Vec<str> = b.open_questions.clone()
+    for a in st.asked {
+        all.push(a.clone())
+    }
+    let ever = b.asked_questions.clone()
+    for o in b.open_questions {
+        ever.push(o.clone())
+    }
+    for a in st.asked {
+        ever.push(a.clone())
+    }
+    for o in ever {
+        if o.trim().lower() == q.lower() {
+            return ("Already asked: read the human's answer in your questions, or wait for it.", "", line)
+        }
+    }
+    if all.len() >= MAX_OPEN {
+        return ("Refused: $MAX_OPEN questions already wait for the human. Wait for the answers.", "", line)
+    }
+    st.asked.push(q.clone())
+    ("Asked. The human answers in the web UI; the answer comes to a later pass, not this one.", "{\"op\":\"ask\",\"question\":${js(q)},\"why\":${js(why)}}", line)
+}
+
+/// `cve_lookup`: a lookup on securitycontext.com, waited for. Its answer
+/// also goes to the main loop, like the lookups the analyses ask for.
+pub fn cve_lookup(b: Toolbox, mut st: Staging, args: std.json.Value, on_event: Event -> (), stop: std.sync.Atomic<bool>) -> str needs { std.sys.Process, std.sys.Clock } {
+    // The same cleaning as the lookups of a data block: only a product
+    // name, a vendor and a version can leave.
+    let body = "{\"lookups\":[{\"product\":${js(arg_str(args, "product"))},\"vendor\":${js(arg_str(args, "vendor"))},\"version\":${js(arg_str(args, "version"))}}]}"
+    let v = std.json.Value.parse(body) catch {
+        std.json.Bad { .. } => return "Error: unreadable arguments.",
+    }
+    let ls = paraclet.intel.parse_lookups(v)
+    if ls.is_empty() {
+        on_event(Event.Step("cve_lookup refused: no usable product or version"))
+        return "Error: give a product name and an exact version, like vsftpd and 3.0.3."
+    }
+    let l = ls[0].clone()
+    let key = l.key()
+    for it in b.intel_known {
+        if it.key == key && it.status != "pending" && it.status != "error" {
+            on_event(Event.Step("cve_lookup: ${l.label()} (already known)"))
+            return paraclet.intel.context_text([it.clone()], 1)
+        }
+    }
+    if st.lookups >= MAX_PASS_LOOKUPS {
+        return "Refused: $MAX_PASS_LOOKUPS lookups already in this pass."
+    }
+    st.lookups += 1
+    on_event(Event.Step("cve_lookup: ${l.label()}"))
+    let r = paraclet.intel.Request { intel: paraclet.intel.Intel { key, lookup: l.clone() }, base_url: b.intel_base_url.clone(), api_key: b.intel_key.clone(), curl: b.curl.clone(), timeout_secs: b.intel_timeout_secs }
+    let it = paraclet.intel.lookup(r, stop)
+    on_event(Event.Intel(it.clone()))
+    paraclet.intel.context_text([it], 1)
+}

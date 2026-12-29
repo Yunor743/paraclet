@@ -66,7 +66,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         for l in f.links {
             links.push(js(l))
         }
-        o.push_str(",\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"locked\":${jb(f.severity_locked)},\"ai_tag\":${js(f.ai_tag)},\"links\":[${std.text.join(links, ",")}],\"notes\":[${std.text.join(notes, ",")}]}")
+        o.push_str(",\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"locked\":${jb(f.severity_locked)},\"ai_tag\":${js(f.ai_tag)},\"ai_note\":${js(f.ai_note)},\"links\":[${std.text.join(links, ",")}],\"notes\":[${std.text.join(notes, ",")}]}")
     }
     o.push_str("]")
 
@@ -164,7 +164,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         for s in t.tools {
             tools.push(js(s))
         }
-        o.push_str("{\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at\":${js(date_time(t.at_ms, a.tz_offset))},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"error\":${js(t.error)}}")
+        o.push_str("{\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at\":${js(date_time(t.at_ms, a.tz_offset))},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"updated\":[${ids_json(t.updated)}],\"merged\":[${ids_json(t.merged)}],\"asked\":[${ids_json(t.asked)}],\"error\":${js(t.error)}}")
     }
     o.push_str("]")
     // Vulnerability lookups, newest first, and the skills in use.
@@ -182,13 +182,24 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         if i > 0 { o.push_str(",") }
         o.push_str("{\"name\":${js(a.skills[i].name)},\"description\":${js(a.skills[i].description)},\"source\":${js(a.skills[i].source)},\"body\":${js(a.skills[i].body)}}")
     }
+    // The questions to the human, newest first.
+    o.push_str("],\"questions\":[")
+    let qi = a.questions.len()
+    let qfirst = true
+    while qi > 0 {
+        qi -= 1
+        let q = a.questions[qi].clone()
+        if !qfirst { o.push_str(",") }
+        qfirst = false
+        o.push_str("{\"id\":${q.id},\"at\":${js(date_time(q.at_ms, a.tz_offset))},\"text\":${js(q.text)},\"why\":${js(q.why)},\"answer\":${js(q.answer)},\"answered\":${jb(q.answered_ms > 0)},\"thought\":${q.thought}}")
+    }
     // The tools of the learning and the introspection, on or off.
     o.push_str("],\"tools\":{\"provider\":${js(a.cfg.tools.search_provider)},\"list\":[")
     let first = true
     for n in paraclet.tools.ALL_TOOLS {
         if !first { o.push_str(",") }
         first = false
-        let on = paraclet.tools.tool_on(a.cfg.tools, n, paraclet.tools.Setting { has_save: a.brain_on(), has_skills: !a.skills.is_empty() })
+        let on = paraclet.tools.tool_on(a.cfg.tools, n, paraclet.tools.Setting { has_save: a.brain_on(), has_skills: !a.skills.is_empty(), has_intel: a.intel_on() })
         o.push_str("{\"name\":${js(n)},\"on\":${jb(on)}}")
     }
     o.push_str("]}}")

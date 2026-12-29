@@ -30,7 +30,16 @@ test "the tool specs are valid JSON" {
     b.cfg.websearch = true
     b.cfg.webfetch = true
     let v = std.json.Value.parse(b.specs())?
-    assert v.len() == 10
+    assert v.len() == 16
+    let learn = b.clone()
+    learn.pass = "learn"
+    assert !learn.has("update_finding") && !learn.has("websearch") && !learn.has("subagent") && learn.has("edit_note") && learn.has("ask_human")
+    let sub = b.clone()
+    sub.depth = 1
+    assert !sub.has("edit_note") && !sub.has("ask_human") && sub.has("read_note")
+    assert !b.has("cve_lookup")
+    b.intel_on = true
+    assert b.has("cve_lookup")
     assert b.prompt_section().contains("never a target")
 }
 
@@ -135,9 +144,9 @@ test "the file tools read inside the folder, never through a link" {
         assert read_file(b, "../secret", 1, 10).starts_with("Error")
         assert glob_files(b, "*.md", "").contains("10.10.11.42.md")
         assert grep_files(b, "open (ftp|ssh)", "", "*.nmap").contains("scan.nmap:2:")
-        assert read_note(b, "hosts/10.10.11.42").contains("anonymous ok")
-        assert read_note(b, "").contains("hosts/10.10.11.42")
-        assert read_note(b, "10.10.11.42").contains("Close: hosts/10.10.11.42")
+        assert read_note(b, Staging {}, "hosts/10.10.11.42").contains("anonymous ok")
+        assert read_note(b, Staging {}, "").contains("hosts/10.10.11.42")
+        assert read_note(b, Staging {}, "10.10.11.42").contains("Close: hosts/10.10.11.42")
     }
 }
 
@@ -193,7 +202,11 @@ test "a pass calls tools, gets their results, then answers" {
             let server = fork { serve(listener, responses)? }
             let steps: Vec<str> = []
             let web = WebState {}
-            let r = try run(call, b, mut web, 1, 100, { s => steps.push(s.clone()) }, { => false })
+            let r = try run(call, b, mut web, 1, 100, { e =>
+                if e is .Step(s) {
+                    steps.push(s.clone())
+                }
+            }, std.sync.Atomic.new(false))
             let seen = server.join()?
             assert r? == "All read."
             assert steps.len() == 2 && steps[0] == "read_finding: F1" && steps[1].starts_with("websearch refused")
@@ -203,5 +216,75 @@ test "a pass calls tools, gets their results, then answers" {
             assert seen[1].contains("\"tool_call_id\":\"c2\"") && seen[1].contains("Refused, nothing was sent")
             assert seen[1].contains("\"tool_calls\":[")
         }
+    }
+}
+
+test "finding ids" {
+    assert finding_id("F3") == 3 && finding_id("[[f12]]") == 12 && finding_id(" 7 ") == 7 && finding_id("x") == 0
+}
+
+test "old tool results go first when a pass grows" {
+    let msgs: Vec<paraclet.llm.Msg> = [paraclet.llm.Msg.system("s"), paraclet.llm.Msg.tool("a", "0123456789"), paraclet.llm.Msg.tool("b", "0123456789"), paraclet.llm.Msg.tool("c", "0123456789")]
+    trim_results(mut msgs, 3, 100)
+    assert msgs[1].content == "0123456789"
+    trim_results(mut msgs, 3, 25)
+    assert msgs[1].content == DROPPED && msgs[3].content == "0123456789"
+    // The current round always stays, even over budget.
+    trim_results(mut msgs, 3, 1)
+    assert msgs[2].content == DROPPED && msgs[3].content == "0123456789"
+}
+
+test "finding changes are checked before they are staged" {
+    let b = box_for("")
+    b.findings.push(FindingDoc { id: 2, line: "F2", text: "", verdict: paraclet.findings.FALSE_POSITIVE })
+    b.findings.push(FindingDoc { id: 3, line: "F3", text: "", locked: true })
+    b.findings.push(FindingDoc { id: 4, line: "F4", text: "" })
+    let ok = stage_update(b, std.json.Value.parse("{\"id\":\"F1\",\"severity\":\"high\",\"reason\":\"anonymous login works\"}")?)
+    assert ok.1.contains("\"op\":\"update\"") && ok.1.contains("\"finding\":1") && ok.2 == "F1 to high"
+    assert stage_update(b, std.json.Value.parse("{\"id\":\"F2\",\"severity\":\"high\",\"reason\":\"x\"}")?).1.is_empty()
+    assert stage_update(b, std.json.Value.parse("{\"id\":\"F3\",\"severity\":\"high\",\"reason\":\"x\"}")?).1.is_empty()
+    assert stage_update(b, std.json.Value.parse("{\"id\":\"F1\",\"severity\":\"huge\",\"reason\":\"x\"}")?).1.is_empty()
+    assert stage_update(b, std.json.Value.parse("{\"id\":\"F1\",\"severity\":\"high\"}")?).1.is_empty()
+    assert stage_merge(b, std.json.Value.parse("{\"keep\":\"F1\",\"drop\":\"F4\",\"reason\":\"same service\"}")?).1.contains("\"drop\":4")
+    assert stage_merge(b, std.json.Value.parse("{\"keep\":\"F1\",\"drop\":\"F2\",\"reason\":\"x\"}")?).1.is_empty()
+    assert stage_merge(b, std.json.Value.parse("{\"keep\":\"F4\",\"drop\":\"F4\",\"reason\":\"x\"}")?).1.is_empty()
+}
+
+test "questions to the human are capped and never asked twice" {
+    let b = box_for("")
+    b.open_questions = ["Is 10.10.12.7 in scope?"]
+    let st = Staging {}
+    assert stage_question(b, mut st, std.json.Value.parse("{\"question\":\"is 10.10.12.7 in scope?\"}")?).1.is_empty()
+    assert stage_question(b, mut st, std.json.Value.parse("{\"question\":\"May I brute force SSH?\",\"why\":\"lockouts\"}")?).1.contains("\"op\":\"ask\"")
+    assert stage_question(b, mut st, std.json.Value.parse("{\"question\":\"Any VPN?\"}")?).1.contains("\"op\":\"ask\"")
+    assert stage_question(b, mut st, std.json.Value.parse("{\"question\":\"A fourth one?\"}")?).0.contains("already wait")
+}
+
+test "notes are edited and added to, and read back as the pass leaves them" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("paraclet-notes")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let save = dir.path()
+        std.sys.Fs.make_dir_all("$save/brain/hosts")?
+        std.sys.Fs.write("$save/brain/hosts/10.10.11.42.md", std.bytes.of_str("---\ntitle: 10.10.11.42\nkind: host\n---\nvsftpd 3.0.3 on 21, see [[F1]].\nssh on 22.\n"))?
+        std.sys.Fs.write("$save/brain/index.md", std.bytes.of_str("Map: [[hosts/10.10.11.42]]\n"))?
+        let b = box_for(save)
+        b.findings[0].links = ["hosts/10.10.11.42"]
+        let st = Staging {}
+        let e = edit_note(b, mut st, "hosts/10.10.11.42", "vsftpd 3.0.3 on 21", "vsftpd 3.0.3 on 21 (anonymous ok)")
+        assert e.1.contains("\"op\":\"note\"") && e.1.contains("anonymous ok") && e.1.contains("ssh on 22.")
+        assert edit_note(b, mut st, "hosts/10.10.11.42", "nothing like this", "x").1.is_empty()
+        assert edit_note(b, mut st, "hosts/10.10.11.42", "on 2", "x").1.is_empty()
+        assert edit_note(b, mut st, "hosts/nope", "a", "b").1.is_empty()
+        assert read_note(b, st, "hosts/10.10.11.42").contains("anonymous ok")
+        let a = append_note(b, mut st, paraclet.brain.NoteEdit { path: "leads", body: "- [ ] SMB signing on 10.10.11.42", title: "Leads", kind: "note" })
+        assert a.0.starts_with("Created") && a.1.contains("\"title\":\"Leads\"")
+        let a2 = append_note(b, mut st, paraclet.brain.NoteEdit { path: "leads", body: "- [ ] creds on WinRM" })
+        assert a2.0.starts_with("Added") && a2.1.contains("SMB signing on 10.10.11.42\\n- [ ] creds on WinRM")
+        assert read_note(b, st, "").contains("leads")
+        let links = backlinks(b, st, "[[hosts/10.10.11.42]]")
+        assert links.contains("[[index]]") && links.contains("[[F1]] (finding)")
+        assert backlinks(b, st, "F1").contains("[[hosts/10.10.11.42]]")
+        assert backlinks(b, st, "F9").starts_with("Nothing links")
     }
 }

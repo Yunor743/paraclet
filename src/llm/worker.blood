@@ -18,6 +18,10 @@ pub enum Outcome {
     Delta { id: u64, text: str }
     /// A tool the model called (one line, already redacted).
     Step { id: u64, text: str }
+    /// A change a tool staged, applied when the pass is done (JSON).
+    Stage { id: u64, text: str }
+    /// A lookup a tool made, for the lookups list and the findings.
+    Intel { id: u64, intel: paraclet.intel.Intel }
     Done { id: u64, text: str }
     Skipped { id: u64, reason: str }
     Failed { id: u64, error: str }
@@ -28,9 +32,21 @@ pub fn Outcome.job(o: Outcome) -> u64 {
     match o {
         .Delta { id, .. } => id,
         .Step { id, .. } => id,
+        .Stage { id, .. } => id,
+        .Intel { id, .. } => id,
         .Done { id, .. } => id,
         .Skipped { id, .. } => id,
         .Failed { id, .. } => id,
+    }
+}
+
+/// Something on the way, before the job is over (Done, Skipped, Failed).
+pub fn Outcome.partial(o: Outcome) -> bool {
+    match o {
+        .Done { .. } => false,
+        .Skipped { .. } => false,
+        .Failed { .. } => false,
+        _ => true,
     }
 }
 
@@ -54,9 +70,13 @@ pub fn run_worker(jobs: std.sync.Channel<Job>, out: std.sync.Channel<Outcome>, s
             // The gate failed or made no sense: ask the advisor anyway.
         }
         let r = match job.tools {
-            .Some(b) => try paraclet.tools.run(job.call, b, mut web, job.max_retries, job.retry_initial_ms, { s =>
-                let _ = out.send(Outcome.Step { id, text: s.clone() })
-            }, { => stop.load(std.sync.Ordering.Relaxed) }),
+            .Some(b) => try paraclet.tools.run(job.call, b, mut web, job.max_retries, job.retry_initial_ms, { e =>
+                let _ = match e {
+                    .Step(s) => out.send(Outcome.Step { id, text: s.clone() }),
+                    .Stage(s) => out.send(Outcome.Stage { id, text: s.clone() }),
+                    .Intel(it) => out.send(Outcome.Intel { id, intel: it.clone() }),
+                }
+            }, stop),
             .None => try chat(job.call, job.max_retries, job.retry_initial_ms, { d =>
                 let _ = out.send(Outcome.Delta { id, text: d.clone() })
             }, { => stop.load(std.sync.Ordering.Relaxed) }),

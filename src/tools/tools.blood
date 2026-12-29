@@ -2,17 +2,26 @@
 /// call them (OpenAI-style function calling), the live analyses never do (a
 /// round trip would make the advice late). Modelled on opencode's tools:
 ///
+/// - Paraclet's memory: `session_search` (the runs' journals), `read_note`,
+///   `read_finding`, `backlinks`;
+/// - the vault: `edit_note`, `append_note`;
+/// - the findings (introspection only): `update_finding`, `merge_findings`;
+/// - `ask_human`: a question in the web UI, answered for the next passes;
+/// - `cve_lookup`: a version's CVEs, waited for;
 /// - files: `read`, `glob`, `grep`, inside the engagement folder and the
-///   folders of `[tools] roots`, read-only, symlinks never followed;
-/// - web: `websearch` and `webfetch`, off by default; a query or a URL that
-///   names a target of the engagement is refused before it leaves;
+///   folders of `[tools] roots`, symlinks never followed;
+/// - web (introspection only): `websearch` and `webfetch`, off by default; a
+///   query or a URL that names a target of the engagement is refused before
+///   it leaves;
 /// - `skill`: a skill's guide, loaded when it is needed;
-/// - `subagent`: a question handed to a fresh model with the same tools;
-/// - Paraclet's memory: `session_search` (the runs' journals),
-///   `read_note` (the vault), `read_finding`.
+/// - `subagent` (introspection only): a question handed to a fresh model
+///   with the read-only tools.
 ///
-/// Nothing here writes, and nothing touches tmux or a target. Every result
-/// is redacted before the model sees it.
+/// Nothing here touches tmux or a target. The tools that change something
+/// (a note, a finding, a question) only stage the change: the main loop
+/// applies it when the pass ends, with the same checks as the brain block,
+/// and nothing at all when the pass fails. Every result is redacted before
+/// the model sees it.
 namespace paraclet.tools
 
 /// A finding as the tools show it.
@@ -22,12 +31,20 @@ pub struct FindingDoc {
     line: str
     /// Everything: evidence, next step, the human's notes.
     text: str
+    links: Vec<str> = []
+    /// The human took it back from the model (AI Misclassification).
+    locked: bool = false
+    /// The human's verdict ("", true_positive, false_positive).
+    verdict: str = ""
+    ai_tag: str = ""
 }
 
 /// What the tools work with, handed over with each job: the worker has no
 /// access to the main loop's state.
 pub struct Toolbox {
     cfg: paraclet.config.ToolsConfig
+    /// "learn" or "introspect": each pass gets its own tools.
+    pass: str = "introspect"
     /// The engagement folder (paraclet.save).
     save: str
     skills: Vec<paraclet.skills.Skill> = []
@@ -43,25 +60,60 @@ pub struct Toolbox {
     tz_offset: i64 = 0
     /// 0 for the pass itself, 1 inside a subagent.
     depth: u64 = 0
+    /// Vulnerability lookups ([intel]): on, where, and what is known.
+    intel_on: bool = false
+    intel_base_url: str = ""
+    intel_key: str = ""
+    intel_timeout_secs: u64 = 20
+    intel_known: Vec<paraclet.intel.Intel> = []
+    /// The questions still waiting for the human's answer, and every one
+    /// ever asked (never asked twice).
+    open_questions: Vec<str> = []
+    asked_questions: Vec<str> = []
 }
 
-/// Is this tool on? A subagent never gets `subagent`.
-pub fn Toolbox.has(b: Toolbox, name: str) -> bool {
-    tool_on(b.cfg, name, Setting { has_save: !b.save.is_empty(), has_skills: !b.skills.is_empty(), depth: b.depth })
-}
-
-/// Where a pass runs: some tools need an engagement folder or skills.
+/// Where a pass runs: some tools need an engagement folder, skills or the
+/// lookups, some are for the introspection only, and a subagent only reads.
 @derive(Copy)
 pub struct Setting {
     has_save: bool
     has_skills: bool
+    has_intel: bool = true
+    /// A learning (false: an introspection, or any pass).
+    learn: bool = false
     /// 0 for the pass itself, 1 inside a subagent.
     depth: u64 = 0
+}
+
+/// Is this tool on for this pass?
+pub fn Toolbox.has(b: Toolbox, name: str) -> bool {
+    tool_on(b.cfg, name, Setting { has_save: !b.save.is_empty(), has_skills: !b.skills.is_empty(), has_intel: b.intel_on, learn: b.pass == "learn", depth: b.depth })
+}
+
+/// The tools that change something: staged, never in a subagent.
+pub const WRITE_TOOLS: [str; 5] = ["edit_note", "append_note", "update_finding", "merge_findings", "ask_human"]
+
+/// The tools an introspection gets and a learning does not.
+pub const INTROSPECT_TOOLS: [str; 5] = ["update_finding", "merge_findings", "websearch", "webfetch", "subagent"]
+
+priv fn listed(list: [str; 5], name: str) -> bool {
+    for n in list {
+        if n == name {
+            return true
+        }
+    }
+    false
 }
 
 /// Is a tool on, with this config, in this setting?
 pub fn tool_on(c: paraclet.config.ToolsConfig, name: str, s: Setting) -> bool {
     if !c.enabled {
+        return false
+    }
+    if s.depth > 0 && (listed(WRITE_TOOLS, name) || name == "subagent") {
+        return false
+    }
+    if s.learn && listed(INTROSPECT_TOOLS, name) {
         return false
     }
     if name == "read" { return c.read }
@@ -70,14 +122,21 @@ pub fn tool_on(c: paraclet.config.ToolsConfig, name: str, s: Setting) -> bool {
     if name == "websearch" { return c.websearch }
     if name == "webfetch" { return c.webfetch }
     if name == "skill" { return c.skill && s.has_skills }
-    if name == "subagent" { return c.subagent && s.depth == 0 }
+    if name == "subagent" { return c.subagent }
     if name == "session_search" { return c.session_search && s.has_save }
     if name == "read_note" { return c.read_note && s.has_save }
+    if name == "edit_note" { return c.edit_note && s.has_save }
+    if name == "append_note" { return c.append_note && s.has_save }
+    if name == "backlinks" { return c.backlinks && s.has_save }
     if name == "read_finding" { return c.read_finding }
+    if name == "update_finding" { return c.update_finding }
+    if name == "merge_findings" { return c.merge_findings }
+    if name == "ask_human" { return c.ask_human }
+    if name == "cve_lookup" { return c.cve_lookup && s.has_intel }
     false
 }
 
-pub const ALL_TOOLS: [str; 10] = ["session_search", "read_note", "read_finding", "skill", "read", "glob", "grep", "websearch", "webfetch", "subagent"]
+pub const ALL_TOOLS: [str; 17] = ["session_search", "read_note", "read_finding", "backlinks", "edit_note", "append_note", "update_finding", "merge_findings", "ask_human", "cve_lookup", "skill", "read", "glob", "grep", "websearch", "webfetch", "subagent"]
 
 /// The tools that are on.
 pub fn Toolbox.names(b: Toolbox) -> Vec<str> {
@@ -111,46 +170,68 @@ pub fn Toolbox.specs(b: Toolbox) -> str {
     if out.is_empty() { "" } else { "[${std.text.join(out, ",")}]" }
 }
 
+// The descriptions stay short: every one of them goes with every request.
 priv fn spec_of(b: Toolbox, name: str) -> str {
     if name == "session_search" {
-        return spec(name, "Search what was recorded during the engagement, every run: the commands typed with their output, your analyses, what full-screen programs (vim, less...) showed. Words are matched case-insensitively, all of them must appear. Newest first.", "${prop("query", "string", "words to look for, e.g. a port, a user name, a file")},${prop("kind", "string", "command, analysis, screen or any (default any)")},${prop("limit", "integer", "most hits returned (default 20)")}", ["query"])
+        return spec(name, "Search everything recorded, every run: commands with their output, your analyses, what vim or less showed. All words must appear. Newest first.", "${prop("query", "string", "words to look for")},${prop("kind", "string", "command, analysis, screen or any")},${prop("limit", "integer", "most hits (default 20)")}", ["query"])
     }
     if name == "read_note" {
-        return spec(name, "Read a note of your vault by its path, like hosts/10.10.11.42. An empty path lists the notes.", prop("path", "string", "the note's path, without .md"), [])
+        return spec(name, "Read a note of your vault, like hosts/10.10.11.42. An empty path lists them.", prop("path", "string", "the note's path"), [])
     }
     if name == "read_finding" {
-        return spec(name, "Read a finding in full (evidence, next step, the human's verdict and notes), by its id like F3. An empty id lists them all.", prop("id", "string", "F3, or 3"), [])
+        return spec(name, "Read a finding in full, with the human's verdict and notes. An empty id lists them.", prop("id", "string", "F3"), [])
+    }
+    if name == "backlinks" {
+        return spec(name, "What links to a note or a finding: the notes and findings that hold [[it]].", prop("target", "string", "a note's path or F3"), ["target"])
+    }
+    if name == "edit_note" {
+        return spec(name, "Change a note in place: old_text, found exactly once in its body, becomes new_text. Applied when your pass ends.", "${prop("path", "string", "the note's path")},${prop("old_text", "string", "text of the note to replace")},${prop("new_text", "string", "what replaces it")}", ["path", "old_text", "new_text"])
+    }
+    if name == "append_note" {
+        return spec(name, "Add text at the end of a note, creating it if needed. Applied when your pass ends.", "${prop("path", "string", "the note's path")},${prop("text", "string", "markdown to add")},${prop("title", "string", "title, for a new note")},${prop("kind", "string", "host, service, account, technique, lesson or note, for a new note")}", ["path", "text"])
+    }
+    if name == "update_finding" {
+        return spec(name, "Change a finding awaiting or holding the human's confirmation: severity, evidence or next step, with the reason the human will read. Applied when your pass ends.", "${prop("id", "string", "F3")},${prop("severity", "string", "info, low, medium, high or critical")},${prop("evidence", "string", "the output line that proves it")},${prop("action", "string", "the next step")},${prop("reason", "string", "why, in a line")}", ["id", "reason"])
+    }
+    if name == "merge_findings" {
+        return spec(name, "Merge a duplicate into another finding: drop (still awaiting review) is closed as a duplicate, keep gets its evidence and notes. Applied when your pass ends.", "${prop("keep", "string", "F2")},${prop("drop", "string", "F5")},${prop("reason", "string", "why they are the same")}", ["keep", "drop", "reason"])
+    }
+    if name == "ask_human" {
+        return spec(name, "Ask the human a short question in the web UI, when a doubt blocks you (scope, a fact only they know). The answer comes to a later pass, not this one.", "${prop("question", "string", "one question")},${prop("why", "string", "why it matters, in a line")}", ["question"])
+    }
+    if name == "cve_lookup" {
+        return spec(name, "The CVEs of a software at a version (CISA KEV, public exploits), from securitycontext.com. Only the product and the version are sent.", "${prop("product", "string", "like vsftpd")},${prop("vendor", "string", "like vsftpd_project, if known")},${prop("version", "string", "like 3.0.3")}", ["product", "version"])
     }
     if name == "skill" {
         let names: Vec<str> = []
         for s in b.skills {
-            names.push("${s.name} (${paraclet.util.clip(s.description, 120)})")
+            names.push(s.name.clone())
         }
-        return spec(name, "Load the guide of a skill. Available: ${std.text.join(names, "; ")}.", prop("name", "string", "the skill's name"), ["name"])
+        return spec(name, "Load a skill's guide: ${std.text.join(names, ", ")}.", prop("name", "string", "the skill"), ["name"])
     }
     if name == "read" {
-        return spec(name, "Read a file, its lines numbered, or list a folder. Relative paths start from the engagement folder (brain/, runs/, skills/); ${roots_text(b)}", "${prop("path", "string", "the file or folder")},${prop("offset", "integer", "first line, from 1")},${prop("limit", "integer", "how many lines (default 2000)")}", ["path"])
+        return spec(name, "Read a file, its lines numbered, or list a folder. Relative paths start from the engagement folder. ${roots_text(b)}", "${prop("path", "string", "file or folder")},${prop("offset", "integer", "first line")},${prop("limit", "integer", "lines (default 2000)")}", ["path"])
     }
     if name == "glob" {
-        return spec(name, "Find files by name with a glob pattern: * and ? within a name, ** across folders, like **/*.xml. ${roots_text(b)}", "${prop("pattern", "string", "the glob pattern")},${prop("path", "string", "the folder to search (default the engagement folder)")}", ["pattern"])
+        return spec(name, "Find files by name: * and ? in a name, ** across folders, like **/*.xml.", "${prop("pattern", "string", "the glob")},${prop("path", "string", "where (default the engagement folder)")}", ["pattern"])
     }
     if name == "grep" {
-        return spec(name, "Search file contents with a regular expression; gives file:line: text. ${roots_text(b)}", "${prop("pattern", "string", "the regular expression")},${prop("path", "string", "the folder or file to search (default the engagement folder)")},${prop("include", "string", "only files whose name matches this glob, like *.nmap")}", ["pattern"])
+        return spec(name, "Search file contents with a regular expression; gives file:line: text.", "${prop("pattern", "string", "the regular expression")},${prop("path", "string", "folder or file")},${prop("include", "string", "file names, like *.nmap")}", ["pattern"])
     }
     if name == "websearch" {
-        return spec(name, "Search the web: products, versions, CVE ids, techniques, documentation. NEVER put a target of the engagement in the query (host, address, domain, account, client name): such a query is refused.", "${prop("query", "string", "the search query")},${prop("objective", "string", "what you want to find out, in one sentence")}", ["query"])
+        return spec(name, "Search the web for products, versions, CVE ids, techniques. A query naming a target, an address, a domain of the engagement or the client is refused.", "${prop("query", "string", "the query")},${prop("objective", "string", "what you want to find out")}", ["query"])
     }
     if name == "webfetch" {
-        return spec(name, "Read a public web page (documentation, an advisory, a writeup) as text. Never a target of the engagement, an address or an internal host: refused.", "${prop("url", "string", "http or https URL")},${prop("format", "string", "text (default), markdown or html")}", ["url"])
+        return spec(name, "Read a public web page as text. Never a target, an address or an internal host.", "${prop("url", "string", "http(s) URL")},${prop("format", "string", "text, markdown or html")}", ["url"])
     }
-    spec("subagent", "Hand a self-contained research question to a subagent: it gets the same tools (but this one), works it out and answers in a few paragraphs. Use it for a side question that needs several tool calls.", "${prop("task", "string", "the question, with every detail the subagent needs: it sees nothing else")}", ["task"])
+    spec("subagent", "Hand a self-contained research question to a subagent with the read-only tools; it answers in a few paragraphs.", prop("task", "string", "the question, with every detail it needs"), ["task"])
 }
 
 priv fn roots_text(b: Toolbox) -> str {
     if b.cfg.roots.is_empty() {
-        return "Nothing outside the engagement folder can be read."
+        return "Nothing outside it."
     }
-    "These folders can be read too: ${std.text.join(b.cfg.roots, ", ")}."
+    "Also: ${std.text.join(b.cfg.roots, ", ")}."
 }
 
 /// What the system prompt of a pass gains when tools are on.
@@ -159,7 +240,16 @@ pub fn Toolbox.prompt_section(b: Toolbox) -> str {
     if names.is_empty() {
         return ""
     }
-    let out = "\n\n# Tools\nYou can call tools: ${std.text.join(names, ", ")}. They are read-only and never touch a target. Call one when the material above lacks something you need (an output from two hours ago, a note, a file, a version's advisories); do not call them for the sake of it. You have ${b.cfg.max_steps} rounds of calls at most, then you must answer, in the format asked above."
+    let out = "\n\n# Tools\nYou can call tools: ${std.text.join(names, ", ")}. None of them touches a target. Call one when the material above lacks something you need (an output from two hours ago, a note, a file, a version's CVEs); do not call them for the sake of it. You have ${b.cfg.max_steps} rounds of calls at most, then you must answer, in the format asked above."
+    let writes = false
+    for n in WRITE_TOOLS {
+        if b.has(n) {
+            writes = true
+        }
+    }
+    if writes {
+        out.push(" What edit_note, append_note, update_finding, merge_findings and ask_human change is applied when your pass ends, after the checks your brain block goes through; a change already made with them needs no repeating in the block.")
+    }
     if b.has("websearch") || b.has("webfetch") {
         out.push(" What you send to the web leaves the engagement: never a target, an address, a domain, an account or the client's name, only products, versions, CVE ids and techniques.")
     }
@@ -179,10 +269,80 @@ pub struct WebState {
     cooldown: Vec<(str, u64)> = []
 }
 
+/// What a pass tells the main loop while it runs.
+pub enum Event {
+    /// A tool call, one line for the thought's trace.
+    Step(str)
+    /// A change to apply when the pass ends (JSON, see `stage_*`).
+    Stage(str)
+    /// A lookup's answer, for the lookups list and the findings.
+    Intel(paraclet.intel.Intel)
+}
+
+/// What one pass has staged so far: the notes as they will be (so a
+/// `read_note` after an `edit_note` sees the edit), the questions asked,
+/// the lookups made.
+pub struct Staging {
+    notes: Vec<(str, str)> = []
+    asked: Vec<str> = []
+    lookups: u64 = 0
+}
+
+/// Most lookups one pass makes.
+pub const MAX_PASS_LOOKUPS: u64 = 4
+
+/// The note `id` as it will be once the pass ends: staged, or on disk.
+pub fn Staging.body(st: Staging, b: Toolbox, id: str) -> Option<str> needs { std.sys.Fs } {
+    let i = st.notes.len()
+    while i > 0 {
+        i -= 1
+        if st.notes[i].0 == id {
+            return .Some(st.notes[i].1.clone())
+        }
+    }
+    if b.save.is_empty() {
+        return .None
+    }
+    let text: Option<str> = try std.sys.Fs.read_text("${b.save}/brain/$id.md")
+    match text {
+        .Some(t) => .Some(paraclet.brain.parse_note(id, t).body),
+        .None => .None,
+    }
+}
+
+/// The text a dropped result is replaced with, once the pass is past
+/// `[tools] context_chars`.
+pub const DROPPED: str = "(This result was dropped to save room: call the tool again if you still need it.)"
+
+/// Keeps the tool results under `budget` characters: the oldest ones,
+/// before `keep_from`, are replaced with `DROPPED`.
+pub fn trim_results(mut msgs: Vec<paraclet.llm.Msg>, keep_from: u64, budget: u64) {
+    let total: u64 = 0
+    for m in msgs {
+        if !m.tool_call_id.is_empty() {
+            total += m.content.len()
+        }
+    }
+    let i: u64 = 0
+    while total > budget && i < keep_from && i < msgs.len() {
+        if !msgs[i].tool_call_id.is_empty() && msgs[i].content != DROPPED {
+            total -= msgs[i].content.len()
+            total += DROPPED.len()
+            msgs[i].content = DROPPED
+        }
+        i += 1
+    }
+}
+
 /// One pass with tools: the model calls tools until it answers, at most
-/// `max_steps` rounds. `on_step` gets a line for each call ("websearch:
-/// vsftpd 2.3.4"), which ends up in the thought's trace.
-pub fn run(call: paraclet.llm.Call, b: Toolbox, mut web: WebState, max_retries: u64, retry_initial_ms: u64, on_step: str -> (), should_stop: () -> bool) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { paraclet.llm.LlmError } {
+/// `max_steps` rounds. `on_event` gets a line for each call ("websearch:
+/// vsftpd 2.3.4"), each staged change and each lookup's answer.
+pub fn run(call: paraclet.llm.Call, b: Toolbox, mut web: WebState, max_retries: u64, retry_initial_ms: u64, on_event: Event -> (), stop: std.sync.Atomic<bool>) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { paraclet.llm.LlmError } {
+    let st = Staging {}
+    run_staged(call, b, mut web, mut st, max_retries, retry_initial_ms, on_event, stop)?
+}
+
+priv fn run_staged(call: paraclet.llm.Call, b: Toolbox, mut web: WebState, mut st: Staging, max_retries: u64, retry_initial_ms: u64, on_event: Event -> (), stop: std.sync.Atomic<bool>) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { paraclet.llm.LlmError } {
     let red = paraclet.redact.Redactor.new(b.redact, b.redact_on) catch {
         paraclet.redact.BadPattern { name, .. } => fail paraclet.llm.LlmError { msg: "redaction pattern $name refused" },
     }
@@ -192,7 +352,6 @@ pub fn run(call: paraclet.llm.Call, b: Toolbox, mut web: WebState, max_retries: 
     let max = if b.depth == 0 { b.cfg.max_steps } else { b.cfg.subagent_max_steps }
     let msgs = call.messages.clone()
     let steps: u64 = 0
-    let spent: u64 = 0
     let tools_on = !specs.is_empty() && max > 0
     loop {
         let c = call.clone()
@@ -204,14 +363,14 @@ pub fn run(call: paraclet.llm.Call, b: Toolbox, mut web: WebState, max_retries: 
                 c.tool_choice = "none"
             }
         }
-        let r = try paraclet.llm.chat_reply(c, max_retries, retry_initial_ms, { _ => {} }, should_stop)
+        let r = try paraclet.llm.chat_reply(c, max_retries, retry_initial_ms, { _ => {} }, { => stop.load(std.sync.Ordering.Relaxed) })
         let reply = match r {
             .Ok(x) => x,
             .Err(e) => {
                 // A model or a server without function calling: once, the
                 // same pass without tools.
                 if tools_on && steps == 0 && (e.status == 400 || e.status == 404 || e.status == 422) {
-                    on_step("the model refused the tools (HTTP ${e.status}): answering without them")
+                    on_event(Event.Step("the model refused the tools (HTTP ${e.status}): answering without them"))
                     tools_on = false
                     continue
                 }
@@ -225,81 +384,118 @@ pub fn run(call: paraclet.llm.Call, b: Toolbox, mut web: WebState, max_retries: 
             fail paraclet.llm.LlmError { msg: "the model kept calling tools after its last round" }
         }
         msgs.push(paraclet.llm.Msg.echo(reply.raw))
+        let round = msgs.len()
         for tc in reply.calls {
             let out = if steps >= max {
                 "Refused: no tool calls left. Answer now, in the format asked."
             } else {
-                dispatch(tc, b, mut red, mut web, call, max_retries, retry_initial_ms, on_step, should_stop)
+                dispatch(tc, b, mut red, mut web, mut st, call, max_retries, retry_initial_ms, on_event, stop)
             }
-            // A long pass gets shorter results: the context has its limits.
-            let room = if spent > b.cfg.max_result_chars * 6 { std.num.min(b.cfg.max_result_chars, 1500) } else { b.cfg.max_result_chars }
-            let clipped = paraclet.util.clip(red.mask_known(out), std.num.max(room, 200))
-            spent += clipped.len()
-            msgs.push(paraclet.llm.Msg.tool(tc.id, clipped))
+            msgs.push(paraclet.llm.Msg.tool(tc.id, paraclet.util.clip(red.mask_known(out), std.num.max(b.cfg.max_result_chars, 200))))
         }
+        // The results of this round stay; older ones go first.
+        trim_results(mut msgs, round, std.num.max(b.cfg.context_chars, 2000))
         steps += 1
-        if should_stop() {
+        if stop.load(std.sync.Ordering.Relaxed) {
             fail paraclet.llm.LlmError { msg: "call interrupted" }
         }
     }
 }
 
+/// Reads `F3`, `[[F3]]` or `3`; 0 when it is none of them.
+pub fn finding_id(raw: str) -> u64 {
+    let t = raw.trim().replace("[[", "").replace("]]", "")
+    let digits = if t.starts_with("F") || t.starts_with("f") { paraclet.util.from(t, 1) } else { t }
+    std.num.parse_u64(digits.trim()) ?? 0
+}
+
 /// Runs one tool call and returns its text (an error is text too: the model
 /// reads it and does something else).
-priv fn dispatch(tc: paraclet.llm.ToolCall, b: Toolbox, mut red: paraclet.redact.Redactor, mut web: WebState, call: paraclet.llm.Call, max_retries: u64, retry_initial_ms: u64, on_step: str -> (), should_stop: () -> bool) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+priv fn dispatch(tc: paraclet.llm.ToolCall, b: Toolbox, mut red: paraclet.redact.Redactor, mut web: WebState, mut st: Staging, call: paraclet.llm.Call, max_retries: u64, retry_initial_ms: u64, on_event: Event -> (), stop: std.sync.Atomic<bool>) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let name = tc.name.clone()
     if !b.has(name) {
-        on_step("$name: unknown tool")
+        on_event(Event.Step("$name: unknown tool"))
         return "Error: there is no tool named $name. Available: ${std.text.join(b.names(), ", ")}."
     }
     let args = std.json.Value.parse(tc.arguments) catch {
         std.json.Bad { .. } => {
-            on_step("$name: unreadable arguments")
+            on_event(Event.Step("$name: unreadable arguments"))
             return "Error: the arguments are not a valid JSON object."
         },
     }
     if name == "session_search" {
         let q = arg_str(args, "query")
-        on_step("session_search: ${paraclet.util.clip(q, 120)}")
+        on_event(Event.Step("session_search: ${paraclet.util.clip(q, 120)}"))
         return session_search(b, q, arg_str(args, "kind"), arg_u64(args, "limit", 20))
     }
     if name == "read_note" {
         let p = arg_str(args, "path")
-        on_step("read_note: ${if p.is_empty() { "(list)" } else { paraclet.util.clip(p, 120) }}")
-        return read_note(b, p)
+        on_event(Event.Step("read_note: ${if p.is_empty() { "(list)" } else { paraclet.util.clip(p, 120) }}"))
+        return read_note(b, st, p)
     }
     if name == "read_finding" {
         let id = arg_str(args, "id")
-        on_step("read_finding: ${if id.is_empty() { "(list)" } else { paraclet.util.clip(id, 40) }}")
+        on_event(Event.Step("read_finding: ${if id.is_empty() { "(list)" } else { paraclet.util.clip(id, 40) }}"))
         return read_finding(b, id)
+    }
+    if name == "backlinks" {
+        let t = arg_str(args, "target")
+        on_event(Event.Step("backlinks: ${paraclet.util.clip(t, 120)}"))
+        return backlinks(b, st, t)
+    }
+    if name == "edit_note" || name == "append_note" {
+        let p = arg_str(args, "path")
+        let (out, staged) = if name == "edit_note" { edit_note(b, mut st, p, arg_str(args, "old_text"), arg_str(args, "new_text")) } else { append_note(b, mut st, paraclet.brain.NoteEdit { path: p.clone(), body: arg_str(args, "text"), title: arg_str(args, "title"), kind: arg_str(args, "kind") }) }
+        on_event(Event.Step("$name: ${paraclet.util.clip(p, 120)}${if staged.is_empty() { " (refused)" } else { "" }}"))
+        if !staged.is_empty() {
+            on_event(Event.Stage(staged))
+        }
+        return out
+    }
+    if name == "update_finding" || name == "merge_findings" || name == "ask_human" {
+        let (out, staged, line) = if name == "update_finding" {
+            stage_update(b, args)
+        } else if name == "merge_findings" {
+            stage_merge(b, args)
+        } else {
+            stage_question(b, mut st, args)
+        }
+        on_event(Event.Step("$name: $line${if staged.is_empty() { " (refused)" } else { "" }}"))
+        if !staged.is_empty() {
+            on_event(Event.Stage(staged))
+        }
+        return out
+    }
+    if name == "cve_lookup" {
+        return cve_lookup(b, mut st, args, on_event, stop)
     }
     if name == "skill" {
         let n = arg_str(args, "name")
-        on_step("skill: ${paraclet.util.clip(n, 80)}")
+        on_event(Event.Step("skill: ${paraclet.util.clip(n, 80)}"))
         return read_skill(b, n)
     }
     if name == "read" {
         let p = arg_str(args, "path")
-        on_step("read: ${paraclet.util.clip(p, 160)}")
+        on_event(Event.Step("read: ${paraclet.util.clip(p, 160)}"))
         return red.redact(read_file(b, p, arg_u64(args, "offset", 1), arg_u64(args, "limit", 2000)))
     }
     if name == "glob" {
         let p = arg_str(args, "pattern")
-        on_step("glob: ${paraclet.util.clip(p, 120)}")
+        on_event(Event.Step("glob: ${paraclet.util.clip(p, 120)}"))
         return red.redact(glob_files(b, p, arg_str(args, "path")))
     }
     if name == "grep" {
         let p = arg_str(args, "pattern")
-        on_step("grep: ${paraclet.util.clip(p, 120)}")
+        on_event(Event.Step("grep: ${paraclet.util.clip(p, 120)}"))
         return red.redact(grep_files(b, p, arg_str(args, "path"), arg_str(args, "include")))
     }
     if name == "websearch" {
         let q = arg_str(args, "query")
         if guard_query(q, b.blocked) is .Some(why) {
-            on_step("websearch refused: $why")
+            on_event(Event.Step("websearch refused: $why"))
             return "Refused, nothing was sent: $why. Search for the product, its version, a CVE id or a technique instead."
         }
-        on_step("websearch: ${paraclet.util.clip(q, 160)}")
+        on_event(Event.Step("websearch: ${paraclet.util.clip(q, 160)}"))
         let objective = arg_str(args, "objective")
         let objective_ok = guard_query(objective, b.blocked) is .None
         return red.redact(web_search(b, mut web, q, if objective_ok { objective } else { "" }))
@@ -307,10 +503,10 @@ priv fn dispatch(tc: paraclet.llm.ToolCall, b: Toolbox, mut red: paraclet.redact
     if name == "webfetch" {
         let u = arg_str(args, "url")
         if guard_url(u, b.blocked) is .Some(why) {
-            on_step("webfetch refused: $why")
+            on_event(Event.Step("webfetch refused: $why"))
             return "Refused, nothing was fetched: $why."
         }
-        on_step("webfetch: ${paraclet.util.clip(u, 200)}")
+        on_event(Event.Step("webfetch: ${paraclet.util.clip(u, 200)}"))
         return red.redact(web_fetch(b, u, arg_str(args, "format")))
     }
     // subagent
@@ -318,12 +514,17 @@ priv fn dispatch(tc: paraclet.llm.ToolCall, b: Toolbox, mut red: paraclet.redact
     if task.trim().is_empty() {
         return "Error: the task is empty."
     }
-    on_step("subagent: ${paraclet.util.clip(task, 160)}")
+    on_event(Event.Step("subagent: ${paraclet.util.clip(task, 160)}"))
     let sub = b.clone()
     sub.depth = b.depth + 1
     let sc = call.clone()
     sc.messages = [paraclet.llm.Msg.system("${SUBAGENT_SYSTEM_PROMPT}${sub.prompt_section()}"), paraclet.llm.Msg.user(task)]
-    let r = try run(sc, sub, mut web, max_retries, retry_initial_ms, { s => on_step("  $s") }, should_stop)
+    let r = try run_staged(sc, sub, mut web, mut st, max_retries, retry_initial_ms, { e =>
+        match e {
+            .Step(s) => on_event(Event.Step("  $s")),
+            _ => on_event(e),
+        }
+    }, stop)
     match r {
         .Ok(text) => if text.trim().is_empty() { "The subagent found nothing to say." } else { text },
         .Err(e) => "Error: the subagent failed: ${e.msg}",

@@ -132,3 +132,21 @@ pub fn warning_line(advice: str) -> str {
     }
     ""
 }
+
+/// A question the background work asked the human (`ask_human`), and the
+/// answer once given in the web UI. Kept in engagement.json.
+pub struct Question {
+    id: u64
+    /// The thought that asked it.
+    thought: u64 = 0
+    run: u64 = 0
+    at_ms: i64
+    text: str
+    /// Why it matters, in a line.
+    why: str = ""
+    answer: str = ""
+    answered_ms: i64 = 0
+}
+
+/// Most questions waiting for an answer at once.
+pub const MAX_OPEN_QUESTIONS: u64 = 3

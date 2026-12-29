@@ -3,7 +3,8 @@
 /// It only reads, except for three POSTs that never reach tmux:
 /// `/api/analyze` asks for an analysis of the focused pane, like a trigger;
 /// `/api/findings/<id>/verdict` and `/api/findings/<id>/notes` record the
-/// pentester's verdict and notes on a finding.
+/// pentester's verdict and notes on a finding; `/api/questions/<id>/answer`
+/// answers a question the background work asked.
 /// Protections for a local service:
 /// - the `Host` header must name this machine (against DNS rebinding);
 /// - the POST needs the `X-Paraclet` header, which a third party page cannot
@@ -39,6 +40,8 @@ pub enum WebAction {
     Severity { id: u64, severity: str }
     /// "Think now": an introspection as soon as the model is free.
     Think
+    /// Answers a question the background work asked (ask_human).
+    Answer { id: u64, text: str }
 }
 
 pub struct Request {
@@ -228,6 +231,29 @@ priv fn finding_route(r: Request) -> (Response, WebAction) {
     (Response.json(202, "Accepted", "{\"ok\":true}"), .Note { id, text })
 }
 
+/// `POST /api/questions/<id>/answer`, JSON body `{"text": "..."}`.
+priv fn question_route(r: Request) -> (Response, WebAction) {
+    if r.method != "POST" {
+        return (Response.text(405, "Method Not Allowed", "POST expected\n"), .Nothing)
+    }
+    if (r.header("x-paraclet") ?? "").is_empty() {
+        return (Response.text(403, "Forbidden", "missing X-Paraclet header\n"), .Nothing)
+    }
+    let parts = paraclet.util.from(r.path, "/api/questions/".len()).split("/")
+    let id = if parts.len() == 2 && parts[1] == "answer" { std.num.parse_u64(parts[0]) ?? 0 } else { 0 }
+    if id == 0 {
+        return (Response.text(404, "Not Found", "not found\n"), .Nothing)
+    }
+    let v = std.json.Value.parse(r.body.trim()) catch {
+        std.json.Bad { .. } => return (Response.text(400, "Bad Request", "JSON body expected\n"), .Nothing),
+    }
+    let text = (json_text(v, "text") ?? "").trim()
+    if text.is_empty() || text.char_count() > MAX_NOTE {
+        return (Response.text(400, "Bad Request", "answer: 1 to $MAX_NOTE characters\n"), .Nothing)
+    }
+    (Response.json(202, "Accepted", "{\"ok\":true}"), .Answer { id, text })
+}
+
 /// Response to a request (the brain's notes are served apart), and what it
 /// asks the main loop to do.
 pub fn route_full(r: Request, bind: str, port: u64, rev: u64, json: str, brain_rev: u64, brain_json: str) -> (Response, WebAction) {
@@ -246,6 +272,9 @@ pub fn route_full(r: Request, bind: str, port: u64, rev: u64, json: str, brain_r
     }
     if r.path.starts_with("/api/findings/") {
         return finding_route(r)
+    }
+    if r.path.starts_with("/api/questions/") {
+        return question_route(r)
     }
     if r.path == "/api/think" {
         if r.method != "POST" {

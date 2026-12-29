@@ -76,6 +76,8 @@ pub struct App {
     /// Full-screen views (vim, less...), and the next capture (see screens.blood).
     views: Vec<ScreenView> = []
     screen_next_ms: i64 = 0
+    /// Questions the background work asked the human (ask_human).
+    questions: Vec<Question> = []
 }
 
 /// Monotonic clock in milliseconds.
@@ -772,6 +774,8 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
     }
     match o {
         .Step { .. } => {},
+        .Stage { .. } => {},
+        .Intel { .. } => {},
         .Delta { id, text } => {
             if a.analysis_index(id) is .Some(i) {
                 a.analyses[i].text.push(text)
@@ -988,6 +992,7 @@ pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys
             a.think_asked = true
             a.push_log("Introspection asked: Paraclet thinks it over as soon as the model is free.", false)
         },
+        .Answer { id, text } => a.answer_question(id, text, now),
         _ => {},
     }
     a.dirty = true

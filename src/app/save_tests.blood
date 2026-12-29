@@ -100,3 +100,14 @@ test "only fresh advice with something to say gets a detailed version" {
     started.detail_status = "writing"
     assert !needs_detail(started, 1_000_500)
 }
+
+test "questions and the AI's changes survive the round trip" {
+    let e = sample_engagement()
+    e.findings.findings[0].ai_note = "Updated by the AI (severity medium to high): anonymous login works"
+    e.questions.push(Question { id: 1, thought: 7, run: 2, at_ms: 5000, text: "Is 10.10.12.7 in scope?", why: "it answers on 445", answer: "no, leave it", answered_ms: 6000 })
+    e.questions.push(Question { id: 2, at_ms: 7000, text: "May I \"spray\" passwords?" })
+    let back = parse_engagement(encode_engagement(e))?
+    assert back.findings.findings[0].ai_note.contains("anonymous login works")
+    assert back.questions.len() == 2 && back.questions[0].answer == "no, leave it" && back.questions[0].thought == 7 && back.questions[0].answered_ms == 6000
+    assert back.questions[1].text == "May I \"spray\" passwords?" && back.questions[1].answered_ms == 0
+}

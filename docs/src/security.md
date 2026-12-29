@@ -127,7 +127,11 @@ through curl's standard input. `--no-intel` keeps every lookup on your side.
 ## The tools of the brain
 
 Learning and introspection may call tools ([Brain](brain.md#tools)). They
-are read-only and never touch a target or tmux. The file tools only read
+never touch a target or tmux. The ones that change something (a note, a
+finding, a question to you) only stage it: Paraclet applies it after the
+pass, with the checks of the brain block, and never on a finding you ruled
+on or took back from the AI. `cve_lookup` sends a product, its vendor and a
+version, like every lookup. The file tools only read
 the engagement folder and the folders of `[tools] roots`, refuse `..`, and
 never follow a symbolic link; what they read is redacted like the terminals.
 

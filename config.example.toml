@@ -151,6 +151,15 @@ session_search = true         # every run's journal: commands and output, analys
 read_note = true              # a note of the vault
 read_finding = true           # a finding in full, with your verdicts and notes
 skill = true                  # a skill's guide, loaded when needed
+backlinks = true              # what links to a note or a finding
+# Changes, staged and applied when the pass ends, with the brain block's checks
+edit_note = true              # change a note in place
+append_note = true            # add to a note (leads.md, the small open leads)
+update_finding = true         # introspection: severity, evidence, next step, with a reason you read
+merge_findings = true         # introspection: close a duplicate into another finding
+ask_human = true              # a question for you in the web UI; the answer goes to the next passes
+cve_lookup = true             # a version's CVEs, waited for ([intel] must be on)
+context_chars = 40000         # tool results kept in one pass; the oldest go first
 # Files, inside the engagement folder and these folders only (no .., no symlink)
 read = true
 glob = true

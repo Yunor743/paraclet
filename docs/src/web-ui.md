@@ -114,6 +114,7 @@ leaves it alone.
 | `POST /api/findings/ID/verdict` | Body `{"verdict": "true_positive" \| "false_positive" \| "", "comment": "..."}`. |
 | `POST /api/findings/ID/notes` | Body `{"text": "markdown"}`. |
 | `POST /api/findings/ID/severity` | Body `{"severity": "hypothesis" \| "info" \| ... \| "critical"}`. |
+| `POST /api/questions/ID/answer` | Body `{"text": "..."}`: answers a question the AI asked. |
 
 Every `POST` requires an `X-Paraclet` header.
 

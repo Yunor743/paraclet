@@ -172,3 +172,11 @@ answer with `tool_choice: "none"`). The worker has no access to the main
 loop's state, so each job carries its toolbox: the config, the findings,
 the skills, the words never to send out and the secrets already masked.
 Each call comes back to the main loop as one line, kept with the thought.
+
+The tools that change something (a note, a finding, a question to you) do
+not write from the worker: each one sends its change back as a staged line,
+and when the pass is done the main loop applies them in order, then the
+brain block, with the same checks. A pass that fails applies none of them.
+Past `[tools] context_chars` characters of results, the oldest ones are
+replaced with a short line, so a long pass keeps fitting in the model's
+context.

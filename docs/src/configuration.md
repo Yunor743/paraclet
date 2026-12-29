@@ -212,6 +212,13 @@ Tools the learning and the introspection may call, see
 | `read_note` | `true` | Read a note of the vault. |
 | `read_finding` | `true` | Read a finding in full, with your verdicts and notes. |
 | `skill` | `true` | Load a skill's guide when it is needed (the prompt then only lists the skills). |
+| `backlinks` | `true` | What links to a note or a finding. |
+| `edit_note`, `append_note` | `true` | Change a note in place, add to one (or create it). Applied when the pass ends. |
+| `update_finding` | `true` | Introspection: change a finding's severity, evidence or next step, with a reason shown on the finding. |
+| `merge_findings` | `true` | Introspection: close a duplicate (still awaiting your review) into another finding. |
+| `ask_human` | `true` | Ask you a question in the web UI; your answer goes to the next passes. At most three wait at once. |
+| `cve_lookup` | `true` | Look up a version's CVEs and wait for the answer (`[intel]` must be on). |
+| `context_chars` | `40000` | Characters of tool results kept in one pass; past it, the oldest results are dropped. |
 | `read`, `glob`, `grep` | `true` | Read, find and search files in the engagement folder and `roots`. |
 | `roots` | `[]` | More folders the file tools may read: your loot, your scans. |
 | `subagent` | `true` | Hand a side question to a subagent with the same tools. |

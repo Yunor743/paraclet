@@ -1,0 +1,155 @@
+/// What the tools of a learning or an introspection staged (see
+/// src/tools/writes.blood), applied once the pass is done, in the order
+/// the model called them, with the same checks as the brain block: notes
+/// through `write_note` (inside the vault, redacted), findings through
+/// `Store.ai_update` and `Store.ai_merge` (never one the human took back),
+/// questions within `MAX_OPEN_QUESTIONS`. A failed pass applies nothing.
+namespace paraclet.app
+
+pub fn ids_json(ids: Vec<u64>) -> str {
+    let out: Vec<str> = []
+    for i in ids {
+        out.push("$i")
+    }
+    std.text.join(out, ",")
+}
+
+priv fn staged_text(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn staged_u64(v: std.json.Value, key: str) -> u64 {
+    match v.get_view(key) {
+        .Some(x) => x.as_u64() ?? 0,
+        .None => 0,
+    }
+}
+
+/// Applies the staged changes of `t`, then forgets them.
+pub fn App.apply_staged(mut a: App, mut t: Thought, now_ms: i64) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    for line in t.staged.clone() {
+        let v = std.json.Value.parse(line) catch {
+            std.json.Bad { .. } => continue,
+        }
+        let op = staged_text(v, "op")
+        if op == "note" {
+            let e = paraclet.brain.NoteEdit { path: staged_text(v, "path"), title: staged_text(v, "title"), kind: staged_text(v, "kind"), body: staged_text(v, "body") }
+            if a.write_note(e, now_ms) is .Some(nid) {
+                if !t.notes.contains(nid) {
+                    t.notes.push(nid)
+                }
+            }
+        } else if op == "update" && t.kind == "introspect" {
+            let id = staged_u64(v, "finding")
+            let u = paraclet.findings.AiUpdate {
+                finding: id,
+                severity: staged_text(v, "severity"),
+                evidence: a.redactor.mask_known(a.redactor.redact(staged_text(v, "evidence"))),
+                action: a.redactor.mask_known(staged_text(v, "action")),
+                reason: a.redactor.mask_known(a.redactor.redact(staged_text(v, "reason"))),
+            }
+            let why = a.findings.ai_update(u, now_ms)
+            if why.is_empty() {
+                t.updated.push(id)
+                emit(a.printer.note("F$id updated by the AI: ${paraclet.util.clip(u.reason, 160)}"))
+            } else {
+                t.tools.push("update_finding F$id not applied: $why")
+            }
+        } else if op == "merge" && t.kind == "introspect" {
+            let keep = staged_u64(v, "keep")
+            let drop = staged_u64(v, "drop")
+            let reason = a.redactor.mask_known(a.redactor.redact(staged_text(v, "reason")))
+            let why = a.findings.ai_merge(keep, drop, reason, now_ms)
+            if why.is_empty() {
+                t.merged.push(drop)
+                emit(a.printer.note("F$drop merged into F$keep by the AI (${paraclet.findings.AI_AUTOCLOSED}): ${paraclet.util.clip(reason, 160)}"))
+            } else {
+                t.tools.push("merge_findings F$drop into F$keep not applied: $why")
+            }
+        } else if op == "ask" {
+            if a.ask_question(staged_text(v, "question"), staged_text(v, "why"), t.id, now_ms) is .Some(qid) {
+                t.asked.push(qid)
+            }
+        }
+    }
+    t.staged = []
+}
+
+/// The questions still waiting for an answer.
+pub fn App.open_questions(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for q in a.questions {
+        if q.answered_ms == 0 {
+            out.push(q.text.clone())
+        }
+    }
+    out
+}
+
+/// A question for the human, shown in the web UI and on the standard
+/// output. Returns its id, `.None` when too many wait already or the same
+/// one does.
+pub fn App.ask_question(mut a: App, text: str, why: str, thought: u64, now_ms: i64) -> Option<u64> needs { std.sys.Stdio, std.sys.Clock } {
+    let q = a.redactor.mask_known(a.redactor.redact(text.trim()))
+    if q.is_empty() {
+        return .None
+    }
+    if a.open_questions().len() >= MAX_OPEN_QUESTIONS {
+        return .None
+    }
+    for old in a.questions {
+        if old.text.lower() == q.lower() {
+            return .None
+        }
+    }
+    let id: u64 = 1
+    for old in a.questions {
+        if old.id >= id {
+            id = old.id + 1
+        }
+    }
+    a.questions.push(Question { id, thought, run: a.run.id, at_ms: now_ms, text: q.clone(), why: a.redactor.mask_known(a.redactor.redact(why.trim())) })
+    emit(a.printer.note("Paraclet asks (answer in the web UI, Introspection tab): $q"))
+    a.push_log("Question for you: $q", false)
+    a.dirty = true
+    .Some(id)
+}
+
+/// The human answered a question in the web UI.
+pub fn App.answer_question(mut a: App, id: u64, text: str, now_ms: i64) needs { std.sys.Clock } {
+    let answer = a.redactor.mask_known(a.redactor.redact(text.trim()))
+    let asked = ""
+    for q in mut a.questions {
+        if q.id == id && q.answered_ms == 0 {
+            q.answer = answer.clone()
+            q.answered_ms = now_ms
+            asked = q.text.clone()
+        }
+    }
+    if !asked.is_empty() {
+        a.push_log("You answered: ${paraclet.util.clip(asked, 100)}", false)
+        a.dirty = true
+    }
+}
+
+/// The questions for the model: the answered ones (newest last), then the
+/// ones still waiting, so it never asks them again.
+pub fn App.questions_text(a: App) -> str {
+    if a.questions.is_empty() {
+        return "(none)\n"
+    }
+    let out = ""
+    let first = if a.questions.len() > 20 { a.questions.len() - 20 } else { 0 }
+    for i in first..a.questions.len() {
+        let q = a.questions[i].clone()
+        if q.answered_ms > 0 {
+            out.push("- Q${q.id} ${q.text}\n  the human: ${paraclet.util.clip(q.answer, 1200).replace("\n", "\n    ")}\n")
+        } else {
+            out.push("- Q${q.id} ${q.text} (waiting for the answer: do not ask again)\n")
+        }
+    }
+    out
+}

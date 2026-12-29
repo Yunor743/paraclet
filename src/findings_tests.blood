@@ -124,3 +124,42 @@ test "lookups are read from the data block" {
     let rep = parse_report("CONTEXT: x\n```paraclet\n{\"findings\": [], \"lookups\": [{\"product\": \"openssh\", \"vendor\": \"openbsd\", \"version\": \"8.2p1\"}]}\n```")
     assert rep.lookups.len() == 1 && rep.lookups[0].vendor == "openbsd"
 }
+
+priv fn store3() -> Store {
+    let s = Store {}
+    let _ = s.upsert(Reported { title: "vsftpd 3.0.3 exposed", severity: Severity.Medium, target: "10.10.11.42:21", evidence: "21/tcp open ftp vsftpd 3.0.3", action: "" }, "%1", 1, 10)
+    let _ = s.upsert(Reported { title: "FTP open on 21", severity: Severity.Low, target: "10.10.11.42:21", evidence: "21/tcp open", action: "" }, "%1", 2, 20)
+    let _ = s.upsert(Reported { title: "SSH open", severity: Severity.Info, target: "10.10.11.42:22", evidence: "22/tcp open", action: "" }, "%1", 3, 30)
+    s
+}
+
+test "the AI updates a finding, never past the human" {
+    let s = store3()
+    assert s.ai_update(AiUpdate { finding: 1, severity: "high", reason: "anonymous login works" }, 99) == ""
+    assert s.get(1) is .Some(f) && f.severity == Severity.High && f.ai_note.contains("severity medium to high") && f.ai_note.contains("anonymous login works")
+    assert s.ai_update(AiUpdate { finding: 1, reason: "" }, 99) != ""
+    assert s.ai_update(AiUpdate { finding: 1, severity: "high", reason: "same" }, 99).contains("nothing to change")
+    assert s.ai_update(AiUpdate { finding: 9, severity: "low", reason: "x" }, 99).contains("no finding F9")
+    s.findings[0].severity_locked = true
+    assert s.ai_update(AiUpdate { finding: 1, severity: "critical", reason: "x" }, 99).contains("human set the severity")
+    s.findings[1].ai_tag = AI_MISCLASSIFIED
+    assert s.ai_update(AiUpdate { finding: 2, evidence: "x", reason: "x" }, 99).contains("took F2 back")
+    s.findings[2].verdict = FALSE_POSITIVE
+    assert s.ai_update(AiUpdate { finding: 3, evidence: "x", reason: "x" }, 99).contains("false positive")
+}
+
+test "a duplicate merged into another is closed, and its traces kept" {
+    let s = store3()
+    s.findings[1].notes.push(Note { at_ms: 5, text: "seen by hand" })
+    assert s.ai_merge(1, 2, "the same FTP service", 99) == ""
+    // Its evidence is already in the kept one's: not added twice.
+    assert s.get(1) is .Some(keep) && keep.seen == 2 && keep.notes.len() == 1 && !keep.evidence.contains("\n") && keep.ai_note.contains("F2 merged")
+    assert s.get(2) is .Some(gone) && gone.verdict == FALSE_POSITIVE && gone.ai_tag == AI_AUTOCLOSED && gone.verdict_comment.contains("Duplicate of F1")
+    // A duplicate never comes back: it is a false positive now.
+    assert s.dismissed(Reported { title: "FTP open on 21", severity: Severity.Low, target: "10.10.11.42:21", evidence: "", action: "" })
+    assert s.ai_merge(1, 1, "x", 99) != ""
+    assert s.ai_merge(1, 2, "again", 99).contains("already ruled")
+    s.findings[2].verdict = TRUE_POSITIVE
+    assert s.ai_merge(1, 3, "x", 99).contains("already ruled")
+    assert s.ai_merge(1, 3, "", 99).contains("reason")
+}

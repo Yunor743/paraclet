@@ -310,7 +310,19 @@ grep -q 'introspect: search results read' "$work/mock.log" || fail "the web sear
 grep -q 'introspect: target calls refused' "$work/mock.log" || fail "a web call aimed at the target was not refused"
 grep -q 'search: /search?q=vsftpd%203.0.3%20exploit' "$work/mock.log" || fail "the web search did not reach the provider"
 grep 'search:' "$work/mock.log" | grep -q '10.10.11.42' && fail "a target reached the search provider"
-grep -q '"tools":\["session_search: vsftpd","read_finding: F1","websearch: vsftpd 3.0.3 exploit","websearch refused: it holds an IP address","webfetch refused: it points at an IP address"\]' "$save/runs/001/events.jsonl" || fail "the thought lost its tool calls"
+grep -q '"tools":\["session_search: vsftpd","read_finding: F1","websearch: vsftpd 3.0.3 exploit","websearch refused: it holds an IP address","webfetch refused: it points at an IP address","edit_note: hosts/10.10.11.42","append_note: leads","backlinks: F1","update_finding: F3","merge_findings: F4 into F3","ask_human: Is 10.10.12.7 in scope?","cve_lookup: vsftpd_project:vsftpd 3.0.3' "$save/runs/001/events.jsonl" || fail "the thought lost its tool calls"
+# What the tools staged was applied once the pass was over: the vault, the
+# findings (with the reason the human reads), a question for the human.
+grep -q 'introspect: note edited, backlinks read' "$work/mock.log" || fail "edit_note or backlinks gave the model nothing"
+grep -q 'introspect: lookup answered' "$work/mock.log" || fail "cve_lookup gave the model nothing"
+grep -q '"kind":"introspect".*"notes":\["hosts/10.10.11.42","leads"' "$save/runs/001/events.jsonl" || fail "the notes the tools staged were not written"
+grep -q 'SMB signing on 10.10.11.42' "$brain/leads.md" || fail "append_note did not create leads.md"
+[[ "$(stat -c %a "$brain/leads.md")" == 600 ]] || fail "leads.md is readable by others"
+grep -q '"id":3,[^}]*"evidence":"vsftpd 3.0.3 matches CVE-2099-0001 exactly[^}]*"ai_note":"F4 merged into it by the AI: one FTP service"' "$save/engagement.json" || fail "the AI's update or merge did not reach F3"
+grep -q '"id":4,[^}]*"verdict":"false_positive","verdict_comment":"Duplicate of F3, merged by the AI: one FTP service"[^}]*"ai_tag":"autoclose by AI"' "$save/engagement.json" || fail "the duplicate F4 was not closed"
+grep -q '"updated":\[3\],"merged":\[4\],"asked":\[1\]' "$save/runs/001/events.jsonl" || fail "the thought does not list what its tools changed"
+grep -q '"questions":\[{"id":1,[^}]*"text":"Is 10.10.12.7 in scope?","why":"it shows up in the scans","answer":""' "$save/engagement.json" || fail "the question was not kept"
+grep -q 'Paraclet asks (answer in the web UI, Introspection tab): Is 10.10.12.7 in scope?' "$work/out7.txt" || fail "the question was not printed"
 grep -q '"title":"FTP banner leaks the hostname lantern-ftp"' "$save/engagement.json" || fail "the finding the learning caught was not recorded"
 grep -q '+ \[low\] FTP banner leaks the hostname lantern-ftp' "$work/out7.txt" || fail "the finding the learning caught was not printed"
 # The introspection closed F2 with its proof; F1, ruled by the human, stays.
@@ -334,17 +346,29 @@ for _ in $(seq 30); do
 done
 grep -q '"id":"hosts/10.10.11.42"' "$work/brain.json" || fail "the vault is missing from /api/brain"
 grep -q '"text":"F1","kind":"finding","id":"1"' "$work/brain.json" || fail "links are not resolved in /api/brain"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Paraclet: answer' -d '{"text":"no, leave it alone"}' "http://127.0.0.1:$web_port/api/questions/1/answer")" == 202 ]] || fail "answering the question refused"
+for _ in $(seq 50); do
+  grep -q '"answer":"no, leave it alone"' "$save/engagement.json" && break
+  sleep 0.1
+done
+grep -q '"answer":"no, leave it alone"' "$save/engagement.json" || fail "the answer was not kept"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Paraclet: think' "http://127.0.0.1:$web_port/api/think")" == 202 ]] || fail "think now refused"
 for _ in $(seq 100); do
   [[ "$(grep -c '"kind":"introspect"' "$save/runs/001/events.jsonl")" -ge 2 ]] && break
   sleep 0.1
 done
 [[ "$(grep -c '"kind":"introspect"' "$save/runs/001/events.jsonl")" -ge 2 ]] || fail "think now did not lead to an introspection"
+for _ in $(seq 150); do
+  grep -q 'introspect: answer read' "$work/mock.log" && break
+  sleep 0.1
+done
+grep -q 'introspect: answer read' "$work/mock.log" || fail "the next introspection did not get the human's answer"
 kill -TERM "$thinker" 2>/dev/null || true
 wait "$thinker" || true
 grep -q '"id":2,[^}]*"verdict":"true_positive"[^}]*"ai_tag":"AI Misclassification"' "$save/engagement.json" || fail "the AI closed again a finding the human took back"
 pass "brain: notes learned in the vault from the session replayed, missed findings caught, hypotheses from introspection, think now"
 pass "autoclose by AI: proof required, human rulings untouched, AI Misclassification locks it"
+pass "tools of the brain: session, vault edits, finding updates and merges, a question answered, CVE lookups, web calls at targets refused"
 
 # Earlier commands of every terminal, and full-screen programs: what less
 # showed is kept, though it leaves nothing in the scrollback.

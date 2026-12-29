@@ -198,3 +198,14 @@ test "the brain is served apart, and thinking is asked with a POST" {
     let (bare, b) = route(req("POST", "/api/think", "127.0.0.1:6660", ""), "127.0.0.1", 6660, 1, "{}")
     assert bare.status == 403 && b is .Nothing
 }
+
+test "answering a question from the web UI" {
+    let (ok, a) = post("/api/questions/2/answer", "{\"text\":\" yes, in scope \"}", true)
+    assert ok.status == 202 && a is .Answer { id, text } && id == 2 && text == "yes, in scope"
+    let (empty, e) = post("/api/questions/2/answer", "{\"text\":\"  \"}", true)
+    assert empty.status == 400 && e is .Nothing
+    let (nohdr, n) = post("/api/questions/2/answer", "{\"text\":\"yes\"}", false)
+    assert nohdr.status == 403 && n is .Nothing
+    let (bad, b) = post("/api/questions/x/answer", "{\"text\":\"yes\"}", true)
+    assert bad.status == 404 && b is .Nothing
+}

@@ -32,6 +32,13 @@ pub struct Thought {
     caught: Vec<u64> = []
     /// The tools it called, one line each ("websearch: vsftpd 2.3.4").
     tools: Vec<str> = []
+    /// Findings its tools changed (update_finding), merged away
+    /// (merge_findings), and the questions it asked (ask_human).
+    updated: Vec<u64> = []
+    merged: Vec<u64> = []
+    asked: Vec<u64> = []
+    /// What its tools staged, applied when it is done (never saved).
+    staged: Vec<str> = []
     error: str = ""
 }
 
@@ -56,7 +63,7 @@ pub fn thought_event(t: Thought) -> str {
     for s in t.tools {
         tools.push(js(s))
     }
-    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"error\":${js(t.error)}}\n"
+    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"updated\":[${ids_json(t.updated)}],\"merged\":[${ids_json(t.merged)}],\"asked\":[${ids_json(t.asked)}],\"error\":${js(t.error)}}\n"
 }
 
 /// The brain is on: enabled, and there is an engagement folder to keep it.
@@ -182,7 +189,14 @@ priv fn App.findings_mark(a: App) -> str {
         .Some(p) => p.label(),
         .None => "",
     }
-    "${a.findings.findings.len()}|$seen|$sev|$notes|$verdicts|$phase"
+    // Answers count (the human's knowledge), never the questions asked.
+    let answered: u64 = 0
+    for q in a.questions {
+        if q.answered_ms > 0 {
+            answered += 1
+        }
+    }
+    "${a.findings.findings.len()}|$seen|$sev|$notes|$verdicts|$phase|$answered"
 }
 
 priv fn App.done_analyses(a: App) -> u64 {
@@ -277,8 +291,9 @@ pub fn App.brain_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) need
     }
 }
 
-/// What the tools of a pass work with, `.None` when no tool is on.
-pub fn App.toolbox(mut a: App) -> Option<paraclet.tools.Toolbox> {
+/// What the tools of a pass (`"learn"` or `"introspect"`) work with,
+/// `.None` when no tool is on.
+pub fn App.toolbox(mut a: App, pass: str) -> Option<paraclet.tools.Toolbox> {
     if !a.cfg.tools.enabled {
         return .None
     }
@@ -314,11 +329,24 @@ pub fn App.toolbox(mut a: App) -> Option<paraclet.tools.Toolbox> {
         for n in f.notes {
             text.push("\n## Human note\n${a.redactor.redact(n.text)}\n")
         }
-        docs.push(paraclet.tools.FindingDoc { id: f.id, line: a.redactor.mask_known(line), text: a.redactor.mask_known(text) })
+        if !f.ai_note.is_empty() {
+            text.push("\n## Last change by the AI\n${f.ai_note}\n")
+        }
+        docs.push(paraclet.tools.FindingDoc { id: f.id, line: a.redactor.mask_known(line), text: a.redactor.mask_known(text), links: f.links.clone(), locked: f.ai_locked(), verdict: f.verdict.clone(), ai_tag: f.ai_tag.clone() })
         for s in paraclet.tools.scope_terms(f.target) {
             if !blocked.contains(s) {
                 blocked.push(s.clone())
             }
+        }
+    }
+    let asked: Vec<str> = []
+    for q in a.questions {
+        asked.push(q.text.clone())
+    }
+    let known: Vec<paraclet.intel.Intel> = []
+    for it in a.intel {
+        if it.status == "done" || it.status == "not_found" {
+            known.push(it.clone())
         }
     }
     let b = paraclet.tools.Toolbox {
@@ -333,6 +361,14 @@ pub fn App.toolbox(mut a: App) -> Option<paraclet.tools.Toolbox> {
         search_key: a.opts.search_key.clone(),
         curl: a.cfg.llm.curl.clone(),
         tz_offset: a.tz_offset,
+        pass: pass.clone(),
+        intel_on: a.intel_on(),
+        intel_base_url: a.cfg.intel.base_url.clone(),
+        intel_key: a.opts.intel_key.clone(),
+        intel_timeout_secs: a.cfg.intel.timeout_secs,
+        intel_known: known,
+        open_questions: a.open_questions(),
+        asked_questions: asked,
     }
     if b.names().is_empty() { .None } else { .Some(b) }
 }
@@ -356,7 +392,7 @@ priv fn verdict_text(f: paraclet.findings.Finding) -> str {
 /// Sends a learning or an introspection to the background worker.
 pub fn App.fire_thought(mut a: App, kind: str, reason: str, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Clock } {
     let learn = kind == "learn"
-    let tools = a.toolbox()
+    let tools = a.toolbox(kind)
     // With the skill tool, the guides are loaded when needed: only their
     // names and situations go in the prompt.
     let skills = match tools {
@@ -497,7 +533,7 @@ pub fn App.learn_message(mut a: App) -> str {
     let replay = a.replay_text(since)
     let session = if !replay.is_empty() { "## The session replayed (oldest first)\n$replay" } else { "## Commands typed\n${if typed.is_empty() { "(none)\n" } else { typed }}" }
     let haystack = "$analyses $typed $replay".lower()
-    let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\n# Your vault\n${a.vault_text(24000, haystack)}\n# Since you last learned\n## Your analyses ($n)\n${if analyses.is_empty() { "(none)\n" } else { analyses }}\n## Findings, with the human's verdicts and notes\n${a.findings_text(false)}\n$session\n## Earlier runs\n${a.earlier_text()}"
+    let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\n# Your vault\n${a.vault_text(24000, haystack)}\n# Since you last learned\n## Your analyses ($n)\n${if analyses.is_empty() { "(none)\n" } else { analyses }}\n## Findings, with the human's verdicts and notes\n${a.findings_text(false)}\n$session\n## Your questions to the human\n${a.questions_text()}\n## Earlier runs\n${a.earlier_text()}"
     paraclet.context.truncate_chars(text, 60000)
 }
 
@@ -587,7 +623,7 @@ pub fn App.introspect_message(mut a: App) -> str {
         .Some(p) => p.label(),
         .None => "unknown",
     }
-    let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\nPhase according to your analyses: $phase\n\n# Findings, with the human's verdicts and notes\n${a.findings_text(true)}\n# Your vault\n${a.vault_text(40000, "")}\n# Earlier runs\n${a.earlier_text()}"
+    let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\nPhase according to your analyses: $phase\n\n# Findings, with the human's verdicts and notes\n${a.findings_text(true)}\n# Your vault\n${a.vault_text(40000, "")}\n# Your questions to the human\n${a.questions_text()}\n# Earlier runs\n${a.earlier_text()}"
     let intel = paraclet.intel.context_text(a.intel, 30)
     if !intel.is_empty() {
         text.push("\n# Vulnerability intel (securitycontext.com)\n$intel")
@@ -662,6 +698,18 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
         }
         return true
     }
+    if o is .Stage { text, .. } {
+        let last = a.thoughts.len() - 1
+        a.thoughts[last].staged.push(text.clone())
+        return true
+    }
+    if o is .Intel { intel, .. } {
+        // A lookup made by a tool: counted in the hourly limit, shown and
+        // turned into findings like the others.
+        a.intel_sent_ms.push(wall_ms())
+        a.on_intel(intel)
+        return true
+    }
     a.thought_job = 0
     if !a.cfg.brain.parallel {
         a.busy = false
@@ -671,6 +719,8 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
     let t = a.thoughts[idx].clone()
     match o {
         .Done { text, .. } => {
+            // What the tools staged first: the brain block comes after it.
+            a.apply_staged(mut t, now)
             let thinking = paraclet.brain.parse_thinking(text)
             for e in thinking.notes {
                 if a.write_note(e, now) is .Some(nid) {
@@ -698,14 +748,21 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
             }
             a.ask_lookups(thinking.lookups)
             t.summary = a.redactor.mask_known(thinking.summary)
-            t.status = if !thinking.ok { "error" } else if t.notes.is_empty() && t.hypotheses.is_empty() && t.closed.is_empty() && t.caught.is_empty() { "nothing" } else { "done" }
-            if !thinking.ok {
+            let acted = !t.notes.is_empty() || !t.hypotheses.is_empty() || !t.closed.is_empty() || !t.caught.is_empty() || !t.updated.is_empty() || !t.merged.is_empty() || !t.asked.is_empty()
+            // A pass that did its work with tools may skip the block.
+            let block_ok = thinking.ok || acted
+            t.status = if !block_ok { "error" } else if !acted { "nothing" } else { "done" }
+            if !block_ok {
                 t.error = "the answer had no readable brain block"
             }
         },
         .Failed { error, .. } => {
             t.status = "error"
             t.error = error.clone()
+            if !t.staged.is_empty() {
+                t.error.push(" (${t.staged.len()} staged change(s) dropped)")
+                t.staged = []
+            }
             a.last_error_ms = now
         },
         _ => {
@@ -731,6 +788,9 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
     }
     if !t.closed.is_empty() {
         a.push_log("Introspection: ${t.closed.len()} finding(s) closed as false positives by the AI, with its proof.", false)
+    }
+    if !t.updated.is_empty() || !t.merged.is_empty() {
+        a.push_log("Introspection: ${t.updated.len()} finding(s) updated and ${t.merged.len()} merged as duplicates by the AI, with its reasons.", false)
     }
     a.dirty = true
     true
@@ -773,6 +833,26 @@ priv fn App.write_journal_note(mut a: App, t: Thought, now_ms: i64) needs { std.
         body.push("\n## Closed as false positives (autoclose by AI)\n")
         for c in t.closed {
             body.push("- [[F$c]]\n")
+        }
+    }
+    if !t.updated.is_empty() {
+        body.push("\n## Findings updated\n")
+        for u in t.updated {
+            body.push("- [[F$u]]\n")
+        }
+    }
+    if !t.merged.is_empty() {
+        body.push("\n## Merged as duplicates (autoclose by AI)\n")
+        for m in t.merged {
+            body.push("- [[F$m]]\n")
+        }
+    }
+    if !t.asked.is_empty() {
+        body.push("\n## Questions to the human\n")
+        for q in a.questions {
+            if t.asked.contains(q.id) {
+                body.push("- ${q.text}\n")
+            }
         }
     }
     if !t.hypotheses.is_empty() {

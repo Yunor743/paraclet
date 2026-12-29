@@ -74,7 +74,7 @@ pub fn App.on_detail(mut a: App, o: paraclet.llm.Outcome) -> bool {
     if a.detail_job == 0 || id != a.detail_job {
         return false
     }
-    if o is .Delta { .. } || o is .Step { .. } {
+    if o.partial() {
         return true
     }
     a.detail_job = 0
