@@ -771,6 +771,7 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
         return
     }
     match o {
+        .Step { .. } => {},
         .Delta { id, text } => {
             if a.analysis_index(id) is .Some(i) {
                 a.analyses[i].text.push(text)

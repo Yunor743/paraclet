@@ -12,8 +12,9 @@ priv struct Pumped {
     stream_error: str
 }
 
-/// A single call, no retry. `on_delta` gets every streamed fragment.
-pub fn call_once(c: Call, on_delta: str -> (), should_stop: () -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
+/// A single call, no retry, that may come back with tool calls. `on_delta`
+/// gets every streamed fragment.
+pub fn call_reply(c: Call, on_delta: str -> (), should_stop: () -> bool) -> Reply needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
     let cmd = std.sys.command(c.curl)
     // -q must come first: ignore ~/.curlrc (a "verbose" option there would print the key).
     std.sys.arg(mut cmd, "-q")
@@ -55,14 +56,14 @@ pub fn call_once(c: Call, on_delta: str -> (), should_stop: () -> bool) -> str n
         fail status_error(trailer.status, trailer.body, trailer.retry_after_secs)
     }
     if p.streamed {
-        return p.content
+        return Reply { content: p.content }
     }
     // A server that ignores `stream`, or a non-streamed call: plain JSON answer.
-    let text = parse_completion(trailer.body)?
-    if c.stream {
-        on_delta(text)
+    let r = parse_reply(trailer.body)?
+    if c.stream && r.calls.is_empty() {
+        on_delta(r.content)
     }
-    text
+    r
 }
 
 priv fn pump(mut child: std.sys.IoChild, c: Call, on_delta: str -> (), should_stop: () -> bool) -> Pumped needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
@@ -134,13 +135,22 @@ pub const MAX_BOOSTED_TOKENS: u64 = 32000
 /// A call with retries: 429, 5xx and network errors, exponential backoff,
 /// `Retry-After` honoured. No retry once some text has been streamed.
 pub fn chat(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> (), should_stop: () -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
+    let r = chat_reply(c, max_retries, retry_initial_ms, on_delta, should_stop)?
+    if !r.calls.is_empty() {
+        fail LlmError { msg: "the model asked for tools it was not given" }
+    }
+    r.content
+}
+
+/// `chat`, for a call that may come back with tool calls.
+pub fn chat_reply(c: Call, max_retries: u64, retry_initial_ms: u64, on_delta: str -> (), should_stop: () -> bool) -> Reply needs { std.sys.Process, std.sys.Clock } fails { LlmError } {
     let attempt: u64 = 0
     let delay = std.num.max(retry_initial_ms, 100)
     let call = c.clone()
     let boosts: u64 = 0
     loop {
         let streamed = false
-        let r = try call_once(call, { d =>
+        let r = try call_reply(call, { d =>
             streamed = true
             on_delta(d)
         }, should_stop)

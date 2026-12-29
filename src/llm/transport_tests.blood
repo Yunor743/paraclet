@@ -115,7 +115,7 @@ test "non streamed answer and fatal error" {
 test "unreachable server is reported" {
     provide { std.sys.Host } {
         let c = mock_call(1, false)
-        let r = try call_once(c, { _ => {} }, { => false })
+        let r = try call_reply(c, { _ => {} }, { => false })
         assert r is .Err(e) && e.retryable && e.msg.contains("curl")
     }
 }

@@ -138,3 +138,34 @@ base_url = "https://api.securitycontext.com"
 api_key_env = ""              # NAME of the variable with an optional key
 timeout_secs = 20
 max_per_hour = 60
+
+[tools]
+# Tools the learning and the introspection may call while they work (never
+# the live analyses: a round trip would make the advice late). Read-only,
+# they never touch a target or tmux; every result is redacted.
+enabled = true
+max_steps = 8                 # rounds of tool calls in one pass, then it answers
+max_result_chars = 12000      # longest tool result given back to the model
+# Paraclet's own memory
+session_search = true         # every run's journal: commands and output, analyses, vim/less views
+read_note = true              # a note of the vault
+read_finding = true           # a finding in full, with your verdicts and notes
+skill = true                  # a skill's guide, loaded when needed
+# Files, inside the engagement folder and these folders only (no .., no symlink)
+read = true
+glob = true
+grep = true
+roots = []                    # e.g. ["~/htb/lantern/loot"]
+# A side question handed to a subagent with the same tools
+subagent = true
+subagent_max_steps = 5
+# The web, off by default. A query or a URL that names a target of the
+# engagement (an address, a host or domain of the engagement file or of a
+# finding, a word of blocked_terms) is refused and never leaves.
+websearch = false
+webfetch = false
+search_provider = "random"    # "random" (Exa or Parallel, no key), "exa", "parallel", "searxng"
+searxng_url = ""              # your SearXNG, with format=json allowed
+search_api_key_env = ""       # NAME of the variable with a key for search_provider (optional)
+blocked_terms = []            # e.g. ["acme", "acme-corp"]: the client's names
+web_timeout_secs = 30

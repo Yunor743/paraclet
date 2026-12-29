@@ -503,6 +503,15 @@ a:hover { color: #ff6a6a; }
 .cve-id { color: var(--bone); }
 .kev-tag { border-color: var(--blood); background: var(--blood); color: var(--on-blood); }
 .skills p { margin: 2px 0 0; }
+.tools { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 12px; font-size: 13px; }
+.tools li.off { color: var(--ash); }
+.tools li.off .tool-name { text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.tool-trace { margin: 8px 0 0; font-size: 13px; }
+.tool-trace summary { cursor: pointer; color: var(--ash); }
+.tool-trace summary:hover, .tool-trace[open] summary { color: var(--bone); }
+.tool-trace ol { margin: 6px 0 0; padding-left: 22px; overflow-wrap: anywhere; }
+.tool-trace li { padding: 1px 0; }
+.tool-trace li.refused { color: var(--ash); font-style: italic; }
 @media (max-width: 1100px) {
   .intro-split { grid-template-columns: minmax(0, 1fr); }
 }

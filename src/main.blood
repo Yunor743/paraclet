@@ -321,6 +321,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     if !cfg.intel.api_key_env.is_empty() {
         opts.intel_key = (std.sys.Env.var(cfg.intel.api_key_env) ?? "").trim()
     }
+    if !cfg.tools.search_api_key_env.is_empty() {
+        opts.search_key = (std.sys.Env.var(cfg.tools.search_api_key_env) ?? "").trim()
+    }
     provide { std.tasks.PoolTasks } {
         paraclet.app.run(cfg, opts, key)
     }

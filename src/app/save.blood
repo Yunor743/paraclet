@@ -398,6 +398,13 @@ pub fn replay_events(text: str, run: u64) -> Replay {
                     }
                 }
             }
+            if v.get_view("tools") is .Some(ts) {
+                for k in 0..ts.len() {
+                    if ts.at_view(k) is .Some(s) {
+                        t.tools.push(s.as_str() ?? "")
+                    }
+                }
+            }
             r.last_ms = std.num.max(r.last_ms, t.at_ms)
             r.thoughts.push(t)
         }
@@ -874,16 +881,11 @@ pub fn App.fire_recap(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) need
 /// The model's answer to a recap request. Returns false when the outcome
 /// belongs to an ordinary analysis.
 pub fn App.on_recap(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    let id = match o {
-        .Delta { id, .. } => id,
-        .Done { id, .. } => id,
-        .Skipped { id, .. } => id,
-        .Failed { id, .. } => id,
-    }
+    let id = o.job()
     if a.recap_job == 0 || id != a.recap_job {
         return false
     }
-    if o is .Delta { .. } {
+    if o is .Delta { .. } || o is .Step { .. } {
         return true
     }
     a.busy = false

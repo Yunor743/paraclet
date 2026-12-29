@@ -1,0 +1,275 @@
+/// Paraclet's memory as tools: the runs' journals, the vault, the findings
+/// and the skills. All of it already redacted on disk.
+namespace paraclet.tools
+
+/// Longest journal read per run, in bytes: a week-long run stays usable.
+const MAX_JOURNAL: u64 = 64_000_000
+
+/// Does every word of `words` appear in `text` (lower case)?
+pub fn all_words(text: str, words: Vec<str>) -> bool {
+    for w in words {
+        if !text.contains(w) {
+            return false
+        }
+    }
+    true
+}
+
+/// The lines of `text` holding a word of the query, with one line around
+/// each, at most `max` of them.
+pub fn matching_lines(text: str, words: Vec<str>, max: u64) -> Vec<str> {
+    let lines = text.lines()
+    let keep: Vec<bool> = []
+    for _ in 0..lines.len() {
+        keep.push(false)
+    }
+    let hit = false
+    for i in 0..lines.len() {
+        let l = lines[i].lower()
+        let any = false
+        for w in words {
+            if l.contains(w) {
+                any = true
+            }
+        }
+        if any {
+            hit = true
+            if i > 0 {
+                keep[i - 1] = true
+            }
+            keep[i] = true
+            if i + 1 < lines.len() {
+                keep[i + 1] = true
+            }
+        }
+    }
+    let out: Vec<str> = []
+    if !hit {
+        return out
+    }
+    let last_kept = false
+    for i in 0..lines.len() {
+        if keep[i] {
+            if !last_kept && !out.is_empty() {
+                out.push("...")
+            }
+            out.push(paraclet.util.clip(lines[i], 240))
+            if out.len() >= max {
+                out.push("...")
+                return out
+            }
+        }
+        last_kept = keep[i]
+    }
+    out
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn i64_at(v: std.json.Value, key: str) -> i64 {
+    match v.get_view(key) {
+        .Some(x) => x.as_i64() ?? 0,
+        .None => 0,
+    }
+}
+
+/// One journal line as a search hit, `.None` when it does not match.
+pub fn journal_hit(line: str, run: u64, words: Vec<str>, kind: str, tz_offset: i64) -> Option<(i64, str)> {
+    let v = std.json.Value.parse(line) catch {
+        std.json.Bad { .. } => return .None,
+    }
+    let t = text_at(v, "type")
+    let want = if kind.is_empty() || kind == "any" { "" } else { kind.clone() }
+    if !want.is_empty() && t != want {
+        return .None
+    }
+    if t == "command" {
+        let cmd = text_at(v, "cmd")
+        let output = text_at(v, "output")
+        if !all_words("$cmd\n$output\n${text_at(v, "label")}\n${text_at(v, "path")}".lower(), words) {
+            return .None
+        }
+        let at = i64_at(v, "started_ms")
+        let exit = match v.get_view("exit") {
+            .Some(x) => if x.as_i64() is .Some(e) { "exit $e" } else { "exit ?" },
+            .None => "exit ?",
+        }
+        let body = matching_lines(output, words, 14)
+        if body.is_empty() {
+            body = paraclet.util.last_n(output.lines(), 6)
+        }
+        let out = "## run $run, ${paraclet.app.date_time(at, tz_offset)}, ${text_at(v, "pane")} ${text_at(v, "label")} in `${text_at(v, "path")}`\n`${paraclet.util.clip(cmd, 300)}` ($exit)\n"
+        if !body.is_empty() {
+            out.push("```\n${std.text.join(body, "\n")}\n```\n")
+        }
+        return .Some((at, out))
+    }
+    if t == "analysis" {
+        let advice = text_at(v, "advice")
+        if advice.trim().is_empty() || !all_words(advice.lower(), words) {
+            return .None
+        }
+        let at = i64_at(v, "at_ms")
+        return .Some((at, "## run $run, ${paraclet.app.date_time(at, tz_offset)}, your analysis ${i64_at(v, "id")} (${text_at(v, "trigger")} ${text_at(v, "label")})\n${paraclet.util.clip(advice.trim(), 900)}\n"))
+    }
+    if t == "screen" {
+        let text = text_at(v, "text")
+        if !all_words("${text_at(v, "program")}\n${text_at(v, "path")}\n$text".lower(), words) {
+            return .None
+        }
+        let at = i64_at(v, "started_ms")
+        let body = matching_lines(text, words, 20)
+        return .Some((at, "## run $run, ${paraclet.app.date_time(at, tz_offset)}, `${text_at(v, "program")}` full screen in ${text_at(v, "label")} `${text_at(v, "path")}`\n```\n${std.text.join(body, "\n")}\n```\n"))
+    }
+    .None
+}
+
+/// `session_search`: every run's journal, newest hits first.
+pub fn session_search(b: Toolbox, query: str, kind: str, limit: u64) -> str needs { std.sys.Fs } {
+    let words: Vec<str> = []
+    for w in query.lower().split_whitespace() {
+        words.push(w.clone())
+    }
+    if words.is_empty() {
+        return "Error: the query is empty."
+    }
+    // Words of letters, digits, dots and dashes read the same in the JSON
+    // of the journal: the raw line can be tested before it is parsed.
+    let plain = true
+    for w in words {
+        for c in w.chars() {
+            let ok = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x2e || c == 0x2d || c == 0x5f || c == 0x3a || c == 0x2f
+            if !ok {
+                plain = false
+            }
+        }
+    }
+    let runs_dir = "${b.save}/runs"
+    let entries = std.sys.Fs.list(runs_dir) ?? []
+    let hits: Vec<(i64, str)> = []
+    for e in entries {
+        if e.kind != std.sys.FileKind.Dir {
+            continue
+        }
+        let run = std.num.parse_u64(e.name) ?? 0
+        let path = "$runs_dir/${e.name}/events.jsonl"
+        let st = std.sys.Fs.stat(path) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        if st.kind != std.sys.FileKind.File || st.len > MAX_JOURNAL {
+            continue
+        }
+        let text = std.sys.Fs.read_text(path) ?? ""
+        for line in text.lines() {
+            // Cheap test first: most lines hold none of the words.
+            if plain && !all_words(line.lower(), words) {
+                continue
+            }
+            if journal_hit(line, run, words, kind, b.tz_offset) is .Some(h) {
+                hits.push(h)
+            }
+        }
+    }
+    if hits.is_empty() {
+        return "Nothing recorded matches \"$query\"."
+    }
+    hits.sort_by { x, y => y.0.cmp(x.0) }
+    let n = std.num.min(std.num.max(limit, 1), 50)
+    let out = "${hits.len()} hit(s) for \"$query\"${if hits.len() > n { ", the $n newest" } else { "" }}:\n\n"
+    for i in 0..std.num.min(n, hits.len()) {
+        out.push("${hits[i].1}\n")
+    }
+    out
+}
+
+/// `read_note`: a note of the vault, or the list of them.
+pub fn read_note(b: Toolbox, path: str) -> str needs { std.sys.Fs } {
+    let dir = "${b.save}/brain"
+    if path.trim().is_empty() {
+        let names: Vec<str> = []
+        list_notes(dir, "", 1, mut names)
+        if names.is_empty() {
+            return "The vault is empty."
+        }
+        names.sort()
+        return "${names.len()} note(s):\n${std.text.join(names, "\n")}"
+    }
+    let .Some(id) = paraclet.brain.safe_path(path.replace("[[", "").replace("]]", "")) else { return "Error: not a note path: $path" }
+    let found: Option<str> = try std.sys.Fs.read_text("$dir/$id.md")
+    match found {
+        .Some(text) => "# [[$id]]\n$text",
+        .None => {
+            let names: Vec<str> = []
+            list_notes(dir, "", 1, mut names)
+            let near: Vec<str> = []
+            let base = paraclet.brain.base_name(id).lower()
+            for n in names {
+                if n.lower().contains(base) {
+                    near.push(n.clone())
+                }
+            }
+            if near.is_empty() { "There is no note $id. An empty path lists them." } else { "There is no note $id. Close: ${std.text.join(near, ", ")}" }
+        },
+    }
+}
+
+priv fn list_notes(root: str, rel: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    let dir = if rel.is_empty() { root.clone() } else { "$root/$rel" }
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.name.starts_with(".") {
+            continue
+        }
+        let child = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+        if e.kind == std.sys.FileKind.Dir && depth < 3 {
+            list_notes(root, child, depth + 1, mut out)
+        } else if e.kind == std.sys.FileKind.File && e.name.ends_with(".md") {
+            out.push(paraclet.util.sub(child, 0, child.len() - 3))
+        }
+    }
+}
+
+/// `read_finding`: one finding in full, or the list of them.
+pub fn read_finding(b: Toolbox, id: str) -> str {
+    if b.findings.is_empty() {
+        return "There is no finding yet."
+    }
+    let raw = id.trim().replace("[[", "").replace("]]", "")
+    if raw.is_empty() {
+        let out = "${b.findings.len()} finding(s):\n"
+        for f in b.findings {
+            out.push("${f.line}\n")
+        }
+        return out
+    }
+    let digits = if raw.starts_with("F") || raw.starts_with("f") { paraclet.util.from(raw, 1) } else { raw }
+    let n = std.num.parse_u64(digits.trim()) ?? 0
+    if n == 0 {
+        return "Error: a finding id looks like F3."
+    }
+    for f in b.findings {
+        if f.id == n {
+            return f.text.clone()
+        }
+    }
+    "There is no finding F$n. An empty id lists them."
+}
+
+/// `skill`: a skill's guide.
+pub fn read_skill(b: Toolbox, name: str) -> str {
+    let want = name.trim().lower()
+    for s in b.skills {
+        if s.name.lower() == want {
+            return "# Skill: ${s.name}\nWhen: ${s.description}\n\n${s.body}"
+        }
+    }
+    let names: Vec<str> = []
+    for s in b.skills {
+        names.push(s.name.clone())
+    }
+    "There is no skill named \"$name\". Available: ${std.text.join(names, ", ")}."
+}

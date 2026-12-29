@@ -59,6 +59,54 @@ you press **think now** in the Introspection tab. They wait after a failed
 model call, and when the machine is loaded if you set `max_load` (useful
 with a local model). `mode = "off"` turns them off; the vault is still read.
 
+## Tools
+
+While they work, learning and introspection may call **tools**, the way an
+agent in opencode does (OpenAI-style function calling). The live analyses
+never get any: a round trip to a tool would make the advice late, and small
+local models are poor at it.
+
+| Tool | What it gives |
+|---|---|
+| `session_search` | Every run's journal, searched by words: the commands with their output, your analyses, what vim or less showed. An output from two hours ago, without carrying the whole session in the context. |
+| `read_note` | A note of the vault, or the list of them. |
+| `read_finding` | A finding in full: evidence, next step, your verdict and notes. |
+| `skill` | A skill's guide, loaded when its situation comes up (the prompt then lists the skills instead of holding them all). |
+| `read`, `glob`, `grep` | Files of the engagement folder, and of the folders you list in `[tools] roots` (your loot, your scans). |
+| `subagent` | A side question handed to a fresh model with the same tools. It answers in a few paragraphs. |
+| `websearch` | The web, through a search provider. **Off by default.** |
+| `webfetch` | One public page, as text. **Off by default.** |
+
+Every tool is read-only and never touches a target or tmux, and each one
+can be turned off in [`[tools]`](configuration.md#tools). A pass has
+`max_steps` rounds of calls, then it must answer. A model or a server
+without function calling gets the pass without tools.
+
+**The file tools** stay inside their folders: a path with `..` or outside
+them is refused, and a symbolic link is never followed (one could point at
+`~/.ssh`). What they read is redacted before the model sees it, with
+placeholders of their own (`<SECRET_T1>`).
+
+**The web tools** do what opencode does. The default provider, `random`,
+takes Exa or Parallel, which run free hosted search servers that need no
+key. A session keeps the one that answers, and moves to the other one when
+it is rate limited (it rests for `Retry-After`, or a minute) or fails (a
+quarter of an hour). You can also pick one, give it a key
+(`search_api_key_env`), or use your own SearXNG (`search_provider =
+"searxng"`) so that nothing goes to a third party. `webfetch` reads the
+page itself, follows no redirect, and turns HTML into text.
+
+What would leave is checked first. A query or a URL is **refused, and never
+sent**, when it holds an IP address, a secret's placeholder, a host or a
+domain of the engagement file or of a finding's target, or one of your
+`blocked_terms` (the client's name). `webfetch` also refuses addresses,
+`localhost`, and internal or lab domains (`.local`, `.corp`, `.htb`...). The
+model is told why, and searches for the product, the version or the CVE
+instead.
+
+Each call shows up under its pass in the Introspection tab ("4 tool
+calls"), refusals included, and stays in the run's journal.
+
 ## Findings closed by the AI
 
 During introspection the model may close a finding **still awaiting your
@@ -81,7 +129,8 @@ finding you already ruled on is never closed by the AI.
   a node.
 - **Introspection**: the brain's state, the think now button, and every
   learning and introspection with its summary, the notes it wrote, the
-  hypotheses it found and the findings it closed; beside them, the
-  [vulnerability lookups](skills.md) and the skills in use.
+  hypotheses it found, the findings it closed and the tools it called;
+  beside them, the [vulnerability lookups](skills.md), the tools that are on
+  and the skills in use.
 
 See [Configuration](configuration.md#brain) for every setting.

@@ -1,0 +1,207 @@
+namespace paraclet.tools
+
+priv fn box_for(save: str) -> Toolbox {
+    Toolbox {
+        cfg: paraclet.config.ToolsConfig {},
+        save: save.clone(),
+        redact: paraclet.config.RedactConfig {},
+        findings: [FindingDoc { id: 1, line: "F1 [medium] vsftpd 3.0.3 exposed · 10.10.11.42:21", text: "# [[F1]] vsftpd 3.0.3 exposed\nevidence: 21/tcp open ftp vsftpd 3.0.3" }],
+        blocked: ["lantern.corp", "acme"],
+        skills: [paraclet.skills.Skill { name: "version-lookup", description: "a version shows up", body: "Ask for its CVEs.", source: "built-in" }],
+    }
+}
+
+test "the web tools are off by default, the others on" {
+    let b = box_for("/tmp/x")
+    assert !b.has("websearch") && !b.has("webfetch")
+    assert b.has("read") && b.has("session_search") && b.has("skill") && b.has("subagent")
+    let sub = b.clone()
+    sub.depth = 1
+    assert !sub.has("subagent") && sub.has("grep")
+    let none = box_for("")
+    assert !none.has("session_search") && !none.has("read_note") && none.has("read_finding")
+    let off = box_for("/tmp/x")
+    off.cfg.enabled = false
+    assert off.specs() == "" && off.prompt_section() == ""
+}
+
+test "the tool specs are valid JSON" {
+    let b = box_for("/tmp/x")
+    b.cfg.websearch = true
+    b.cfg.webfetch = true
+    let v = std.json.Value.parse(b.specs())?
+    assert v.len() == 10
+    assert b.prompt_section().contains("never a target")
+}
+
+test "web queries naming a target never leave" {
+    let blocked: Vec<str> = ["lantern.corp", "acme"]
+    assert guard_query("vsftpd 3.0.3 exploit", blocked) is .None
+    assert guard_query("CVE-2011-2523 proof of concept", blocked) is .None
+    assert guard_query("ftp on 10.10.11.42", blocked) is .Some(_)
+    assert guard_query("dc01.lantern.corp kerberoasting", blocked) is .Some(_)
+    assert guard_query("ACME intranet login", blocked) is .Some(_)
+    assert guard_query("password <SECRET_3>", blocked) is .Some(_)
+    assert guard_query("fe80::1 ssh", blocked) is .Some(_)
+    // A version is not an address.
+    assert guard_query("openssh 8.2p1 ubuntu 4ubuntu0.5", blocked) is .None
+}
+
+test "fetches stay on public sites outside the engagement" {
+    let blocked: Vec<str> = ["lantern.corp"]
+    assert guard_url("https://nvd.nist.gov/vuln/detail/CVE-2011-2523", blocked) is .None
+    assert guard_url("http://10.10.11.42/", blocked) is .Some(_)
+    assert guard_url("http://[::1]:8080/", blocked) is .Some(_)
+    assert guard_url("https://intranet.lantern.corp/login", blocked) is .Some(_)
+    assert guard_url("http://dc01.htb/", blocked) is .Some(_)
+    assert guard_url("http://localhost:6660/api/state", blocked) is .Some(_)
+    assert guard_url("http://user:pass@example.com/", blocked) is .Some(_)
+    assert guard_url("file:///etc/passwd", blocked) is .Some(_)
+    assert guard_url("https://example.com/?q=lantern.corp", blocked) is .Some(_)
+}
+
+test "scope terms come from the engagement's hosts, not its file names" {
+    let t = scope_terms("Scope: 10.10.11.0/24, dc01.corp.lantern.com and *.lantern.io\nOut: 10.10.12.7. Report in report.md, scans in scan.xml")
+    assert t.contains("dc01.corp.lantern.com") && t.contains("lantern.com") && t.contains("lantern.io")
+    assert !t.contains("report.md") && !t.contains("scan.xml")
+    assert !t.contains("10.10.11.0")
+}
+
+test "glob patterns" {
+    assert glob_match("*.nmap", "scans/full.nmap")
+    assert glob_match("**/*.xml", "a/b/c.xml") && glob_match("**/*.xml", "c.xml")
+    assert glob_match("runs/*/events.jsonl", "runs/001/events.jsonl")
+    assert !glob_match("runs/*/events.jsonl", "runs/001/x/events.jsonl")
+    assert glob_segment("f?le*", "file.txt") && !glob_segment("*.md", "notes.txt")
+}
+
+test "paths never leave the roots" {
+    let roots: Vec<str> = ["/srv/save", "/home/me/loot"]
+    assert resolve(roots, "brain/index.md") is .Some(r) && r.1 == "/srv/save/brain/index.md"
+    assert resolve(roots, "") is .Some(e) && e.1 == "/srv/save"
+    assert resolve(roots, "/home/me/loot/creds.txt") is .Some(l) && l.0 == "/home/me/loot"
+    assert resolve(roots, "../../etc/passwd") is .None
+    assert resolve(roots, "/etc/passwd") is .None
+    assert resolve(roots, "/home/me/lootbox/x") is .None
+    assert resolve(roots, "brain/../../x") is .None
+}
+
+test "HTML becomes readable text" {
+    let t = html_text("<html><head><title>x</title><style>p{}</style></head><body><h1>CVE-2011-2523</h1><p>vsftpd 2.3.4 &amp; a backdoor</p><script>alert(1)</script><ul><li>port 6200</li></ul></body></html>")
+    assert t.contains("CVE-2011-2523") && t.contains("vsftpd 2.3.4 & a backdoor") && t.contains("- port 6200")
+    assert !t.contains("alert") && !t.contains("<p>") && !t.contains("p{}")
+}
+
+test "MCP answers, plain or as an event" {
+    let sse = "event: message\ndata: {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"vsftpd 2.3.4 backdoor\"}]},\"jsonrpc\":\"2.0\",\"id\":1}\n"
+    assert mcp_text(sse) is .Ok(t) && t == "vsftpd 2.3.4 backdoor"
+    let limited = "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"You've hit Exa's free MCP rate limit.\"}],\"isError\":true},\"jsonrpc\":\"2.0\",\"id\":2}"
+    assert mcp_text(limited) is .Err(e) && e == "rate limited"
+    let results = "{\"results\":[{\"title\":\"CVE-2011-2523\",\"url\":\"https://nvd.nist.gov/x\",\"content\":\"backdoor on 6200\"}]}"
+    assert searxng_text(results) is .Ok(s) && s.contains("https://nvd.nist.gov/x")
+}
+
+test "the memory tools" {
+    let b = box_for("/tmp/x")
+    assert read_finding(b, "F1").contains("vsftpd 3.0.3")
+    assert read_finding(b, "[[F1]]").contains("evidence")
+    assert read_finding(b, "").contains("1 finding(s)")
+    assert read_finding(b, "F9").contains("no finding F9")
+    assert read_skill(b, "Version-Lookup").contains("Ask for its CVEs.")
+    assert read_skill(b, "nope").contains("version-lookup")
+}
+
+test "journal lines found by session_search" {
+    let words: Vec<str> = ["anonymous"]
+    let line = "{\"type\":\"command\",\"pane\":\"%3\",\"label\":\"audit:recon\",\"path\":\"/w\",\"cmd\":\"ftp 10.10.11.42\",\"started_ms\":1000,\"exit\":0,\"output\":\"Connected\\n331 Please specify the password.\\n230 Anonymous login ok\\nftp> ls\"}"
+    assert journal_hit(line, 2, words, "any", 0) is .Some(h) && h.1.contains("230 Anonymous login ok") && h.1.contains("run 2")
+    assert journal_hit(line, 2, words, "analysis", 0) is .None
+    assert journal_hit(line, 2, ["kerberos"], "any", 0) is .None
+    let lines = matching_lines("a\nb\nhit here\nc\nd\ne\nhit again", ["hit"], 20)
+    assert lines.len() == 6 && lines[3] == "..."
+}
+
+test "the file tools read inside the folder, never through a link" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("paraclet-tools")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let save = dir.path()
+        std.sys.Fs.make_dir_all("$save/brain/hosts")?
+        std.sys.Fs.write("$save/brain/hosts/10.10.11.42.md", std.bytes.of_str("vsftpd 3.0.3 on 21\nanonymous ok\n"))?
+        std.sys.Fs.write("$save/scan.nmap", std.bytes.of_str("21/tcp open ftp\n22/tcp open ssh\n"))?
+        let b = box_for(save)
+        assert read_file(b, "brain/hosts/10.10.11.42.md", 1, 10).contains("2| anonymous ok")
+        assert read_file(b, "brain", 1, 10).contains("hosts/")
+        assert read_file(b, "../secret", 1, 10).starts_with("Error")
+        assert glob_files(b, "*.md", "").contains("10.10.11.42.md")
+        assert grep_files(b, "open (ftp|ssh)", "", "*.nmap").contains("scan.nmap:2:")
+        assert read_note(b, "hosts/10.10.11.42").contains("anonymous ok")
+        assert read_note(b, "").contains("hosts/10.10.11.42")
+        assert read_note(b, "10.10.11.42").contains("Close: hosts/10.10.11.42")
+    }
+}
+
+priv fn read_request(fd: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(fd, mut buf, 65536)?
+        let text = std.text.from_utf8_lossy(buf.view_of())
+        if paraclet.util.find(text, "\r\n\r\n", 0) is .Some(end) {
+            let len: u64 = 0
+            for line in paraclet.util.sub(text, 0, end).lines() {
+                if line.lower().starts_with("content-length:") {
+                    len = std.num.parse_u64(paraclet.util.from(line, 15).trim()) ?? 0
+                }
+            }
+            if buf.len() >= end + 4 + len {
+                return text
+            }
+        }
+        if n == 0 {
+            return text
+        }
+    }
+}
+
+priv fn serve(listener: std.os.Fd, responses: Vec<str>) -> Vec<str> needs { std.sys.Net } fails { std.sys.IoError } {
+    let seen = []
+    for resp in responses {
+        let client = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move client)
+        seen.push(read_request(client)?)
+        std.sys.Net.send(client, std.bytes.of_str(resp))?
+    }
+    seen
+}
+
+priv fn ok_json(body: str) -> str {
+    "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: ${body.len()}\r\n\r\n$body"
+}
+
+test "a pass calls tools, gets their results, then answers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let calls = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"read_finding\",\"arguments\":\"{\\\"id\\\":\\\"F1\\\"}\"}},{\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"websearch\",\"arguments\":\"{\\\"query\\\":\\\"ftp 10.10.11.42\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}"
+        let done = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"All read.\"}}]}"
+        let responses: Vec<str> = [ok_json(calls), ok_json(done)]
+        let b = box_for("")
+        b.cfg.websearch = true
+        let call = paraclet.llm.Call { url: "http://127.0.0.1:$port/v1/chat/completions", model: "mock", messages: [paraclet.llm.Msg.system("s"), paraclet.llm.Msg.user("u")], stream: false, temperature: 0.2, max_tokens: 50, connect_timeout_secs: 2, timeout_secs: 10 }
+        scope {
+            let server = fork { serve(listener, responses)? }
+            let steps: Vec<str> = []
+            let web = WebState {}
+            let r = try run(call, b, mut web, 1, 100, { s => steps.push(s.clone()) }, { => false })
+            let seen = server.join()?
+            assert r? == "All read."
+            assert steps.len() == 2 && steps[0] == "read_finding: F1" && steps[1].starts_with("websearch refused")
+            assert seen[0].contains("\"tools\":[") && seen[0].contains("\"name\":\"read_finding\"")
+            // The second request carries the model's calls and the results.
+            assert seen[1].contains("\"tool_call_id\":\"c1\"") && seen[1].contains("vsftpd 3.0.3 exposed")
+            assert seen[1].contains("\"tool_call_id\":\"c2\"") && seen[1].contains("Refused, nothing was sent")
+            assert seen[1].contains("\"tool_calls\":[")
+        }
+    }
+}

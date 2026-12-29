@@ -160,7 +160,11 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         for c in t.caught {
             caught.push("$c")
         }
-        o.push_str("{\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at\":${js(date_time(t.at_ms, a.tz_offset))},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"error\":${js(t.error)}}")
+        let tools = []
+        for s in t.tools {
+            tools.push(js(s))
+        }
+        o.push_str("{\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at\":${js(date_time(t.at_ms, a.tz_offset))},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"error\":${js(t.error)}}")
     }
     o.push_str("]")
     // Vulnerability lookups, newest first, and the skills in use.
@@ -178,7 +182,16 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         if i > 0 { o.push_str(",") }
         o.push_str("{\"name\":${js(a.skills[i].name)},\"description\":${js(a.skills[i].description)},\"source\":${js(a.skills[i].source)},\"body\":${js(a.skills[i].body)}}")
     }
-    o.push_str("]}")
+    // The tools of the learning and the introspection, on or off.
+    o.push_str("],\"tools\":{\"provider\":${js(a.cfg.tools.search_provider)},\"list\":[")
+    let first = true
+    for n in paraclet.tools.ALL_TOOLS {
+        if !first { o.push_str(",") }
+        first = false
+        let on = paraclet.tools.tool_on(a.cfg.tools, n, paraclet.tools.Setting { has_save: a.brain_on(), has_skills: !a.skills.is_empty() })
+        o.push_str("{\"name\":${js(n)},\"on\":${jb(on)}}")
+    }
+    o.push_str("]}}")
     o.to_str() ?? "{}"
 }
 

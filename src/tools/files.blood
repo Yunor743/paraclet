@@ -1,0 +1,337 @@
+/// The file tools: `read`, `glob` and `grep`, like opencode's, but only
+/// inside the engagement folder and the folders of `[tools] roots`. A path
+/// with `..` is refused, and symbolic links are never followed (one could
+/// point at ~/.ssh).
+namespace paraclet.tools
+
+/// Biggest file read or searched, in bytes.
+const MAX_FILE: u64 = 4_000_000
+
+/// Most entries a walk looks at.
+const MAX_WALK: u64 = 20000
+
+/// Most results of a glob or a grep.
+const MAX_HITS: u64 = 100
+
+/// The folders the file tools may read: the engagement folder first.
+pub fn Toolbox.roots(b: Toolbox) -> Vec<str> {
+    let out: Vec<str> = []
+    if !b.save.is_empty() {
+        out.push(trim_slash(b.save))
+    }
+    for r in b.cfg.roots {
+        if !r.trim().is_empty() {
+            out.push(trim_slash(r.trim()))
+        }
+    }
+    out
+}
+
+priv fn trim_slash(p: str) -> str {
+    let s = p.clone()
+    while s.len() > 1 && s.ends_with("/") {
+        s = paraclet.util.sub(s, 0, s.len() - 1)
+    }
+    s
+}
+
+/// The path a tool asked for, inside one of the roots: `(root, full path)`.
+/// Relative paths start from the first root. `.None` when it leaves them.
+pub fn resolve(roots: Vec<str>, raw: str) -> Option<(str, str)> {
+    if roots.is_empty() || raw.contains("\u{0}") {
+        return .None
+    }
+    let p = raw.trim()
+    if p.is_empty() || p == "." {
+        return .Some((roots[0].clone(), roots[0].clone()))
+    }
+    for seg in p.split("/") {
+        if seg == ".." {
+            return .None
+        }
+    }
+    if !p.starts_with("/") {
+        let rel = if p.starts_with("./") { paraclet.util.from(p, 2) } else { p }
+        return .Some((roots[0].clone(), trim_slash("${roots[0]}/$rel")))
+    }
+    let clean = trim_slash(p)
+    for r in roots {
+        if clean == r || clean.starts_with("$r/") {
+            return .Some((r.clone(), clean))
+        }
+    }
+    .None
+}
+
+/// Is there a symbolic link between the root and the path (the path
+/// included)? Then it is not read.
+priv fn through_link(root: str, full: str) -> bool needs { std.sys.Fs } {
+    if full == root {
+        return false
+    }
+    let rest = paraclet.util.from(full, root.len() + 1)
+    let at = root.clone()
+    for seg in rest.split("/") {
+        if seg.is_empty() || seg == "." {
+            continue
+        }
+        at = "$at/$seg"
+        let st = std.sys.Fs.stat(at) catch {
+            std.sys.IoError { .. } => return false,
+        }
+        if st.kind == std.sys.FileKind.Symlink {
+            return true
+        }
+    }
+    false
+}
+
+priv fn outside(b: Toolbox, raw: str) -> str {
+    let roots = b.roots()
+    if roots.is_empty() {
+        return "Error: there is no folder to read."
+    }
+    "Error: $raw is outside the folders you may read (${std.text.join(roots, ", ")})."
+}
+
+/// Holds a NUL byte early on: not text.
+priv fn binary(text: str) -> bool {
+    let n = std.num.min(text.len(), 8000)
+    for i in 0..n {
+        if text.byte(i) == 0 {
+            return true
+        }
+    }
+    false
+}
+
+/// `read`: a file with numbered lines, or a folder's entries.
+pub fn read_file(b: Toolbox, raw: str, offset: u64, limit: u64) -> str needs { std.sys.Fs } {
+    let .Some(found) = resolve(b.roots(), raw) else { return outside(b, raw) }
+    let (root, full) = found
+    if through_link(root, full) {
+        return "Error: $raw goes through a symbolic link, which is not followed."
+    }
+    let st = std.sys.Fs.stat(full) catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { "Error: $raw does not exist." } else { "Error: cannot read $raw ($kind)." },
+    }
+    if st.kind == std.sys.FileKind.Dir {
+        let names: Vec<str> = []
+        for e in std.sys.Fs.list(full) ?? [] {
+            if e.name == ".engagement.lock" {
+                continue
+            }
+            names.push(match e.kind {
+                .Dir => "${e.name}/",
+                .Symlink => "${e.name} (link, not followed)",
+                _ => e.name.clone(),
+            })
+        }
+        names.sort()
+        return "$full: ${names.len()} entr${if names.len() == 1 { "y" } else { "ies" }}\n${std.text.join(names, "\n")}"
+    }
+    if st.kind != std.sys.FileKind.File {
+        return "Error: $raw is not a regular file."
+    }
+    if st.len > MAX_FILE {
+        return "Error: $raw is ${st.len / 1_000_000} MB, too big; grep it instead."
+    }
+    let text = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { kind, .. } => return "Error: cannot read $raw ($kind).",
+        std.Malformed { .. } => return "Error: $raw is not UTF-8 text.",
+    }
+    if binary(text) {
+        return "Error: $raw is a binary file."
+    }
+    let lines = text.lines()
+    let first = std.num.max(offset, 1)
+    if first > lines.len() && lines.len() > 0 {
+        return "Error: $raw has ${lines.len()} line(s)."
+    }
+    let count = std.num.min(std.num.max(limit, 1), 2000)
+    let last = std.num.min(lines.len(), first - 1 + count)
+    let out = "$full, lines $first to $last of ${lines.len()}:\n"
+    for i in (first - 1)..last {
+        out.push("${i + 1}| ${paraclet.util.clip(lines[i], 2000)}\n")
+    }
+    if last < lines.len() {
+        out.push("(${lines.len() - last} more line(s): read on with offset ${last + 1})\n")
+    }
+    out
+}
+
+/// Does `name` match a glob of one path segment (`*` and `?`)?
+pub fn glob_segment(pattern: str, name: str) -> bool {
+    let p = std.bytes.of_str(pattern)
+    let n = std.bytes.of_str(name)
+    let pi: u64 = 0
+    let ni: u64 = 0
+    let star: Option<u64> = .None
+    let back: u64 = 0
+    while ni < n.len() {
+        if pi < p.len() && (p[pi] == 0x3fu8 || p[pi] == n[ni]) {
+            pi += 1
+            ni += 1
+        } else if pi < p.len() && p[pi] == 0x2au8 {
+            star = .Some(pi)
+            back = ni
+            pi += 1
+        } else if star is .Some(s) {
+            pi = s + 1
+            back += 1
+            ni = back
+        } else {
+            return false
+        }
+    }
+    while pi < p.len() && p[pi] == 0x2au8 {
+        pi += 1
+    }
+    pi == p.len()
+}
+
+/// Does a relative path match a glob, where `**` spans any number of
+/// folders? A pattern without `/` matches the file name alone.
+pub fn glob_match(pattern: str, path: str) -> bool {
+    if !pattern.contains("/") {
+        let parts = path.split("/")
+        return glob_segment(pattern, parts[parts.len() - 1])
+    }
+    glob_parts(pattern.split("/"), 0, path.split("/"), 0)
+}
+
+priv fn glob_parts(p: Vec<str>, i: u64, s: Vec<str>, j: u64) -> bool {
+    if i == p.len() {
+        return j == s.len()
+    }
+    if p[i] == "**" {
+        let k = j
+        while k <= s.len() {
+            if glob_parts(p, i + 1, s, k) {
+                return true
+            }
+            k += 1
+        }
+        return false
+    }
+    if j == s.len() {
+        return false
+    }
+    glob_segment(p[i], s[j]) && glob_parts(p, i + 1, s, j + 1)
+}
+
+/// The files under a folder, as paths relative to it, sorted. Symbolic
+/// links are left out, so are the lock and hidden folders.
+priv fn walk(dir: str, rel: str, depth: u64, mut seen: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    if depth > 12 || seen > MAX_WALK {
+        return
+    }
+    let here = if rel.is_empty() { dir.clone() } else { "$dir/$rel" }
+    let entries = std.sys.Fs.list(here) ?? []
+    entries.sort_by { x, y => x.name.cmp(y.name) }
+    for e in entries {
+        seen += 1
+        if seen > MAX_WALK {
+            return
+        }
+        if e.name == ".engagement.lock" || e.name == ".git" {
+            continue
+        }
+        let child = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+        if e.kind == std.sys.FileKind.Dir {
+            walk(dir, child, depth + 1, mut seen, mut out)
+        } else if e.kind == std.sys.FileKind.File {
+            out.push(child)
+        }
+    }
+}
+
+/// `glob`: the files whose path matches.
+pub fn glob_files(b: Toolbox, pattern: str, raw: str) -> str needs { std.sys.Fs } {
+    if pattern.trim().is_empty() {
+        return "Error: the pattern is empty."
+    }
+    let .Some(found) = resolve(b.roots(), raw) else { return outside(b, raw) }
+    let (root, full) = found
+    if through_link(root, full) {
+        return "Error: $raw goes through a symbolic link, which is not followed."
+    }
+    let files: Vec<str> = []
+    let seen: u64 = 0
+    walk(full, "", 0, mut seen, mut files)
+    let hits: Vec<str> = []
+    let total: u64 = 0
+    for f in files {
+        if glob_match(pattern.trim(), f) {
+            total += 1
+            if hits.len() < MAX_HITS {
+                hits.push("$full/$f")
+            }
+        }
+    }
+    if hits.is_empty() {
+        return "No file under $full matches $pattern."
+    }
+    "$total file(s)${if total > hits.len() { ", the first ${hits.len()}" } else { "" }}:\n${std.text.join(hits, "\n")}"
+}
+
+/// `grep`: the lines matching a regular expression.
+pub fn grep_files(b: Toolbox, pattern: str, raw: str, include: str) -> str needs { std.sys.Fs } {
+    if pattern.is_empty() {
+        return "Error: the pattern is empty."
+    }
+    let re = regex.Matcher.compile(pattern, regex.CompileOptions { budget: .Runtime }) catch {
+        regex.Refused { why, .. } => return "Error: the regular expression is refused: $why",
+    }
+    let .Some(found) = resolve(b.roots(), raw) else { return outside(b, raw) }
+    let (root, full) = found
+    if through_link(root, full) {
+        return "Error: $raw goes through a symbolic link, which is not followed."
+    }
+    let st = std.sys.Fs.stat(full) catch {
+        std.sys.IoError { kind, .. } => return if kind is .NotFound { "Error: $raw does not exist." } else { "Error: cannot read $raw ($kind)." },
+    }
+    let files: Vec<str> = []
+    if st.kind == std.sys.FileKind.File {
+        files.push(full.clone())
+    } else {
+        let rels: Vec<str> = []
+        let seen: u64 = 0
+        walk(full, "", 0, mut seen, mut rels)
+        for f in rels {
+            if include.trim().is_empty() || glob_match(include.trim(), f) {
+                files.push("$full/$f")
+            }
+        }
+    }
+    let hits: Vec<str> = []
+    let total: u64 = 0
+    for f in files {
+        let fst = std.sys.Fs.stat(f) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        if fst.len > MAX_FILE {
+            continue
+        }
+        let text = std.sys.Fs.read_text(f) catch {
+            std.sys.IoError { .. } => continue,
+            std.Malformed { .. } => continue,
+        }
+        if binary(text) {
+            continue
+        }
+        let lines = text.lines()
+        for i in 0..lines.len() {
+            if regex.is_match(re, lines[i]) {
+                total += 1
+                if hits.len() < MAX_HITS {
+                    hits.push("$f:${i + 1}: ${paraclet.util.clip(lines[i].trim(), 300)}")
+                }
+            }
+        }
+    }
+    if hits.is_empty() {
+        return "No line matches $pattern under $full."
+    }
+    "$total matching line(s)${if total > hits.len() { ", the first ${hits.len()}" } else { "" }}:\n${std.text.join(hits, "\n")}"
+}

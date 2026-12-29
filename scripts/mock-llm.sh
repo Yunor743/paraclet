@@ -54,6 +54,13 @@ if [[ "$method" == GET && "$path" == /v1/products/vsftpd_project/vsftpd/versions
   reply "200 OK" "application/json" '{"found":true,"product":"vsftpd_project:vsftpd","version":"3.0.3","version_known":true,"advisories_total":3,"count":3,"by_severity":{"critical":1,"high":1,"medium":1},"advisories":[{"cve":"CVE-2099-0001","name":"Mock vsftpd - Command Injection","severity":"critical","cvss_score":9.8,"epss_score":0.5,"match":{"basis":"exact_version","affected":["3.0.3"]},"exploitation":{"known_exploited":false,"public_exploit":true,"public_exploit_count":2,"nuclei_template":{"id":"CVE-2099-0001"}}},{"cve":"CVE-2099-0002","name":"Mock vsftpd - Auth Bypass","severity":"high","cvss_score":8.1,"match":{"basis":"range","affected":["< 3.0.4"]},"exploitation":{"known_exploited":true,"known_exploited_since":"2099-01-01","known_exploited_by":["cisa"],"public_exploit":false}},{"cve":"CVE-2099-0003","severity":"medium","cvss_score":5.0}]}'
   exit 0
 fi
+# A fake SearXNG, for the web search tool ([tools] searxng_url pointing
+# here). The queries are logged, so a test can check what left.
+if [[ "$method" == GET && "$path" == /search\?q=* ]]; then
+  echo "search: $path" >&2
+  reply "200 OK" "application/json" '{"results":[{"title":"vsftpd 3.0.3 advisory","url":"https://example.org/vsftpd","content":"lantern-search-9: no public exploit for 3.0.3"}]}'
+  exit 0
+fi
 if [[ "$method" == GET && "$path" == /v1/products/* ]]; then
   reply "404 Not Found" "application/json" '{"found":false,"error":"not found"}'
   exit 0
@@ -83,6 +90,18 @@ fi
 if [[ "$body" == *'read the detailed version'* ]]; then
   reply "200 OK" "application/json" '{"choices":[{"message":{"role":"assistant","content":"## Why anonymous FTP first\nvsftpd 3.0.3 answered on 21 (lantern-detail-7): an anonymous login is the cheapest check."}}]}'
   exit 0
+fi
+# With tools, an introspection first calls some (two of them aimed at the
+# target, which must be refused), then reads their results.
+if [[ "$body" == *'think it through'* && "$body" == *'"tools":['* && "$body" != *'"role":"tool"'* ]]; then
+  echo "introspect: tools offered" >&2
+  reply "200 OK" "application/json" '{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"t1","type":"function","function":{"name":"session_search","arguments":"{\"query\":\"vsftpd\"}"}},{"id":"t2","type":"function","function":{"name":"read_finding","arguments":"{\"id\":\"F1\"}"}},{"id":"t3","type":"function","function":{"name":"websearch","arguments":"{\"query\":\"vsftpd 3.0.3 exploit\"}"}},{"id":"t4","type":"function","function":{"name":"websearch","arguments":"{\"query\":\"anonymous ftp 10.10.11.42\"}"}},{"id":"t5","type":"function","function":{"name":"webfetch","arguments":"{\"url\":\"http://10.10.11.42/\"}"}}]},"finish_reason":"tool_calls"}]}'
+  exit 0
+fi
+if [[ "$body" == *'think it through'* && "$body" == *'"role":"tool"'* ]]; then
+  [[ "$body" == *'lantern-search-9'* ]] && echo "introspect: search results read" >&2
+  [[ "$body" == *'hit(s) for'* ]] && echo "introspect: session searched" >&2
+  [[ "$body" == *'Refused, nothing was sent'* && "$body" == *'Refused, nothing was fetched'* ]] && echo "introspect: target calls refused" >&2
 fi
 if [[ "$body" == *'think it through'* ]]; then
   brain_reply '{\"summary\": \"The FTP service and the backups may chain.\", \"hypotheses\": [{\"title\": \"Backups on FTP hold credentials\", \"target\": \"10.10.11.42:21\", \"rationale\": \"anonymous FTP may list backups\", \"steps\": [\"ftp anonymous@10.10.11.42\", \"get backup.zip\"], \"links\": [\"F1\", \"hosts/10.10.11.42\"]}], \"close\": [{\"finding\": \"F1\", \"proof\": \"already ruled by the human, must be refused\"}, {\"finding\": \"F2\", \"proof\": \"nc 10.10.11.42 21 now answers vsftpd 3.0.5, which is patched\"}]}'

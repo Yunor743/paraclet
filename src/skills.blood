@@ -98,6 +98,19 @@ pub fn merge(builtin: Vec<Skill>, user: Vec<Skill>, disabled: Vec<str>) -> Vec<S
     kept
 }
 
+/// What the system prompt gains when the `skill` tool loads the guides:
+/// only each skill's name and situation.
+pub fn list_section(skills: Vec<Skill>) -> str {
+    if skills.is_empty() {
+        return ""
+    }
+    let out = "\n\n# Skills\nEach skill is a guide for one situation. When the situation comes up, load its guide with the skill tool and follow it.\n"
+    for s in skills {
+        out.push("- ${s.name}: ${s.description}\n")
+    }
+    out
+}
+
 /// What the system prompt gains: every skill, its situation first.
 pub fn prompt_section(skills: Vec<Skill>) -> str {
     if skills.is_empty() {

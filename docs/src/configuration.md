@@ -197,3 +197,29 @@ Vulnerability lookups, see [Skills and vulnerability intel](skills.md).
 | `api_key_env` | `""` | **Name** of the variable holding an optional key (higher rate limits). |
 | `timeout_secs` | `20` | Longest wait for one request. |
 | `max_per_hour` | `60` | Most lookups an hour; the others wait. |
+
+## `[tools]`
+
+Tools the learning and the introspection may call, see
+[Brain and introspection](brain.md#tools). The live analyses never get any.
+
+| Key | Default | Role |
+|---|---|---|
+| `enabled` | `true` | Give the background passes their tools. |
+| `max_steps` | `8` | Rounds of tool calls in one pass; then the model has to answer. |
+| `max_result_chars` | `12000` | Longest tool result given back to the model. A long pass gets shorter ones. |
+| `session_search` | `true` | Search every run's journal: commands with their output, analyses, full-screen views. |
+| `read_note` | `true` | Read a note of the vault. |
+| `read_finding` | `true` | Read a finding in full, with your verdicts and notes. |
+| `skill` | `true` | Load a skill's guide when it is needed (the prompt then only lists the skills). |
+| `read`, `glob`, `grep` | `true` | Read, find and search files in the engagement folder and `roots`. |
+| `roots` | `[]` | More folders the file tools may read: your loot, your scans. |
+| `subagent` | `true` | Hand a side question to a subagent with the same tools. |
+| `subagent_max_steps` | `5` | Its rounds of tool calls. |
+| `websearch` | `false` | Search the web. |
+| `webfetch` | `false` | Read a public web page. |
+| `search_provider` | `"random"` | `random` (Exa or Parallel, whichever answers, no key needed), `exa`, `parallel` or `searxng`. |
+| `searxng_url` | `""` | Your SearXNG instance, for `searxng`. |
+| `search_api_key_env` | `""` | **Name** of the variable holding a key for `search_provider` (optional). |
+| `blocked_terms` | `[]` | Words never sent out, like the client's name, on top of the engagement's hosts and addresses. |
+| `web_timeout_secs` | `30` | Longest wait for one web request. |

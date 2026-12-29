@@ -163,6 +163,48 @@ pub struct JournalConfig {
     path: str = ""
 }
 
+/// Tools the learning and the introspection may call (see src/tools/):
+/// never the live analyses, where a round trip would make the advice late.
+pub struct ToolsConfig {
+    enabled: bool = true
+    /// Rounds of tool calls in one pass; then the model has to answer.
+    max_steps: u64 = 8
+    /// Longest tool result given back to the model, in characters.
+    max_result_chars: u64 = 12000
+    /// Files: read, glob and grep, inside the engagement folder and `roots`.
+    read: bool = true
+    glob: bool = true
+    grep: bool = true
+    /// Folders the file tools may read besides the engagement folder (your
+    /// loot, your notes, scan outputs).
+    roots: Vec<str> = []
+    /// Paraclet's own memory: the session's journal, the vault, the findings.
+    session_search: bool = true
+    read_note: bool = true
+    read_finding: bool = true
+    /// Load a skill's guide when it is needed.
+    skill: bool = true
+    /// Hand a question to a subagent with the same tools (but this one).
+    subagent: bool = true
+    subagent_max_steps: u64 = 5
+    /// The web: off by default. What goes out is checked first, and a query
+    /// or a URL that names a target of the engagement is refused.
+    websearch: bool = false
+    webfetch: bool = false
+    /// "random" (Exa or Parallel, whichever answers, no key needed),
+    /// "exa", "parallel" or "searxng".
+    search_provider: str = "random"
+    /// Your SearXNG instance, for search_provider = "searxng".
+    searxng_url: str = ""
+    /// NAME of the environment variable holding a key for search_provider
+    /// (optional for Exa and Parallel).
+    search_api_key_env: str = ""
+    /// Words never sent out (the client's name...), on top of the hosts and
+    /// addresses of the engagement.
+    blocked_terms: Vec<str> = []
+    web_timeout_secs: u64 = 30
+}
+
 pub struct Config {
     tmux: TmuxConfig = TmuxConfig {}
     state: StateConfig = StateConfig {}
@@ -176,6 +218,7 @@ pub struct Config {
     brain: BrainConfig = BrainConfig {}
     skills: SkillsConfig = SkillsConfig {}
     intel: IntelConfig = IntelConfig {}
+    tools: ToolsConfig = ToolsConfig {}
 }
 
 /// Configuration error, with a message ready to print.
@@ -227,6 +270,8 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
             for kv in entries { read_skills(mut cfg.skills, kv)? }
         } else if section == "intel" {
             for kv in entries { read_intel(mut cfg.intel, kv)? }
+        } else if section == "tools" {
+            for kv in entries { read_tools(mut cfg.tools, kv)? }
         } else {
             fail bad("unknown section [$section]")
         }
@@ -236,6 +281,11 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
     cfg.journal.path = expand_path(cfg.journal.path, base_dir, home)
     cfg.skills.dir = expand_path(cfg.skills.dir, base_dir, home)
     cfg.tmux.socket_path = expand_path(cfg.tmux.socket_path, base_dir, home)
+    let roots: Vec<str> = []
+    for r in cfg.tools.roots {
+        roots.push(expand_path(r, base_dir, home))
+    }
+    cfg.tools.roots = roots
     validate(cfg)?
     cfg
 }
@@ -270,6 +320,16 @@ pub fn validate(cfg: Config) fails { ConfigError } {
     }
     if !cfg.intel.api_key_env.is_empty() && !is_env_name(cfg.intel.api_key_env) {
         fail bad("[intel] api_key_env must be the NAME of an environment variable, not the key itself")
+    }
+    let p = cfg.tools.search_provider
+    if p != "random" && p != "exa" && p != "parallel" && p != "searxng" {
+        fail bad("[tools] search_provider must be \"random\", \"exa\", \"parallel\" or \"searxng\"")
+    }
+    if p == "searxng" && !cfg.tools.searxng_url.starts_with("http://") && !cfg.tools.searxng_url.starts_with("https://") {
+        fail bad("[tools] search_provider = \"searxng\" needs searxng_url, starting with http:// or https://")
+    }
+    if !cfg.tools.search_api_key_env.is_empty() && !is_env_name(cfg.tools.search_api_key_env) {
+        fail bad("[tools] search_api_key_env must be the NAME of an environment variable, not the key itself")
     }
 }
 
@@ -500,4 +560,29 @@ priv fn read_intel(mut c: IntelConfig, kv: toml.Entry) fails { ConfigError } {
     else if k == "timeout_secs" { c.timeout_secs = want_u64("intel", kv)? }
     else if k == "max_per_hour" { c.max_per_hour = want_u64("intel", kv)? }
     else { fail unknown("intel", kv) }
+}
+
+priv fn read_tools(mut c: ToolsConfig, kv: toml.Entry) fails { ConfigError } {
+    let k = kv.key.clone()
+    if k == "enabled" { c.enabled = want_bool("tools", kv)? }
+    else if k == "max_steps" { c.max_steps = want_u64("tools", kv)? }
+    else if k == "max_result_chars" { c.max_result_chars = want_u64("tools", kv)? }
+    else if k == "read" { c.read = want_bool("tools", kv)? }
+    else if k == "glob" { c.glob = want_bool("tools", kv)? }
+    else if k == "grep" { c.grep = want_bool("tools", kv)? }
+    else if k == "roots" { c.roots = want_strs("tools", kv)? }
+    else if k == "session_search" { c.session_search = want_bool("tools", kv)? }
+    else if k == "read_note" { c.read_note = want_bool("tools", kv)? }
+    else if k == "read_finding" { c.read_finding = want_bool("tools", kv)? }
+    else if k == "skill" { c.skill = want_bool("tools", kv)? }
+    else if k == "subagent" { c.subagent = want_bool("tools", kv)? }
+    else if k == "subagent_max_steps" { c.subagent_max_steps = want_u64("tools", kv)? }
+    else if k == "websearch" { c.websearch = want_bool("tools", kv)? }
+    else if k == "webfetch" { c.webfetch = want_bool("tools", kv)? }
+    else if k == "search_provider" { c.search_provider = want_str("tools", kv)? }
+    else if k == "searxng_url" { c.searxng_url = want_str("tools", kv)? }
+    else if k == "search_api_key_env" { c.search_api_key_env = want_str("tools", kv)? }
+    else if k == "blocked_terms" { c.blocked_terms = want_strs("tools", kv)? }
+    else if k == "web_timeout_secs" { c.web_timeout_secs = want_u64("tools", kv)? }
+    else { fail unknown("tools", kv) }
 }

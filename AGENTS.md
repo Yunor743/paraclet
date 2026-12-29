@@ -53,6 +53,12 @@ documentation lives in `docs/src/` (mdBook, published on GitHub Pages);
    is unaudited.
 10. **Paraclet's own pane** (`$TMUX_PANE`) is never watched, otherwise its
    advice feeds back into new analyses.
+11. **The brain's tools only read.** `src/tools/` never writes, never
+   touches tmux or a target; the file tools stay inside the engagement
+   folder and `[tools] roots` (no `..`, no symbolic link), and every web
+   query or URL goes through `guard_query` / `guard_url` first, so an
+   address, a host of the engagement or a blocked term never leaves. The
+   live analyses get no tools.
 
 ## Commands
 

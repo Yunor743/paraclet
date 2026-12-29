@@ -872,6 +872,9 @@ function renderIntrospection(s) {
       t.run ? h("span", null, `run ${t.run}`) : null),
     t.summary ? markdown(t.summary) : null,
     t.error ? h("p", { class: "error" }, t.error) : null,
+    (t.tools || []).length ? h("details", { class: "tool-trace" },
+      h("summary", null, `${t.tools.length} tool call${t.tools.length > 1 ? "s" : ""}`),
+      h("ol", null, t.tools.map((line) => h("li", { class: /refused/.test(line) ? "refused" : null }, line)))) : null,
     (t.hypotheses || []).length ? [h("p", { class: "muted" }, "Hypotheses"),
       h("ul", { class: "related" }, t.hypotheses.map((id) => h("li", null,
         h("button", { type: "button", class: "wikilink", onclick: () => { ui.selected = id; show("findings"); } }, (byId.get(id) || { title: `finding ${id}` }).title))))] : null,
@@ -916,6 +919,12 @@ function renderIntel(s) {
   fill($("skills-list"), skills.length
     ? skills.map((k) => h("li", null, h("strong", null, k.name), h("span", { class: "muted" }, ` ${k.source === "built-in" ? "built-in" : k.source}`), h("p", { class: "small" }, `When: ${k.description}`)))
     : h("li", { class: "empty" }, "No skill in use."));
+  const tools = (s.tools && s.tools.list) || [];
+  fill($("tools-list"), tools.length
+    ? tools.map((t) => h("li", { class: t.on ? "on" : "off" },
+      h("span", { class: "tool-name" }, t.name),
+      h("span", { class: "muted" }, !t.on ? " off" : t.name === "websearch" ? ` on, ${s.tools.provider}` : " on")))
+    : h("li", { class: "empty" }, "No tool."));
 }
 
 async function think() {

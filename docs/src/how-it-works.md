@@ -163,3 +163,12 @@ Analyses stream (SSE) and print line by line. 429, 5xx and network errors are
 retried (exponential backoff, `Retry-After` respected) unless part of the
 answer already arrived. Why curl: Blood's TLS stack is unaudited by its
 authors' own account; curl is battle-tested.
+
+Learning and introspection run with tools: the request carries their
+`tools`, the model answers with `tool_calls`, the background worker runs
+them and sends the results back as `tool` messages, until the model
+answers or its `max_steps` rounds are spent (the last round asks for an
+answer with `tool_choice: "none"`). The worker has no access to the main
+loop's state, so each job carries its toolbox: the config, the findings,
+the skills, the words never to send out and the secrets already masked.
+Each call comes back to the main loop as one line, kept with the thought.

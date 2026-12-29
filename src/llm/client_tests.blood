@@ -53,13 +53,13 @@ test "sse lines" {
 }
 
 test "completion and gate parsing" {
-    assert parse_completion("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}")? == "ok"
-    assert (try parse_completion("{\"error\":\"bad key\"}")) is .Err(e) && e.msg.contains("bad key")
+    assert parse_reply("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}")?.content == "ok"
+    assert (try parse_reply("{\"error\":\"bad key\"}")) is .Err(e) && e.msg.contains("bad key")
     // A reasoning model that used every token thinking: no content, "length".
     let starved = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"reasoning\":\"...\"},\"finish_reason\":\"length\"}]}"
-    assert (try parse_completion(starved)) is .Err(e) && e.out_of_tokens && e.msg.contains("max_tokens")
-    assert (try parse_completion("{\"choices\":[{\"message\":{\"content\":\"  \"},\"finish_reason\":\"length\"}]}")) is .Err(e) && e.out_of_tokens
-    assert (try parse_completion("{\"choices\":[{\"message\":{\"content\":null},\"finish_reason\":\"stop\"}]}")) is .Err(e) && !e.out_of_tokens
+    assert (try parse_reply(starved)) is .Err(e) && e.out_of_tokens && e.msg.contains("max_tokens")
+    assert (try parse_reply("{\"choices\":[{\"message\":{\"content\":\"  \"},\"finish_reason\":\"length\"}]}")) is .Err(e) && e.out_of_tokens
+    assert (try parse_reply("{\"choices\":[{\"message\":{\"content\":null},\"finish_reason\":\"stop\"}]}")) is .Err(e) && !e.out_of_tokens
     let v = parse_gate("Voici : {\"significant\": false, \"reason\": \"rien\"} fin")?
     assert !v.significant && v.reason == "rien"
     assert (try parse_gate("oui")) is .Err(_)
@@ -76,4 +76,30 @@ test "trailer and status classification" {
     assert status_error(401, "{}", 0).msg.contains("api_key_env")
     assert !status_error(404, "{}", 0).msg.contains("api_key_env")
     assert curl_exit_retryable(7) && !curl_exit_retryable(1)
+}
+
+test "tool calls are read and sent back as they came" {
+    let body = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"reasoning\":\"think\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"grep\",\"arguments\":\"{\\\"pattern\\\":\\\"ftp\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}"
+    let r = parse_reply(body)?
+    assert r.calls.len() == 1 && r.calls[0].id == "c1" && r.calls[0].name == "grep" && r.calls[0].arguments == "{\"pattern\":\"ftp\"}"
+    assert r.raw.contains("\"reasoning\":\"think\"")
+    // Without an id, one is made up, so the tool's answer can name it.
+    let bare = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"glob\",\"arguments\":{\"pattern\":\"*.md\"}}}]}}]}"
+    let b = parse_reply(bare)?
+    assert b.calls[0].id == "call_1" && b.calls[0].arguments == "{\"pattern\":\"*.md\"}" && b.raw.contains("\"id\":\"call_1\"")
+}
+
+test "the request carries the tools, their calls and their results" {
+    let c = sample_call("http://x")
+    c.messages.push(Msg.echo("{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[]}"))
+    c.messages.push(Msg.tool("c1", "21/tcp open"))
+    c.tools_json = "[{\"type\":\"function\",\"function\":{\"name\":\"grep\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]"
+    c.tool_choice = "none"
+    let v = std.json.Value.parse(request_body(c))?
+    assert v.get_view("tools") is .Some(t) && t.len() == 1
+    assert v.get_view("tool_choice") is .Some(tc) && tc.as_str() == .Some("none")
+    let ms = v.get_view("messages")
+    assert ms is .Some(m) && m.len() == 4
+    assert request_body(c).contains("{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"21/tcp open\"}")
+    assert !request_body(sample_call("http://x")).contains("\"tools\"")
 }

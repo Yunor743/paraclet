@@ -11,6 +11,11 @@ namespace paraclet.llm
 pub struct Msg {
     role: str
     content: str
+    /// The model's own message, as it sent it (with its tool calls and its
+    /// reasoning): sent back as is, some APIs insist on it.
+    raw: str = ""
+    /// Which tool call this message answers (role "tool").
+    tool_call_id: str = ""
 }
 
 pub fn Msg.system(content: str) -> Msg {
@@ -19,6 +24,32 @@ pub fn Msg.system(content: str) -> Msg {
 
 pub fn Msg.user(content: str) -> Msg {
     Msg { role: "user", content: content.clone() }
+}
+
+/// What a tool gave back, for the call `id`.
+pub fn Msg.tool(id: str, content: str) -> Msg {
+    Msg { role: "tool", content: content.clone(), tool_call_id: id.clone() }
+}
+
+/// The model's message holding tool calls, as it came.
+pub fn Msg.echo(raw: str) -> Msg {
+    Msg { role: "assistant", content: "", raw: raw.clone() }
+}
+
+/// A tool the model asked to run.
+pub struct ToolCall {
+    id: str
+    name: str
+    /// JSON object, as the model wrote it.
+    arguments: str
+}
+
+/// A model's answer: its text, or the tools it wants run first.
+pub struct Reply {
+    content: str
+    calls: Vec<ToolCall> = []
+    /// The assistant message as JSON, when it holds tool calls.
+    raw: str = ""
 }
 
 /// Settings for one call.
@@ -33,6 +64,10 @@ pub struct Call {
     connect_timeout_secs: u64
     timeout_secs: u64
     curl: str = "curl"
+    /// The `tools` array (JSON), "" for none.
+    tools_json: str = ""
+    /// "none" once the tool calls are spent: the model must answer.
+    tool_choice: str = ""
 }
 
 /// A failed call, with what we need to decide whether to retry.
@@ -44,6 +79,8 @@ pub struct LlmError {
     /// The model stopped at max_tokens before writing anything (it spent
     /// them reasoning): worth one more try with more room.
     out_of_tokens: bool = false
+    /// HTTP status, when the server answered.
+    status: u64 = 0
 }
 
 impl std.Show for LlmError {
@@ -69,9 +106,22 @@ pub fn request_body(c: Call) -> str {
             out.push(",")
         }
         let m = c.messages[i].clone()
-        out.push("{\"role\":${paraclet.util.json_str(m.role)},\"content\":${paraclet.util.json_str(m.content)}}")
+        if !m.raw.is_empty() {
+            out.push(m.raw)
+        } else if !m.tool_call_id.is_empty() {
+            out.push("{\"role\":\"tool\",\"tool_call_id\":${paraclet.util.json_str(m.tool_call_id)},\"content\":${paraclet.util.json_str(m.content)}}")
+        } else {
+            out.push("{\"role\":${paraclet.util.json_str(m.role)},\"content\":${paraclet.util.json_str(m.content)}}")
+        }
     }
-    out.push("],\"stream\":${if c.stream { "true" } else { "false" }}")
+    out.push("]")
+    if !c.tools_json.is_empty() {
+        out.push(",\"tools\":${c.tools_json}")
+        if !c.tool_choice.is_empty() {
+            out.push(",\"tool_choice\":${paraclet.util.json_str(c.tool_choice)}")
+        }
+    }
+    out.push(",\"stream\":${if c.stream { "true" } else { "false" }}")
     out.push(",\"temperature\":${format_temperature(c.temperature)}")
     out.push(",\"max_tokens\":${c.max_tokens}}")
     out
@@ -189,8 +239,8 @@ priv fn error_text(err: std.json.Value) -> str {
     err.encode()
 }
 
-/// Content of a non-streamed JSON answer.
-pub fn parse_completion(body: str) -> str fails { LlmError } {
+/// A non-streamed JSON answer: its text, or the tool calls it holds.
+pub fn parse_reply(body: str) -> Reply fails { LlmError } {
     let v = std.json.Value.parse(body.trim()) catch {
         std.json.Bad { .. } => fail LlmError { msg: "unreadable answer: ${paraclet.util.clip(body.trim(), 300)}" },
     }
@@ -200,12 +250,16 @@ pub fn parse_completion(body: str) -> str fails { LlmError } {
     if v.get_view("choices") is .Some(choices) {
         if choices.at_view(0) is .Some(first) {
             if first.get_view("message") is .Some(m) {
+                let text = ""
                 if m.get_view("content") is .Some(c) {
-                    if c.as_str() is .Some(text) {
-                        if !text.trim().is_empty() {
-                            return text.clone()
-                        }
-                    }
+                    text = c.as_str() ?? ""
+                }
+                let calls = tool_calls(m)
+                if !calls.is_empty() {
+                    return Reply { content: text, calls, raw: echo_message(m) }
+                }
+                if !text.trim().is_empty() {
+                    return Reply { content: text }
                 }
             }
         }
@@ -214,6 +268,64 @@ pub fn parse_completion(body: str) -> str fails { LlmError } {
         fail LlmError { msg: "the model spent its whole max_tokens before writing an answer (it reasons first): raise max_tokens, or pick a model that does not reason", out_of_tokens: true }
     }
     fail LlmError { msg: "answer without content: ${paraclet.util.clip(body.trim(), 300)}" }
+}
+
+/// The tool calls of an assistant message (`tool_calls[].function`).
+priv fn tool_calls(m: std.json.Value) -> Vec<ToolCall> {
+    let out: Vec<ToolCall> = []
+    let .Some(list) = m.get_view("tool_calls") else { return out }
+    let i: u64 = 0
+    while list.at_view(i) is .Some(tc) {
+        i += 1
+        let .Some(f) = tc.get_view("function") else { continue }
+        let name = match f.get_view("name") {
+            .Some(n) => n.as_str() ?? "",
+            .None => "",
+        }
+        if name.is_empty() {
+            continue
+        }
+        // Arguments come as a JSON string; a few servers send the object.
+        let args = match f.get_view("arguments") {
+            .Some(a) => a.as_str() ?? a.encode(),
+            .None => "{}",
+        }
+        let id = match tc.get_view("id") {
+            .Some(x) => x.as_str() ?? "",
+            .None => "",
+        }
+        out.push(ToolCall { id: if id.is_empty() { "call_$i" } else { id }, name, arguments: if args.trim().is_empty() { "{}" } else { args } })
+    }
+    out
+}
+
+/// The assistant message to send back: as it came, with an id on every
+/// call (a few servers leave it out) and a content that is never null.
+priv fn echo_message(m: std.json.Value) -> str {
+    let calls = tool_calls(m)
+    let raw = m.encode()
+    let missing_id = false
+    if m.get_view("tool_calls") is .Some(list) {
+        let i: u64 = 0
+        while list.at_view(i) is .Some(tc) {
+            i += 1
+            if tc.get_view("id") is .None {
+                missing_id = true
+            }
+        }
+    }
+    if !missing_id {
+        return raw
+    }
+    let items: Vec<str> = []
+    for c in calls {
+        items.push("{\"id\":${paraclet.util.json_str(c.id)},\"type\":\"function\",\"function\":{\"name\":${paraclet.util.json_str(c.name)},\"arguments\":${paraclet.util.json_str(c.arguments)}}}")
+    }
+    let text = match m.get_view("content") {
+        .Some(c) => c.as_str() ?? "",
+        .None => "",
+    }
+    "{\"role\":\"assistant\",\"content\":${paraclet.util.json_str(text)},\"tool_calls\":[${std.text.join(items, ",")}]}"
 }
 
 /// Why the first choice ended ("stop", "length"...), "" when not said.
@@ -278,18 +390,18 @@ pub fn split_trailer(raw: str) -> Trailer {
 pub fn status_error(status: u64, body: str, retry_after_secs: u64) -> LlmError {
     let detail = paraclet.util.clip(body.trim(), 300)
     if status == 429 {
-        return LlmError { msg: "HTTP 429 (too many requests): $detail", retryable: true, retry_after_ms: retry_after_secs * 1000 }
+        return LlmError { msg: "HTTP 429 (too many requests): $detail", retryable: true, retry_after_ms: retry_after_secs * 1000, status }
     }
     if status >= 500 {
-        return LlmError { msg: "HTTP $status: $detail", retryable: true, retry_after_ms: retry_after_secs * 1000 }
+        return LlmError { msg: "HTTP $status: $detail", retryable: true, retry_after_ms: retry_after_secs * 1000, status }
     }
     if status == 0 {
         return LlmError { msg: "no HTTP answer: $detail", retryable: true }
     }
     if status == 401 || status == 403 {
-        return LlmError { msg: "HTTP $status: $detail (the API refused the key: check api_key_env in [llm], and that the variable is exported in the shell that starts paraclet; `paraclet check` tells which)" }
+        return LlmError { msg: "HTTP $status: $detail (the API refused the key: check api_key_env in [llm], and that the variable is exported in the shell that starts paraclet; `paraclet check` tells which)", status }
     }
-    LlmError { msg: "HTTP $status: $detail" }
+    LlmError { msg: "HTTP $status: $detail", status }
 }
 
 /// curl exit codes worth another try (network, timeout).

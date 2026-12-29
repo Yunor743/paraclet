@@ -91,6 +91,8 @@ pub struct Options {
     self_pane: str = ""
     /// Optional securitycontext.com key (from [intel] api_key_env).
     intel_key: str = ""
+    /// Optional key of the web search provider (from [tools] search_api_key_env).
+    search_key: str = ""
 }
 
 /// `HH:MM:SS` for a wall clock time (ms), with the local UTC offset (s).

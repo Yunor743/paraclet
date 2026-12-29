@@ -51,6 +51,9 @@ pub struct Redactor {
     rules: Vec<Rule>
     map: Map<str, str> = Map.new()
     enabled: bool
+    /// Placeholders are `<${prefix}N>`: the tools use their own, so theirs
+    /// never collide with the ones the main loop hands out.
+    prefix: str = "SECRET_"
 }
 
 /// A redaction pattern the regex engine refused.
@@ -79,6 +82,24 @@ pub fn Redactor.new(cfg: paraclet.config.RedactConfig, enabled: bool) -> Redacto
 
 pub fn Redactor.enabled(r: Redactor) -> bool {
     r.enabled
+}
+
+/// The secrets masked so far, each with its placeholder.
+pub fn Redactor.known(r: Redactor) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for k in r.map.keys_view() {
+        out.push((k.clone(), r.map.lookup(k) ?? "<SECRET>"))
+    }
+    out
+}
+
+/// Takes secrets masked elsewhere, with their placeholders.
+pub fn Redactor.learn(mut r: Redactor, known: Vec<(str, str)>) {
+    for kv in known {
+        if !r.map.contains(kv.0) {
+            r.map.insert(kv.0.clone(), kv.1.clone())
+        }
+    }
 }
 
 /// Number of distinct secrets seen since startup.
@@ -124,7 +145,7 @@ priv fn Redactor.placeholder(mut r: Redactor, value: str) -> str {
     if r.map.lookup(value) is .Some(p) {
         return p.clone()
     }
-    let p = "<SECRET_${r.map.len() + 1}>"
+    let p = "<${r.prefix}${r.map.len() + 1}>"
     r.map.insert(value.clone(), p.clone())
     p
 }

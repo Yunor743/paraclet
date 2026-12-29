@@ -30,6 +30,8 @@ pub struct Thought {
     closed: Vec<u64> = []
     /// Findings a learning caught in the replay, that no analysis reported.
     caught: Vec<u64> = []
+    /// The tools it called, one line each ("websearch: vsftpd 2.3.4").
+    tools: Vec<str> = []
     error: str = ""
 }
 
@@ -50,7 +52,11 @@ pub fn thought_event(t: Thought) -> str {
     for c in t.caught {
         caught.push("$c")
     }
-    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"error\":${js(t.error)}}\n"
+    let tools = []
+    for s in t.tools {
+        tools.push(js(s))
+    }
+    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"caught\":[${std.text.join(caught, ",")}],\"tools\":[${std.text.join(tools, ",")}],\"error\":${js(t.error)}}\n"
 }
 
 /// The brain is on: enabled, and there is an engagement folder to keep it.
@@ -271,10 +277,96 @@ pub fn App.brain_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) need
     }
 }
 
+/// What the tools of a pass work with, `.None` when no tool is on.
+pub fn App.toolbox(mut a: App) -> Option<paraclet.tools.Toolbox> {
+    if !a.cfg.tools.enabled {
+        return .None
+    }
+    let docs: Vec<paraclet.tools.FindingDoc> = []
+    let blocked: Vec<str> = []
+    for t in a.cfg.tools.blocked_terms {
+        if !t.trim().is_empty() {
+            blocked.push(t.trim().lower())
+        }
+    }
+    for t in paraclet.tools.scope_terms(a.engagement) {
+        if !blocked.contains(t) {
+            blocked.push(t.clone())
+        }
+    }
+    for t in a.opts.targets {
+        for s in paraclet.tools.scope_terms(t) {
+            if !blocked.contains(s) {
+                blocked.push(s.clone())
+            }
+        }
+    }
+    for f in a.findings.findings.clone() {
+        let target = if f.target.is_empty() { "" } else { " · ${f.target}" }
+        let line = "F${f.id} [${f.severity.label()}] ${f.title}$target (${verdict_text(f)})"
+        let text = "# [[F${f.id}]] ${f.title}\nseverity: ${f.severity.label()}\ntarget: ${f.target}\nstatus: ${verdict_text(f)}\nseen: ${f.seen} time(s), from ${if f.label.is_empty() { "an analysis" } else { f.label.clone() }}\n"
+        if !f.evidence.is_empty() {
+            text.push("\n## Evidence\n${f.evidence}\n")
+        }
+        if !f.action.is_empty() {
+            text.push("\n## Next step\n${f.action}\n")
+        }
+        for n in f.notes {
+            text.push("\n## Human note\n${a.redactor.redact(n.text)}\n")
+        }
+        docs.push(paraclet.tools.FindingDoc { id: f.id, line: a.redactor.mask_known(line), text: a.redactor.mask_known(text) })
+        for s in paraclet.tools.scope_terms(f.target) {
+            if !blocked.contains(s) {
+                blocked.push(s.clone())
+            }
+        }
+    }
+    let b = paraclet.tools.Toolbox {
+        cfg: a.cfg.tools.clone(),
+        save: a.opts.save.clone(),
+        skills: a.skills.clone(),
+        findings: docs,
+        blocked,
+        redact: a.cfg.redact.clone(),
+        redact_on: a.redactor.enabled(),
+        known: a.redactor.known(),
+        search_key: a.opts.search_key.clone(),
+        curl: a.cfg.llm.curl.clone(),
+        tz_offset: a.tz_offset,
+    }
+    if b.names().is_empty() { .None } else { .Some(b) }
+}
+
+priv fn verdict_text(f: paraclet.findings.Finding) -> str {
+    if f.ai_locked() {
+        return "the human corrected your autoclose: leave it alone"
+    }
+    if f.ai_tag == paraclet.findings.AI_AUTOCLOSED {
+        return "you closed it as a false positive: ${f.verdict_comment}"
+    }
+    if f.verdict == paraclet.findings.FALSE_POSITIVE {
+        return "FALSE POSITIVE according to the human: ${f.verdict_comment}"
+    }
+    if f.verdict == paraclet.findings.TRUE_POSITIVE {
+        return "confirmed by the human: ${f.verdict_comment}"
+    }
+    "awaiting the human's review"
+}
+
 /// Sends a learning or an introspection to the background worker.
 pub fn App.fire_thought(mut a: App, kind: str, reason: str, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Clock } {
     let learn = kind == "learn"
-    let system = if learn { paraclet.llm.LEARN_SYSTEM_PROMPT } else { "${paraclet.llm.INTROSPECT_SYSTEM_PROMPT}${paraclet.skills.prompt_section(a.skills)}" }
+    let tools = a.toolbox()
+    // With the skill tool, the guides are loaded when needed: only their
+    // names and situations go in the prompt.
+    let skills = match tools {
+        .Some(b) => if b.has("skill") { paraclet.skills.list_section(a.skills) } else { paraclet.skills.prompt_section(a.skills) },
+        .None => paraclet.skills.prompt_section(a.skills),
+    }
+    let system = if learn { paraclet.llm.LEARN_SYSTEM_PROMPT } else { "${paraclet.llm.INTROSPECT_SYSTEM_PROMPT}$skills" }
+    if tools is .Some(b) {
+        system.push(b.prompt_section())
+    }
     let message = if learn { a.learn_message() } else { a.introspect_message() }
     let model = if a.cfg.brain.model.is_empty() { a.cfg.llm.model.clone() } else { a.cfg.brain.model.clone() }
     let id = a.next_id
@@ -284,6 +376,7 @@ pub fn App.fire_thought(mut a: App, kind: str, reason: str, jobs: std.sync.Chann
         call: a.call_for(model, [paraclet.llm.Msg.system(system), paraclet.llm.Msg.user(message)], false, a.cfg.brain.max_tokens),
         max_retries: a.cfg.llm.max_retries,
         retry_initial_ms: a.cfg.llm.retry_initial_ms,
+        tools,
     }
     if jobs.send(job) is .Err(_) {
         return
@@ -554,16 +647,19 @@ priv fn App.caught_finding(mut a: App, r: paraclet.findings.Reported, thought: u
 /// The answer to a learning or an introspection. Returns false when the
 /// outcome belongs to something else.
 pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
-    let id = match o {
-        .Delta { id, .. } => id,
-        .Done { id, .. } => id,
-        .Skipped { id, .. } => id,
-        .Failed { id, .. } => id,
-    }
+    let id = o.job()
     if a.thought_job == 0 || id != a.thought_job {
         return false
     }
     if o is .Delta { .. } {
+        return true
+    }
+    if o is .Step { text, .. } {
+        let last = a.thoughts.len() - 1
+        if a.thoughts[last].tools.len() < 200 {
+            a.thoughts[last].tools.push(a.redactor.mask_known(text))
+            a.dirty = true
+        }
         return true
     }
     a.thought_job = 0

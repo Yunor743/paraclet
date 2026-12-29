@@ -1,5 +1,6 @@
 /// Task that runs model calls one at a time, outside the main loop: the gate
-/// first (when one is set up), then the advisor.
+/// first (when one is set up), then the advisor. A job with a toolbox (the
+/// learning, the introspection) may call tools along the way.
 namespace paraclet.llm
 
 pub struct Job {
@@ -9,17 +10,34 @@ pub struct Job {
     gate: Option<Call> = .None
     max_retries: u64
     retry_initial_ms: u64
+    /// The tools the model may call, `.None` for none.
+    tools: Option<paraclet.tools.Toolbox> = .None
 }
 
 pub enum Outcome {
     Delta { id: u64, text: str }
+    /// A tool the model called (one line, already redacted).
+    Step { id: u64, text: str }
     Done { id: u64, text: str }
     Skipped { id: u64, reason: str }
     Failed { id: u64, error: str }
 }
 
+/// The job an outcome belongs to.
+pub fn Outcome.job(o: Outcome) -> u64 {
+    match o {
+        .Delta { id, .. } => id,
+        .Step { id, .. } => id,
+        .Done { id, .. } => id,
+        .Skipped { id, .. } => id,
+        .Failed { id, .. } => id,
+    }
+}
+
 /// Handles jobs until the channel closes. `stop` interrupts the running call.
-pub fn run_worker(jobs: std.sync.Channel<Job>, out: std.sync.Channel<Outcome>, stop: std.sync.Atomic<bool>) needs { std.sys.Process, std.sys.Clock } {
+pub fn run_worker(jobs: std.sync.Channel<Job>, out: std.sync.Channel<Outcome>, stop: std.sync.Atomic<bool>) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    // Which search provider answers, kept from one pass to the next.
+    let web = paraclet.tools.WebState {}
     loop {
         let job = jobs.recv() catch {
             std.sync.ChannelClosed { .. } => return,
@@ -35,9 +53,14 @@ pub fn run_worker(jobs: std.sync.Channel<Job>, out: std.sync.Channel<Outcome>, s
             }
             // The gate failed or made no sense: ask the advisor anyway.
         }
-        let r = try chat(job.call, job.max_retries, job.retry_initial_ms, { d =>
-            let _ = out.send(Outcome.Delta { id, text: d.clone() })
-        }, { => stop.load(std.sync.Ordering.Relaxed) })
+        let r = match job.tools {
+            .Some(b) => try paraclet.tools.run(job.call, b, mut web, job.max_retries, job.retry_initial_ms, { s =>
+                let _ = out.send(Outcome.Step { id, text: s.clone() })
+            }, { => stop.load(std.sync.Ordering.Relaxed) }),
+            .None => try chat(job.call, job.max_retries, job.retry_initial_ms, { d =>
+                let _ = out.send(Outcome.Delta { id, text: d.clone() })
+            }, { => stop.load(std.sync.Ordering.Relaxed) }),
+        }
         let _ = match r {
             .Ok(text) => out.send(Outcome.Done { id, text }),
             .Err(e) => out.send(Outcome.Failed { id, error: e.msg.clone() }),

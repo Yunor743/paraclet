@@ -106,5 +106,22 @@ pub fn run(cfg: paraclet.config.Config, path: str) -> u8 needs { std.sys.Env, st
             },
         }
     }
+    // Tools of the learning and the introspection
+    let on: Vec<str> = []
+    for n in paraclet.tools.ALL_TOOLS {
+        if paraclet.tools.tool_on(cfg.tools, n, paraclet.tools.Setting { has_save: true, has_skills: true }) {
+            on.push(n.clone())
+        }
+    }
+    line(true, "tools", if on.is_empty() { "off" } else { std.text.join(on, ", ") })
+    if cfg.tools.enabled && cfg.tools.websearch {
+        let where = if cfg.tools.search_provider == "searxng" { "SearXNG at ${cfg.tools.searxng_url}" } else if cfg.tools.search_provider == "random" { "Exa or Parallel, no key needed" } else { cfg.tools.search_provider.clone() }
+        let key = if cfg.tools.search_api_key_env.is_empty() { "" } else if (std.sys.Env.var(cfg.tools.search_api_key_env) ?? "").trim().is_empty() { ", but ${cfg.tools.search_api_key_env} is empty or not exported" } else { ", key from ${cfg.tools.search_api_key_env}" }
+        line(true, "web search", "$where$key; queries naming a target are refused")
+    }
+    for r in cfg.tools.roots {
+        let ok = std.sys.Fs.exists(r) ?? false
+        line(ok, "tools root $r", if ok { "readable by the file tools" } else { "missing" })
+    }
     if failures == 0 { 0 } else { 1 }
 }

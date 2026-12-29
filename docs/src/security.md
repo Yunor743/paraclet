@@ -124,6 +124,23 @@ vendor and the version, nothing else**: no host, no address, no terminal
 content (the end-to-end test checks it). The key, if you set one, goes
 through curl's standard input. `--no-intel` keeps every lookup on your side.
 
+## The tools of the brain
+
+Learning and introspection may call tools ([Brain](brain.md#tools)). They
+are read-only and never touch a target or tmux. The file tools only read
+the engagement folder and the folders of `[tools] roots`, refuse `..`, and
+never follow a symbolic link; what they read is redacted like the terminals.
+
+The web tools are **off by default**. When you turn them on, every query
+and every URL is checked before it leaves: one holding an IP address, a
+secret's placeholder, a host or domain of the engagement, a finding's
+target or one of `blocked_terms` is refused and never sent (the end-to-end
+test checks it), and `webfetch` never reads an address, `localhost` or an
+internal domain. A search engine keeps its queries: if the engagement says
+nothing may leave, keep `websearch` off or point it at your own SearXNG.
+Every call is listed under its pass in the Introspection tab and in the
+run's journal.
+
 ## Findings closed by the AI
 
 During introspection the model may close a finding still awaiting your

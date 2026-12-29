@@ -279,6 +279,7 @@ pass "verdicts and notes: saved, given to the model, false positives silenced"
 # vault), then thinks it over (a hypothesis becomes a finding).
 cp "$work/config.toml" "$work/brain.toml"
 printf '[brain]\nmode = "scheduled"\nlearn_every_minutes = 0\nintrospect_every_minutes = 0\n' >>"$work/brain.toml"
+printf '[tools]\nwebsearch = true\nwebfetch = true\nsearch_provider = "searxng"\nsearxng_url = "http://127.0.0.1:%s"\n' "$llm_port" >>"$work/brain.toml"
 "$bin" -c "$work/brain.toml" -S "$sock" --save "$save" >"$work/out7.txt" 2>"$work/err7.txt" &
 thinker=$!
 pids+=("$thinker")
@@ -301,6 +302,15 @@ grep -q '"type":"thought"' "$save/runs/001/events.jsonl" || fail "the thoughts a
 grep -q '"severity":"hypothesis"' "$save/engagement.json" || fail "the hypothesis did not become a finding"
 grep -q '"links":\["F1","hosts/10.10.11.42"\]' "$save/engagement.json" || fail "the hypothesis lost what it rests on"
 grep -q 'learn: session replayed' "$work/mock.log" || fail "the learning did not get the session replayed"
+# The introspection called tools: the memory and the web answered, and the
+# calls aimed at the target were refused without leaving.
+grep -q 'introspect: tools offered' "$work/mock.log" || fail "the introspection was not offered tools"
+grep -q 'introspect: session searched' "$work/mock.log" || fail "session_search gave nothing back"
+grep -q 'introspect: search results read' "$work/mock.log" || fail "the web search results did not reach the model"
+grep -q 'introspect: target calls refused' "$work/mock.log" || fail "a web call aimed at the target was not refused"
+grep -q 'search: /search?q=vsftpd%203.0.3%20exploit' "$work/mock.log" || fail "the web search did not reach the provider"
+grep 'search:' "$work/mock.log" | grep -q '10.10.11.42' && fail "a target reached the search provider"
+grep -q '"tools":\["session_search: vsftpd","read_finding: F1","websearch: vsftpd 3.0.3 exploit","websearch refused: it holds an IP address","webfetch refused: it points at an IP address"\]' "$save/runs/001/events.jsonl" || fail "the thought lost its tool calls"
 grep -q '"title":"FTP banner leaks the hostname lantern-ftp"' "$save/engagement.json" || fail "the finding the learning caught was not recorded"
 grep -q '+ \[low\] FTP banner leaks the hostname lantern-ftp' "$work/out7.txt" || fail "the finding the learning caught was not printed"
 # The introspection closed F2 with its proof; F1, ruled by the human, stays.

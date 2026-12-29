@@ -70,16 +70,11 @@ pub fn App.detail_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) nee
 /// The answer to a detail job. Returns false when the outcome belongs to
 /// something else.
 pub fn App.on_detail(mut a: App, o: paraclet.llm.Outcome) -> bool {
-    let id = match o {
-        .Delta { id, .. } => id,
-        .Done { id, .. } => id,
-        .Skipped { id, .. } => id,
-        .Failed { id, .. } => id,
-    }
+    let id = o.job()
     if a.detail_job == 0 || id != a.detail_job {
         return false
     }
-    if o is .Delta { .. } {
+    if o is .Delta { .. } || o is .Step { .. } {
         return true
     }
     a.detail_job = 0

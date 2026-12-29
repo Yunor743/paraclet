@@ -1,0 +1,594 @@
+/// The web tools, modelled on opencode's: `websearch` through a search
+/// provider, `webfetch` straight from the page. Both are off by default.
+///
+/// What leaves is checked first. A query or a URL that holds an address, a
+/// placeholder of a secret, a host or domain of the engagement, or one of
+/// `[tools] blocked_terms`, is refused and never sent: a search engine
+/// keeps its queries, and a fetch from Paraclet would touch the target.
+///
+/// Providers, as opencode does it: Exa and Parallel run free hosted MCP
+/// servers that need no key (`random` takes whichever answers, and moves to
+/// the other one when it is rate limited), or your own SearXNG instance.
+/// Everything goes through curl, like the model calls.
+namespace paraclet.tools
+
+const EXA_MCP: str = "https://mcp.exa.ai/mcp"
+const PARALLEL_MCP: str = "https://search.parallel.ai/mcp"
+
+/// Top-level domains of internal and lab networks: never fetched.
+const INTERNAL_TLDS: [str; 14] = ["local", "lan", "internal", "intranet", "corp", "home", "localdomain", "htb", "thm", "vl", "test", "arpa", "lab", "ad"]
+
+/// Is `s` a dotted IPv4 address (a CIDR suffix allowed)?
+pub fn is_ipv4(s: str) -> bool {
+    let t = s.clone()
+    if paraclet.util.find(t, "/", 0) is .Some(i) {
+        t = paraclet.util.sub(t, 0, i)
+    }
+    let parts = t.split(".")
+    if parts.len() != 4 {
+        return false
+    }
+    for p in parts {
+        if p.is_empty() || p.len() > 3 {
+            return false
+        }
+        for i in 0..p.len() {
+            let c = p.byte(i)
+            if c < '0' || c > '9' {
+                return false
+            }
+        }
+        if (std.num.parse_u64(p) ?? 999) > 255 {
+            return false
+        }
+    }
+    true
+}
+
+/// Does the text hold an IPv4 address, or something that reads like IPv6?
+pub fn has_address(text: str) -> bool {
+    let word = ""
+    let words: Vec<str> = []
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let keep = (c >= '0' && c <= '9') || c == '.' || c == ':' || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+        if keep {
+            word.push_byte(c & 127)
+        } else {
+            words.push(word)
+            word = ""
+        }
+    }
+    words.push(word)
+    for w in words {
+        let t = strip_ends(w, ".")
+        if is_ipv4(t) {
+            return true
+        }
+        // IPv6: hex groups and at least two colons (`::1`, `fe80::1`).
+        let colons: u64 = 0
+        let hex: u64 = 0
+        for i in 0..t.len() {
+            if t.byte(i) == ':' { colons += 1 } else { hex += 1 }
+        }
+        if colons >= 2 && hex >= 1 && t.len() >= 3 && !t.contains(".") {
+            return true
+        }
+    }
+    false
+}
+
+/// Hosts and domains in a text (the engagement file, a finding's target):
+/// what must never leave. A domain also gives its last two labels
+/// (`dc01.corp.example.com` gives `example.com`).
+pub fn scope_terms(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let token = ""
+    let tokens: Vec<str> = []
+    for c in text.lower().chars() {
+        let keep = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x2e || c == 0x2d || c == 0x5f
+        if keep {
+            std.text.push_scalar(mut token, c)
+        } else {
+            tokens.push(token)
+            token = ""
+        }
+    }
+    tokens.push(token)
+    for raw in tokens {
+        let t = strip_ends(raw, ".-")
+        if !t.contains(".") || t.len() < 4 || is_ipv4(t) {
+            continue
+        }
+        let labels = t.split(".")
+        let letters = false
+        for i in 0..t.len() {
+            let c = t.byte(i)
+            if c >= 'a' && c <= 'z' {
+                letters = true
+            }
+        }
+        let tld = labels[labels.len() - 1]
+        // A file name (`notes.md`, `scan.xml`) is not a host.
+        if !letters || tld.len() < 2 || is_file_ext(tld) {
+            continue
+        }
+        if !out.contains(t) {
+            out.push(t.clone())
+        }
+        if labels.len() > 2 {
+            let base = "${labels[labels.len() - 2]}.$tld"
+            if labels[labels.len() - 2].len() >= 4 && !out.contains(base) {
+                out.push(base)
+            }
+        }
+    }
+    out
+}
+
+priv fn is_file_ext(s: str) -> bool {
+    let exts: Vec<str> = ["md", "txt", "xml", "json", "toml", "yaml", "yml", "csv", "log", "nmap", "gnmap", "html", "htm", "php", "asp", "aspx", "jsp", "js", "py", "sh", "rb", "pl", "go", "c", "h", "rs", "zip", "gz", "tgz", "tar", "7z", "rar", "pdf", "doc", "docx", "xls", "xlsx", "png", "jpg", "jpeg", "gif", "svg", "exe", "dll", "so", "bin", "conf", "cfg", "ini", "bak", "old", "key", "pem", "crt", "pcap", "db", "sqlite", "kdbx", "ps1", "bat", "vbs", "jar", "war", "class", "lock", "save"]
+    exts.contains(s)
+}
+
+/// Why a web query must not leave, `.None` when it may.
+pub fn guard_query(q: str, blocked: Vec<str>) -> Option<str> {
+    let l = q.lower()
+    if l.trim().is_empty() {
+        return .Some("the query is empty")
+    }
+    if l.contains("<secret") {
+        return .Some("it holds a secret's placeholder")
+    }
+    if has_address(q) {
+        return .Some("it holds an IP address")
+    }
+    for t in blocked {
+        let term = t.trim().lower()
+        if term.len() >= 3 && l.contains(term) {
+            return .Some("it names \"$term\", which belongs to the engagement")
+        }
+    }
+    .None
+}
+
+/// The host of an http(s) URL, lower case, without port or brackets.
+pub fn url_host(url: str) -> Option<str> {
+    let u = url.trim()
+    let rest = if u.lower().starts_with("https://") {
+        paraclet.util.from(u, 8)
+    } else if u.lower().starts_with("http://") {
+        paraclet.util.from(u, 7)
+    } else {
+        return .None
+    }
+    let end = rest.len()
+    for i in 0..rest.len() {
+        let c = rest.byte(i)
+        if c == '/' || c == '?' || c == '#' {
+            end = i
+            break
+        }
+    }
+    let auth = paraclet.util.sub(rest, 0, end)
+    if auth.contains("@") {
+        return .None
+    }
+    let host = auth.clone()
+    if host.starts_with("[") {
+        let close = paraclet.util.find(host, "]", 0) ?? host.len()
+        host = paraclet.util.sub(host, 1, close)
+        return if host.is_empty() { .None } else { .Some(host.lower()) }
+    }
+    if paraclet.util.find(host, ":", 0) is .Some(c) {
+        host = paraclet.util.sub(host, 0, c)
+    }
+    if host.is_empty() { .None } else { .Some(strip_ends(host.lower(), ".")) }
+}
+
+/// Why a URL must not be fetched, `.None` when it may.
+pub fn guard_url(url: str, blocked: Vec<str>) -> Option<str> {
+    let .Some(host) = url_host(url) else { return .Some("only plain http:// and https:// URLs are fetched, without a user name") }
+    if host.contains(":") || is_ipv4(host) {
+        return .Some("it points at an IP address")
+    }
+    if host == "localhost" || host.ends_with(".localhost") {
+        return .Some("it points at this machine")
+    }
+    let labels = host.split(".")
+    if labels.len() < 2 {
+        return .Some("$host is not a public domain")
+    }
+    let tld = labels[labels.len() - 1].clone()
+    let internal = false
+    for t in INTERNAL_TLDS {
+        if t == tld {
+            internal = true
+        }
+    }
+    if internal {
+        return .Some("$host is an internal or lab domain")
+    }
+    for t in blocked {
+        let term = t.trim().lower()
+        if term.len() < 3 {
+            continue
+        }
+        if host == term || host.ends_with(".$term") {
+            return .Some("$host belongs to the engagement")
+        }
+    }
+    guard_query(url, blocked)
+}
+
+// --- curl ------------------------------------------------------------------------------
+
+const WEB_MARKER: str = "\n@@paraclet-web@@ "
+
+priv struct Fetched {
+    status: u64
+    body: str
+    content_type: str = ""
+    redirect: str = ""
+    retry_after_secs: u64 = 0
+}
+
+/// One request through curl; the settings go through its standard input.
+priv fn curl_request(curl: str, lines: Vec<str>, timeout_secs: u64) -> Fetched needs { std.sys.Process } fails { paraclet.llm.LlmError } {
+    let all = lines.clone()
+    all.push("header = \"User-Agent: paraclet/${paraclet.VERSION}\"")
+    all.push("silent")
+    all.push("show-error")
+    all.push("connect-timeout = 10")
+    all.push("max-time = ${std.num.max(timeout_secs, 5)}")
+    all.push("max-filesize = 5000000")
+    all.push("proto = \"=http,https\"")
+    all.push("write-out = ${paraclet.llm.curl_quote("${WEB_MARKER}%{http_code}|%header{retry-after}|%{content_type}|%{redirect_url}\n")}")
+    let cmd = std.sys.command(curl)
+    // -q first: ignore ~/.curlrc. Keys go through stdin, never argv.
+    std.sys.arg(mut cmd, "-q")
+    std.sys.arg(mut cmd, "--config")
+    std.sys.arg(mut cmd, "-")
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }) catch {
+        std.sys.IoError { kind, .. } => fail paraclet.llm.LlmError { msg: "cannot start $curl: $kind" },
+    }
+    let wrote = try child.write_all(std.bytes.of_str("${std.text.join(all, "\n")}\n"))
+    child.close_stdin()
+    let out = std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { kind, .. } => fail paraclet.llm.LlmError { msg: "curl: $kind" },
+    }
+    if wrote is .Err(e) {
+        fail paraclet.llm.LlmError { msg: "cannot write to curl: ${e.kind}" }
+    }
+    let raw = out.stdout
+    let at = (try raw.rfind(WEB_MARKER)).ok()
+    let .Some(i) = at else { fail paraclet.llm.LlmError { msg: "no answer: ${paraclet.util.clip(out.stderr.trim(), 200)}" } }
+    let fields = paraclet.util.from(raw, i + WEB_MARKER.len()).trim().split("|")
+    let status = std.num.parse_u64(fields[0]) ?? 0
+    if status == 0 {
+        fail paraclet.llm.LlmError { msg: "no answer: ${paraclet.util.clip(out.stderr.trim(), 200)}", retryable: true }
+    }
+    Fetched { status, body: paraclet.util.sub(raw, 0, i), retry_after_secs: std.num.parse_u64(nth(fields, 1)) ?? 0, content_type: nth(fields, 2).lower(), redirect: nth(fields, 3) }
+}
+
+priv fn nth(fields: Vec<str>, k: u64) -> str {
+    if fields.len() > k { fields[k].trim() } else { "" }
+}
+
+priv fn field_of(v: std.json.Value, k: str) -> str {
+    match v.get_view(k) {
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
+    }
+}
+
+// --- websearch -------------------------------------------------------------------------
+
+/// How a provider answered.
+priv enum Searched {
+    Found(str)
+    /// Rate limited: try again after this many seconds.
+    Limited(u64)
+    Failed(str)
+}
+
+/// The text of an MCP `tools/call` answer, plain JSON or one SSE event.
+pub fn mcp_text(body: str) -> Result<str, str> {
+    let json = body.trim()
+    for line in body.lines() {
+        if line.starts_with("data:") {
+            json = paraclet.util.from(line, 5).trim()
+        }
+    }
+    let v = std.json.Value.parse(json) catch {
+        std.json.Bad { .. } => return .Err("unreadable answer: ${paraclet.util.clip(body.trim(), 200)}"),
+    }
+    if v.get_view("error") is .Some(e) {
+        let m = match e.get_view("message") {
+            .Some(x) => x.as_str() ?? e.encode(),
+            .None => e.encode(),
+        }
+        return .Err(m)
+    }
+    let .Some(r) = v.get_view("result") else { return .Err("no result") }
+    let text = ""
+    if r.get_view("content") is .Some(items) {
+        let i: u64 = 0
+        while items.at_view(i) is .Some(it) {
+            i += 1
+            if it.get_view("text") is .Some(t) {
+                text.push(t.as_str() ?? "")
+                text.push("\n")
+            }
+        }
+    }
+    let failed = match r.get_view("isError") {
+        .Some(f) => f.as_bool() ?? false,
+        .None => false,
+    }
+    if failed {
+        let limited = text.lower().contains("rate limit")
+        return .Err(if limited { "rate limited" } else { paraclet.util.clip(text.trim(), 300) })
+    }
+    .Ok(text.trim())
+}
+
+/// One `tools/call` on a hosted MCP server.
+priv struct McpCall {
+    url: str
+    /// "" without a key.
+    key_header: str
+    tool: str
+    /// JSON object.
+    args: str
+}
+
+priv fn mcp_search(b: Toolbox, m: McpCall) -> Searched needs { std.sys.Process } {
+    let url = m.url.clone()
+    let key_header = m.key_header.clone()
+    let tool = m.tool.clone()
+    let args = m.args.clone()
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":${paraclet.util.json_str(tool)},\"arguments\":$args}}"
+    let lines: Vec<str> = [
+        "url = ${paraclet.llm.curl_quote(url)}",
+        "request = \"POST\"",
+        "header = \"Content-Type: application/json\"",
+        "header = \"Accept: application/json, text/event-stream\"",
+        "data-binary = ${paraclet.llm.curl_quote(body)}",
+    ]
+    if !key_header.is_empty() {
+        lines.push("header = ${paraclet.llm.curl_quote(key_header)}")
+    }
+    let got = try curl_request(b.curl, lines, b.cfg.web_timeout_secs)
+    let f = match got {
+        .Ok(x) => x,
+        .Err(e) => return Searched.Failed(e.msg),
+    }
+    if f.status == 429 {
+        return Searched.Limited(std.num.max(f.retry_after_secs, 60))
+    }
+    if f.status != 200 {
+        return Searched.Failed("HTTP ${f.status}: ${paraclet.util.clip(f.body.trim(), 200)}")
+    }
+    match mcp_text(f.body) {
+        .Ok(t) => if t.is_empty() { Searched.Failed("empty answer") } else { Searched.Found(t) },
+        .Err(e) => if e == "rate limited" { Searched.Limited(60) } else { Searched.Failed(e) },
+    }
+}
+
+/// The results of a SearXNG JSON answer, as text.
+pub fn searxng_text(body: str) -> Result<str, str> {
+    let v = std.json.Value.parse(body.trim()) catch {
+        std.json.Bad { .. } => return .Err("unreadable answer (is format=json allowed in the instance's settings?)"),
+    }
+    let .Some(list) = v.get_view("results") else { return .Err("no results") }
+    let out = ""
+    let i: u64 = 0
+    while list.at_view(i) is .Some(r) {
+        i += 1
+        if i > 10 {
+            break
+        }
+        out.push("## ${field_of(r, "title")}\n${field_of(r, "url")}\n${paraclet.util.clip(field_of(r, "content"), 600)}\n\n")
+    }
+    if out.is_empty() { .Err("no results") } else { .Ok(out.trim()) }
+}
+
+priv fn provider_search(b: Toolbox, provider: str, q: str, objective: str) -> Searched needs { std.sys.Process } {
+    let goal = if objective.trim().is_empty() { q.clone() } else { objective.clone() }
+    let keyed = provider == b.cfg.search_provider && !b.search_key.is_empty()
+    if provider == "exa" {
+        let header = if keyed { "x-api-key: ${b.search_key}" } else { "" }
+        return mcp_search(b, McpCall { url: EXA_MCP, key_header: header, tool: "web_search_exa", args: "{\"query\":${paraclet.util.json_str(q)},\"objective\":${paraclet.util.json_str(goal)},\"numResults\":6}" })
+    }
+    if provider == "parallel" {
+        let header = if keyed { "Authorization: Bearer ${b.search_key}" } else { "" }
+        return mcp_search(b, McpCall { url: PARALLEL_MCP, key_header: header, tool: "web_search", args: "{\"objective\":${paraclet.util.json_str(goal)},\"search_queries\":[${paraclet.util.json_str(q)}]}" })
+    }
+    // searxng
+    let base = b.cfg.searxng_url.trim()
+    while base.ends_with("/") {
+        base = paraclet.util.sub(base, 0, base.len() - 1)
+    }
+    let got = try curl_request(b.curl, ["url = ${paraclet.llm.curl_quote("$base/search?q=${paraclet.intel.pct(q)}&format=json")}", "header = \"Accept: application/json\""], b.cfg.web_timeout_secs)
+    let f = match got {
+        .Ok(x) => x,
+        .Err(e) => return Searched.Failed(e.msg),
+    }
+    if f.status == 429 {
+        return Searched.Limited(std.num.max(f.retry_after_secs, 60))
+    }
+    if f.status != 200 {
+        return Searched.Failed("HTTP ${f.status}")
+    }
+    match searxng_text(f.body) {
+        .Ok(t) => Searched.Found(t),
+        .Err(e) => Searched.Failed(e),
+    }
+}
+
+priv fn WebState.cooling(w: WebState, provider: str, now: u64) -> bool {
+    for c in w.cooldown {
+        if c.0 == provider && c.1 > now {
+            return true
+        }
+    }
+    false
+}
+
+priv fn WebState.cool(mut w: WebState, provider: str, until: u64) {
+    let kept: Vec<(str, u64)> = []
+    for c in w.cooldown {
+        if c.0 != provider {
+            kept.push(c.clone())
+        }
+    }
+    kept.push((provider.clone(), until))
+    w.cooldown = kept
+}
+
+/// `websearch`. A chosen provider is the only one tried; with "random" the
+/// session keeps the provider that answers and moves to the other one when
+/// it is rate limited (it rests for `Retry-After`, or a minute) or fails (a
+/// quarter of an hour), like opencode.
+pub fn web_search(b: Toolbox, mut w: WebState, q: str, objective: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    let chosen = b.cfg.search_provider
+    if chosen != "random" {
+        return match provider_search(b, chosen, q, objective) {
+            .Found(t) => "Results ($chosen) for \"$q\":\n$t",
+            .Limited(_) => "Error: $chosen is rate limiting the searches; try later.",
+            .Failed(e) => "Error: the search failed ($chosen): $e",
+        }
+    }
+    let order: Vec<str> = if w.current == "parallel" { ["parallel", "exa"] } else { ["exa", "parallel"] }
+    if w.current.is_empty() {
+        // A fresh worker starts on either one, so two runs spread the load.
+        order = if (std.sys.Clock.now() / 1_000_000) % 2 == 0 { ["exa", "parallel"] } else { ["parallel", "exa"] }
+    }
+    let last = "every search provider is resting after a rate limit; try later"
+    for p in order {
+        let now = std.sys.Clock.now() / 1_000_000
+        if w.cooling(p, now) {
+            continue
+        }
+        match provider_search(b, p, q, objective) {
+            .Found(t) => {
+                w.current = p.clone()
+                return "Results ($p) for \"$q\":\n$t"
+            },
+            .Limited(secs) => {
+                w.cool(p, now + std.num.min(secs, 3600) * 1000)
+                last = "$p is rate limited"
+            },
+            .Failed(e) => {
+                w.cool(p, now + 900_000)
+                last = "$p failed: $e"
+            },
+        }
+    }
+    "Error: the search failed: $last."
+}
+
+// --- webfetch --------------------------------------------------------------------------
+
+/// Readable text from HTML: scripts, styles and tags out, blocks on lines
+/// of their own, the common entities decoded, blank lines squeezed.
+pub fn html_text(html: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(html.len() / 2 + 16)
+    let lower = html.lower()
+    let i: u64 = 0
+    let n = html.len()
+    while i < n {
+        let c = html.byte(i)
+        if c != '<' {
+            out.push_byte(c)
+            i += 1
+            continue
+        }
+        // Whole elements that are not text.
+        let skipped = false
+        for tag in ["script", "style", "noscript", "svg", "head"] {
+            if !skipped && paraclet.util.sub(lower, i + 1, std.num.min(i + 1 + tag.len(), n)) == tag {
+                let close = paraclet.util.find(lower, "</$tag", i) ?? n
+                let end = paraclet.util.find(lower, ">", close) ?? n
+                i = std.num.min(end + 1, n)
+                skipped = true
+            }
+        }
+        if skipped {
+            out.push_byte('\n')
+            continue
+        }
+        let end = paraclet.util.find(html, ">", i) ?? n
+        let name = paraclet.util.sub(lower, i + 1, std.num.min(end, i + 12))
+        for t in ["p", "/p", "br", "div", "/div", "li", "tr", "h1", "h2", "h3", "h4", "pre", "/pre", "table", "section", "article"] {
+            if name == t || name.starts_with("$t ") || name.starts_with("$t/") {
+                out.push_byte('\n')
+            }
+        }
+        if name.starts_with("li") {
+            out.push_str("- ")
+        }
+        if name.starts_with("td") || name.starts_with("th") {
+            out.push_str(" | ")
+        }
+        i = std.num.min(end + 1, n)
+    }
+    let text = std.text.from_utf8_lossy(out.view_of())
+    for e in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&apos;", "'"), ("&amp;", "&")] {
+        text = text.replace(e.0, e.1)
+    }
+    let lines: Vec<str> = []
+    let blank = false
+    for l in text.lines() {
+        let t = l.trim()
+        if t.is_empty() {
+            if !blank && !lines.is_empty() {
+                lines.push("")
+            }
+            blank = true
+        } else {
+            lines.push(t.clone())
+            blank = false
+        }
+    }
+    std.text.join(lines, "\n").trim()
+}
+
+/// `webfetch`: one page, no redirect followed (the next URL is checked
+/// again when the model asks for it).
+pub fn web_fetch(b: Toolbox, url: str, format: str) -> str needs { std.sys.Process } {
+    let got = try curl_request(b.curl, ["url = ${paraclet.llm.curl_quote(url.trim())}", "header = \"Accept: text/html, text/markdown, text/plain, application/json, application/xml;q=0.9, */*;q=0.5\""], b.cfg.web_timeout_secs)
+    let f = match got {
+        .Ok(x) => x,
+        .Err(e) => return "Error: the fetch failed: ${e.msg}",
+    }
+    if f.status >= 300 && f.status < 400 {
+        return if f.redirect.is_empty() { "HTTP ${f.status}, no Location given." } else { "HTTP ${f.status}: the page moved to ${f.redirect} (fetch that URL if it is what you want)." }
+    }
+    if f.status != 200 {
+        return "Error: HTTP ${f.status}."
+    }
+    let ct = f.content_type
+    let textual = ct.is_empty() || ct.starts_with("text/") || ct.contains("json") || ct.contains("xml") || ct.contains("javascript")
+    if !textual || binary(f.body) {
+        return "Error: $ct is not text."
+    }
+    let html = ct.contains("html") || f.body.trim_start().lower().starts_with("<!doctype html") || f.body.trim_start().lower().starts_with("<html")
+    let fmt = format.trim().lower()
+    let body = if html && fmt != "html" { html_text(f.body) } else { f.body.trim() }
+    "$url (${if ct.is_empty() { "no content type" } else { ct }}):\n\n$body"
+}
+
+/// `s` without the bytes of `set` at either end.
+pub fn strip_ends(s: str, set: str) -> str {
+    let a: u64 = 0
+    let b = s.len()
+    while a < b && set.contains(paraclet.util.sub(s, a, a + 1)) {
+        a += 1
+    }
+    while b > a && set.contains(paraclet.util.sub(s, b - 1, b)) {
+        b -= 1
+    }
+    paraclet.util.sub(s, a, b)
+}
