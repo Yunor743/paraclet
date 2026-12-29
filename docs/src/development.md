@@ -112,16 +112,19 @@ Another Blood version: `nix/blood.nix` (version, archive hash), the
 `nix build .#release` builds `paraclet-<version>-x86_64-linux.tar.gz` and its
 `.sha256`, with a **static** musl binary (Blood compiles through `zig cc
 -target x86_64-linux-musl` and a small adapter; the build fails if the binary
-isn't static). Pushing a `vX.Y.Z` tag runs the release workflow, which
-attaches both to the GitHub release after checking the version is the same in
-`package.blood`, `src/main.blood` (`VERSION` and the command line's
-`version`) and `nix/package.nix`.
+isn't static). Every push to `main` runs the release workflow: it reads the
+version in `package.blood`, checks it is the same in `src/main.blood`
+(`VERSION` and the command line's `version`) and `nix/package.nix`, builds,
+sets the tag `vX.Y.Z` on that commit (moving it if it exists) and attaches
+both files to its GitHub release, created the first time. Nobody tags by
+hand: to release a new version, change it in those files and push. A
+`vX.Y.Z` tag pushed by hand runs it too.
 
 ## Continuous integration and the docs site
 
 - `ci.yml`: `nix flake check`, then the end-to-end scenario.
 - `pages.yml`: builds and publishes these docs on pushes to `main`.
-- `release.yml`: release archive on a `v*` tag.
+- `release.yml`: release archive and tag on every push to `main`.
 
 GitHub Pages must be turned on once by hand (**Settings > Pages > Source:
 GitHub Actions**); until then `configure-pages` fails and the site answers
