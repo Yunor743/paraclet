@@ -37,3 +37,28 @@ same through an extension and listens on `127.0.0.1:9876` by default.
   the model.
 - Keep the engagement scope as the filter: ignore traffic to hosts out of
   scope.
+
+## Ideas and potential features
+
+### Proof of what was done, at any time
+
+Like Exegol's shell logging (`exegol start -l`, asciinema and `script`) and
+its prompt that shows the date, time and time zone: when a client asks
+whether we did X on their network, or to remember what we did on a given
+day and hour, show it. Every command already has its start and end, to the
+millisecond, in `runs/NNN/events.jsonl`; what is missing:
+
+- **A faithful recording**: Paraclet gets every pane's raw output from
+  tmux (`%output`); write it as an asciinema file (`.cast`) per pane and per
+  run, replayable with `asciinema play`. Redacted by default (line by line,
+  so a secret cut in two is still caught); the raw stream only as an
+  explicit option (`[record] raw = true`), since it holds the client's
+  credentials. Off by default (`[record] casts`).
+- **Tamper evidence**: each journal line holds the hash of the previous
+  one, and `paraclet verify` reports a line changed, removed or inserted;
+  the head of the chain can be time-stamped when a run closes.
+- **Going back in time**: a Journal view in the web UI, by day and hour,
+  filtered by target, with the recording replayable; `paraclet export
+  --from ... --to ... --target 10.10.11.42` to Markdown or HTML, to attach
+  to an answer to the client.
+- **The time zone** written in run.json, and every time shown with it.
