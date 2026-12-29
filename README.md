@@ -1,4 +1,4 @@
-# Paraclet - Darks arts for augmented hackers
+# Paraclet - darks arts for augmented hackers
 
 <p align="center">
   <img src="docs/src/assets/paraclet-gargoyle.png" alt="Stippled engraving in bone on black: a weeping gargoyle, one red tear running down its stone face, in front of a red halo and rays" width="440">
