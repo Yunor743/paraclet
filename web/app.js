@@ -206,20 +206,35 @@ function renderFilters(s) {
   const counts = s.counts || [0, 0, 0, 0, 0, 0];
   const byStatus = { review: 0, ai: 0, confirmed: 0, dismissed: 0 };
   for (const f of s.findings || []) byStatus[statusOf(f)] += 1;
+  // Two questions, two rows: how serious is it, and where does it stand.
+  const all = (set, keys) => h("button", {
+    type: "button",
+    class: "filter filter-all",
+    "aria-pressed": keys.every((k) => set.has(k)) ? "true" : "false",
+    onclick: () => {
+      if (keys.every((k) => set.has(k))) set.clear(); else for (const k of keys) set.add(k);
+      render();
+    },
+  }, "all");
   fill($("filters"),
-    SEVERITIES.map((sev, i) => h("button", {
-      type: "button",
-      class: "filter",
-      "aria-pressed": ui.filter.has(sev) ? "true" : "false",
-      onclick: () => toggle(ui.filter, sev),
-    }, `${sev} ${counts[i]}`)),
-    h("span", { class: "filter-gap", "aria-hidden": "true" }),
-    STATUSES.map(([key, label]) => h("button", {
-      type: "button",
-      class: "filter",
-      "aria-pressed": ui.status.has(key) ? "true" : "false",
-      onclick: () => toggle(ui.status, key),
-    }, `${label} ${byStatus[key]}`)));
+    h("div", { class: "filter-row", role: "group", "aria-labelledby": "filter-sev" },
+      h("span", { class: "filter-label", id: "filter-sev" }, "severity"),
+      all(ui.filter, SEVERITIES),
+      SEVERITIES.slice().reverse().map((sev) => h("button", {
+        type: "button",
+        class: "filter",
+        "aria-pressed": ui.filter.has(sev) ? "true" : "false",
+        onclick: () => toggle(ui.filter, sev),
+      }, h("span", { class: `sev-pip sev-${sev}`, "aria-hidden": "true" }), `${sev} `, h("span", { class: "count" }, String(counts[SEVERITIES.indexOf(sev)]))))),
+    h("div", { class: "filter-row", role: "group", "aria-labelledby": "filter-status" },
+      h("span", { class: "filter-label", id: "filter-status" }, "status"),
+      all(ui.status, STATUSES.map(([key]) => key)),
+      STATUSES.map(([key, label]) => h("button", {
+        type: "button",
+        class: `filter filter-status status-${key}`,
+        "aria-pressed": ui.status.has(key) ? "true" : "false",
+        onclick: () => toggle(ui.status, key),
+      }, `${label} `, h("span", { class: "count" }, String(byStatus[key]))))));
 }
 
 function renderFindings(s) {
@@ -339,7 +354,7 @@ function renderDetail(f) {
 function renderAnalyses(s) {
   const list = (s.analyses || []).slice().reverse();
   if (list.length === 0) {
-    fill($("analyses-list"), h("li", { class: "empty" }, "No analyses yet."));
+    fill($("analyses-list"), h("li", { class: "empty" }, "No advice yet."));
     return;
   }
   fill($("analyses-list"), list.map((a) => {
@@ -903,7 +918,17 @@ function renderSide(s) {
   watch.textContent = s.dry_run ? "watching · dry run" : busy ? "watching · analysis running" : "watching";
   watch.classList.toggle("busy", Boolean(busy));
 
-  fill($("log"), (s.log || []).slice(-8).map((l) => h("li", null,
+  // The feed carries what happened (verdicts, lookups, warnings), not the
+  // advice itself: that is in the box below and in the Advice tab.
+  const flat = (t) => String(t || "").replace(/[`*_]/g, "").replace(/\s+/g, " ").trim();
+  const said = (s.analyses || []).map((a) => flat(a.advice));
+  const events = (s.log || []).filter((l) => {
+    const t = flat(l.text);
+    if (!t) return false;
+    const head = t.slice(0, 60);
+    return l.warn || !said.some((x) => x.includes(head));
+  });
+  fill($("log"), events.slice(-8).map((l) => h("li", null,
     h("time", null, l.at.slice(0, 5)),
     h("span", { class: l.warn ? "say warn" : "say" }, ...withCode(l.text)))));
 
@@ -937,7 +962,7 @@ function renderSide(s) {
 
   const f = s.focus;
   $("status-left").textContent = `[${(s.sessions || []).join(" ") || "no session"}]${f ? ` ${f.pane} ${f.label}*` : ""}`;
-  $("status-mid").textContent = `${(s.findings || []).length} finding(s) · ${(s.analyses || []).length} analysis(es)`;
+  $("status-mid").textContent = `${(s.findings || []).length} finding(s) · ${(s.analyses || []).length} advice`;
   $("status-right").textContent = busy ? "analysis running" : s.dry_run ? "dry run: no model calls" : "watching";
 }
 

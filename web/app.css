@@ -123,10 +123,34 @@ a:hover { color: #ff6a6a; }
 
 .filters {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
   margin-bottom: 16px;
 }
+.filter-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.filter-label {
+  width: 72px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ash);
+}
+.filter-all { color: var(--ash); }
+.sev-pip { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; }
+.sev-critical { background: #ff5a5f; }
+.sev-high { background: var(--blood); }
+.sev-medium { background: #8f2b23; }
+.sev-low { background: #7a6f62; }
+.sev-info { background: #4a403b; }
+.sev-hypothesis { border: 1px dashed var(--blood); }
+/* Status buttons carry a marker on the left, so they never read as
+   severities. */
+.filter-status { border-left-width: 3px; }
+.status-review { border-left-color: var(--bone); }
+.status-ai { border-left-color: var(--blood); }
+.status-confirmed { border-left-color: #ff5a5f; }
+.status-dismissed { border-left-color: var(--line-strong); border-left-style: dashed; }
+@media (max-width: 640px) { .filter-label { width: 100%; } }
 .filter {
   font: inherit;
   font-size: 13px;
@@ -492,3 +516,20 @@ a:hover { color: #ff6a6a; }
 .dot-kev { border: 1px solid var(--blood); box-shadow: 0 0 0 2px var(--soot), 0 0 0 3px var(--blood); background: var(--blood); }
 .dot-confirmed { background: var(--blood); box-shadow: 0 0 0 1px var(--bone); }
 .related .wikilink, .note-links .wikilink { text-align: left; }
+/* The panel floats over the map's right side, so the map gets the width. */
+.mission-detail {
+  position: absolute;
+  top: 56px;
+  right: 12px;
+  bottom: 44px;
+  width: 340px;
+  overflow: auto;
+  background: rgba(9, 8, 8, 0.9);
+  font-size: 13px;
+}
+.mission-detail dl { grid-template-columns: 80px minmax(0, 1fr); }
+@media (max-width: 900px) {
+  .mission-detail { position: static; width: auto; max-height: none; border-width: 1px 0 0; }
+  .mission-box { height: auto; }
+  .mission-box canvas { height: 60vh; }
+}

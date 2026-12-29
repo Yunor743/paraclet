@@ -45,7 +45,11 @@ const mission = {
   model: null,
   key: "",
   frame: 0,
-  fade: 1,
+  // Motion: the camera (eased towards its goal), the clock, the pointer.
+  cam: { x: 0, y: 0, s: 1 }, goal: { x: 0, y: 0, s: 1 },
+  now: 0, last: 0, introAt: 0, intro: 0, spin: 0, reduce: false,
+  pointer: { x: -1, y: -1 }, drag: null, moved: false,
+  labels: [],
 };
 
 // --- reading the state ---------------------------------------------------------------
@@ -286,53 +290,182 @@ function buildModel(s) {
 }
 
 // --- layout --------------------------------------------------------------------------
+//
+// World units are pixels at zoom 1, the centre at 0,0. From the middle out:
+// the mission disc, a node per sector, fibers from each node to its strips,
+// the strips (one bar per finding, longer the more serious), an outer ring
+// with the strips' names, and the sectors' names beyond.
 
+// The panel over the right side of the map (none on a narrow screen).
+function panelWidth() {
+  return mission.w > 900 ? 352 : 0;
+}
+
+function geometry() {
+  const u = Math.max(150, Math.min((mission.w - panelWidth()) / 2 - 178, mission.h / 2 - 56));
+  return { u, r0: u * 0.25, rN: u * 0.45, rB: u * 0.6, rE: u * 0.86, rO: u * 0.9, rL: u * 1.0 };
+}
+
+// Where everything should be. The drawing eases towards it, so a change
+// (a sector opened, a new finding, the other grouping) moves rather than jumps.
 function layout() {
   const m = mission.model;
   if (!m) return;
-  const size = Math.min(mission.w, mission.h);
-  const g = {
-    cx: mission.w / 2, cy: mission.h / 2,
-    r0: size * 0.13,          // the mission disc
-    r1: size * 0.26,          // the ring of sectors
-    // The end of the strips: shorter by kind, whose labels are longer.
-    r2: size * (mission.group === "kinds" && !mission.focus ? 0.37 : 0.40),
-  };
+  const g = geometry();
   m.geo = g;
   const shown = mission.focus ? m.sectors.filter((x) => x.key === mission.focus) : m.sectors;
-  const weight = (sec) => Math.max(1, sec.strips.length) + 0.35 * Math.sqrt(sec.count);
+  const weight = (sec) => Math.max(1, sec.strips.length) + 0.45 * Math.sqrt(sec.count);
   const total = shown.reduce((a, x) => a + weight(x), 0) || 1;
-  const gap = shown.length > 1 ? Math.min(0.05, 0.6 / shown.length) : 0;
+  const gap = shown.length > 1 ? Math.min(0.06, 0.7 / shown.length) : 0.02;
   const free = Math.PI * 2 - gap * shown.length;
-  let a = -Math.PI / 2 + gap / 2;
+  const start = -Math.PI / 2, end = start + Math.PI * 2;
+  let a = start + gap / 2;
+  let before = true;
   for (const sec of m.sectors) {
     sec.hidden = !shown.includes(sec);
-    if (sec.hidden) for (const st of sec.strips) for (const d of st.dots) d.x = undefined;
-  }
-  for (const sec of shown) {
-    const span = free * (weight(sec) / total);
-    sec.a0 = a; sec.a1 = a + span;
+    if (!sec.hidden) {
+      const span = free * (weight(sec) / total);
+      sec.a0 = a; sec.a1 = a + span;
+      a += span + gap;
+      before = false;
+    } else {
+      // Folded away against the opened one, on its side of the circle.
+      sec.a0 = sec.a1 = before ? start : end;
+    }
+    sec.al = sec.hidden ? 0 : 1;
+    sec.am = (sec.a0 + sec.a1) / 2;
+    sec.nodeR = 4 + 1.4 * Math.sqrt(sec.count);
     const n = Math.max(1, sec.strips.length);
-    const per = span / n;
+    const per = (sec.a1 - sec.a0) / n;
     sec.strips.forEach((st, i) => {
-      st.a0 = a + per * i; st.a1 = st.a0 + per; st.am = st.a0 + per / 2;
-      // Dots run outwards along the strip, in as many columns as needed.
-      const reach = g.r2 - g.r1 - 22;
-      const stepR = Math.max(9, Math.min(18, reach / Math.max(1, st.dots.length)));
-      const perCol = Math.max(1, Math.floor(reach / stepR));
-      const cols = Math.ceil(st.dots.length / perCol) || 1;
-      st.dots.forEach((d, j) => {
-        const col = Math.floor(j / perCol), row = j % perCol;
-        const off = cols > 1 ? ((col - (cols - 1) / 2) * Math.min(per * 0.7, 0.05)) : 0;
-        const r = g.r1 + 24 + row * stepR;
-        d.angle = st.am + off;
-        d.x = g.cx + Math.cos(d.angle) * r;
-        d.y = g.cy + Math.sin(d.angle) * r;
-        d.r = mission.focus ? 7.5 : 6;
+      st.a0 = sec.a0 + per * i; st.a1 = st.a0 + per; st.am = st.a0 + per / 2;
+      st.al = sec.al;
+      // One bar per finding, the most serious in the middle of the strip.
+      const order = [];
+      st.dots.forEach((d, j) => (j % 2 ? order.unshift(d) : order.push(d)));
+      const width = Math.max(0, per - Math.min(per * 0.25, 0.03));
+      const pitch = order.length ? width / order.length : 0;
+      const px = pitch * g.rB;
+      order.forEach((d, j) => {
+        d.ang = st.am - width / 2 + pitch * (j + 0.5);
+        d.rad = g.rB + (g.rE - g.rB) * (0.34 + 0.132 * d.f.rank);
+        d.size = Math.max(2.2, Math.min(mission.focus ? 7.5 : 5.5, px * 0.42));
+        d.al = sec.al;
       });
     });
-    a += span + gap;
   }
+}
+
+// Carries the drawn positions over from the previous model, so what stays
+// moves to its new place and what is new grows from its node.
+function carry(prev, m) {
+  const g = m.geo;
+  const old = new Map();
+  if (prev) {
+    for (const sec of prev.sectors) {
+      old.set(`s:${sec.key}`, sec);
+      for (const st of sec.strips) {
+        old.set(`t:${sec.key}|${st.key}`, st);
+        for (const d of st.dots) old.set(`d:${d.f.id}`, d);
+      }
+    }
+  }
+  for (const sec of m.sectors) {
+    const o = old.get(`s:${sec.key}`);
+    sec.ca0 = o ? o.ca0 : sec.am; sec.ca1 = o ? o.ca1 : sec.am;
+    sec.cal = o ? o.cal : 0; sec.cdim = o ? o.cdim : 1; sec.cnode = o ? o.cnode : 0;
+    for (const st of sec.strips) {
+      const p = old.get(`t:${sec.key}|${st.key}`);
+      st.ca0 = p ? p.ca0 : st.am; st.ca1 = p ? p.ca1 : st.am; st.cal = p ? p.cal : 0;
+      for (const d of st.dots) {
+        const q = old.get(`d:${d.f.id}`);
+        d.cang = q ? q.cang : d.ang;
+        d.crad = q ? q.crad : g.rB;
+        d.cal = q ? q.cal : 0;
+        d.csize = q ? q.csize : 0;
+      }
+    }
+  }
+}
+
+// One step of easing, `dt` milliseconds after the last.
+function step(dt) {
+  const m = mission.model;
+  if (!m) return;
+  const k = mission.reduce ? 1 : 1 - Math.exp(-dt / 190);
+  const ease = (o, from, to) => { o[from] += (o[to] - o[from]) * k; };
+  const cam = mission.cam, goal = mission.goal;
+  cam.x += (goal.x - cam.x) * k; cam.y += (goal.y - cam.y) * k; cam.s += (goal.s - cam.s) * k;
+  const lit = related();
+  for (const sec of m.sectors) {
+    ease(sec, "ca0", "a0"); ease(sec, "ca1", "a1"); ease(sec, "cal", "al");
+    sec.dim = lit ? (lit.sectors.get(sec) || 0.28) : 1;
+    ease(sec, "cdim", "dim");
+    sec.nodeT = sec.nodeR; ease(sec, "cnode", "nodeT");
+    for (const st of sec.strips) {
+      ease(st, "ca0", "a0"); ease(st, "ca1", "a1"); ease(st, "cal", "al");
+      for (const d of st.dots) {
+        ease(d, "cang", "ang"); ease(d, "crad", "rad"); ease(d, "cal", "al"); ease(d, "csize", "size");
+        d.dim = lit && lit.dots ? (lit.dots.has(d) ? 1 : 0.2) : 1;
+        if (d.cdim === undefined) d.cdim = 1;
+        ease(d, "cdim", "dim");
+      }
+    }
+  }
+  // The opening turn: the whole map swings in for its first second and a half.
+  const p = mission.reduce ? 1 : Math.max(0, Math.min(1, (mission.now - mission.introAt) / 1500));
+  const s = p * p * (3 - 2 * p);
+  mission.spin = -(1 - s) * 0.5;
+  mission.intro = s;
+}
+
+// What the pointer is on, and what goes with it: the rest dims.
+function related() {
+  const hv = mission.hover || (mission.selected && mission.selected.kind === "dot" ? mission.selected : null);
+  if (!hv || !mission.model) return null;
+  const sectors = new Map();
+  if (hv.kind === "dot") {
+    const dots = new Set([hv.dot]);
+    for (const l of mission.model.links) {
+      if (l.a === hv.dot) dots.add(l.b);
+      if (l.b === hv.dot) dots.add(l.a);
+    }
+    for (const d of dots) sectors.set(d.sector, d === hv.dot ? 1 : 0.85);
+    return { sectors, dots };
+  }
+  if (hv.sector) {
+    sectors.set(hv.sector, 1);
+    for (const b of mission.model.bundles) {
+      if (b.a === hv.sector && !sectors.has(b.b)) sectors.set(b.b, 0.8);
+      if (b.b === hv.sector && !sectors.has(b.a)) sectors.set(b.a, 0.8);
+    }
+    return { sectors, dots: null };
+  }
+  return null;
+}
+
+// Links between findings of two sectors, drawn as one bundle node to node.
+function bundle(m) {
+  const pairs = new Map();
+  m.bundles = [];
+  m.inner = [];
+  for (const l of m.links) {
+    const a = l.a.sector, b = l.b.sector;
+    if (a === b) { m.inner.push(l); continue; }
+    const k = a.key < b.key ? `${a.key}\u0000${b.key}` : `${b.key}\u0000${a.key}`;
+    if (!pairs.has(k)) {
+      const x = { a, b, links: [], seed: hash(k) };
+      pairs.set(k, x);
+      m.bundles.push(x);
+    }
+    pairs.get(k).links.push(l);
+  }
+}
+
+function hash(text) {
+  let x = 2166136261;
+  for (let i = 0; i < text.length; i++) x = Math.imul(x ^ text.charCodeAt(i), 16777619);
+  return ((x >>> 0) % 10000) / 10000;
 }
 
 // --- drawing -------------------------------------------------------------------------
@@ -340,26 +473,55 @@ function layout() {
 const SEV_FILL = {
   critical: "#ff5a5f", high: "#c81420", medium: "#8f2b23", low: "#7a6f62", info: "#4a403b", hypothesis: "#090808",
 };
+const BONE = "226, 216, 196";
+const SPARK = "#ff4d3f";
 
-function arcBand(c, g, a0, a1, rIn, rOut) {
+function polar(a, r) {
+  const t = a + mission.spin;
+  return [Math.cos(t) * r, Math.sin(t) * r];
+}
+
+function arcBand(c, a0, a1, rIn, rOut) {
+  const s = mission.spin;
   c.beginPath();
-  c.arc(g.cx, g.cy, rOut, a0, a1);
-  c.arc(g.cx, g.cy, rIn, a1, a0, true);
+  c.arc(0, 0, rOut, a0 + s, a1 + s);
+  c.arc(0, 0, rIn, a1 + s, a0 + s, true);
   c.closePath();
 }
 
-function lit(item) {
-  const hv = mission.hover;
-  if (!hv) return null;
-  if (hv.kind === "dot") {
-    const set = new Set([hv.dot]);
-    for (const l of mission.model.links) {
-      if (l.a === hv.dot) set.add(l.b);
-      if (l.b === hv.dot) set.add(l.a);
-    }
-    return set.has(item);
-  }
-  return null;
+function quadAt(p, t) {
+  const u = 1 - t;
+  return [u * u * p[0] + 2 * u * t * p[2] + t * t * p[4], u * u * p[1] + 2 * u * t * p[3] + t * t * p[5]];
+}
+
+function cubicAt(p, t) {
+  const u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+  return [a * p[0] + b * p[2] + c * p[4] + d * p[6], a * p[1] + b * p[3] + c * p[5] + d * p[7]];
+}
+
+// The curve of a bundle: through the middle for sectors far apart, bowed
+// inwards for neighbours.
+function bundleCurve(b, g) {
+  const p0 = polar((b.a.ca0 + b.a.ca1) / 2, g.rN - b.a.cnode - 2);
+  const p1 = polar((b.b.ca0 + b.b.ca1) / 2, g.rN - b.b.cnode - 2);
+  let d = Math.abs(((b.a.ca0 + b.a.ca1) - (b.b.ca0 + b.b.ca1)) / 2) % (Math.PI * 2);
+  if (d > Math.PI) d = Math.PI * 2 - d;
+  const pull = 0.3 + 0.62 * (d / Math.PI);
+  return [p0[0], p0[1], (p0[0] + p1[0]) / 2 * (1 - pull), (p0[1] + p1[1]) / 2 * (1 - pull), p1[0], p1[1]];
+}
+
+// A fiber: from a sector's node out to the foot of one bar.
+function fiberCurve(sec, ang, g) {
+  const am = (sec.ca0 + sec.ca1) / 2;
+  const a = polar(am, g.rN + sec.cnode + 1);
+  const b = polar(am, g.rN + (g.rB - g.rN) * 0.45);
+  const c = polar(ang, g.rB - (g.rB - g.rN) * 0.3);
+  const d = polar(ang, g.rB);
+  return [a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]];
+}
+
+function hot(f) {
+  return f.severity === "critical" || /cisa kev/i.test(f.evidence || "");
 }
 
 function drawMission() {
@@ -367,160 +529,318 @@ function drawMission() {
   if (!c || !m || !m.geo) return;
   const g = m.geo;
   const dpr = window.devicePixelRatio || 1;
+  const cam = mission.cam;
+  const now = mission.now;
+  const still = mission.reduce;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.fillStyle = COLORS.soot;
   c.fillRect(0, 0, mission.w, mission.h);
-  c.globalAlpha = mission.fade;
+  c.setTransform(dpr * cam.s, 0, 0, dpr * cam.s, dpr * (mission.w / 2 - cam.x * cam.s), dpr * (mission.h / 2 - cam.y * cam.s));
+  const px = 1 / cam.s;
+  const font = (size, weight) => `${weight || 400} ${size}px "IBM Plex Mono", monospace`;
+  const intro = mission.intro;
   const hv = mission.hover;
-  const font = (px, weight) => `${weight || 400} ${px}px "IBM Plex Mono", monospace`;
 
-  // Faint guides: the ring and the strips' end.
-  c.strokeStyle = COLORS.line;
-  c.lineWidth = 1;
-  for (const r of [g.r1, g.r2]) { c.beginPath(); c.arc(g.cx, g.cy, r, 0, Math.PI * 2); c.stroke(); }
+  // Faint guides.
+  c.lineWidth = px;
+  c.strokeStyle = `rgba(${BONE}, ${0.05 * intro})`;
+  for (const r of [g.rN, g.rB]) { c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.stroke(); }
 
-  // Lines through the middle.
-  for (const l of m.links) {
-    if (l.a.x === undefined || l.b.x === undefined) continue;
-    const on = hv && hv.kind === "dot" && (l.a === hv.dot || l.b === hv.dot);
-    c.strokeStyle = on ? COLORS.bone : hv && hv.kind === "dot" ? "#1c1817" : "rgba(200, 20, 32, 0.45)";
-    c.lineWidth = on ? 1.6 : 1;
-    c.beginPath();
-    c.moveTo(l.a.x, l.a.y);
-    c.quadraticCurveTo(g.cx + (l.a.x + l.b.x - 2 * g.cx) * 0.12, g.cy + (l.a.y + l.b.y - 2 * g.cy) * 0.12, l.b.x, l.b.y);
+  // Bundles through the middle, with sparks running along them.
+  for (const b of m.bundles) {
+    const al = Math.min(b.a.cal, b.b.cal) * intro;
+    if (al < 0.02) continue;
+    const dim = Math.min(b.a.cdim, b.b.cdim);
+    const p = bundleCurve(b, g);
+    c.beginPath(); c.moveTo(p[0], p[1]); c.quadraticCurveTo(p[2], p[3], p[4], p[5]);
+    c.strokeStyle = `rgba(${BONE}, ${al * (0.12 + 0.5 * dim * dim)})`;
+    c.lineWidth = (0.8 + Math.log2(1 + b.links.length) * 0.7) * px;
+    c.stroke();
+    if (still) continue;
+    const n = Math.min(4, 1 + b.links.length);
+    for (let j = 0; j < n; j++) {
+      const speed = 3200 + b.seed * 1800;
+      let t = (now / speed + j / n + b.seed) % 1;
+      if (j % 2) t = 1 - t;
+      const [x, y] = quadAt(p, t);
+      c.beginPath(); c.arc(x, y, 1.8 * px + 0.6, 0, Math.PI * 2);
+      c.fillStyle = SPARK; c.globalAlpha = al * dim * Math.sin(Math.PI * t) ** 0.5; c.fill();
+      c.globalAlpha = 1;
+    }
+  }
+
+  // Links inside one sector: a short loop through its node.
+  for (const l of m.inner) {
+    const sec = l.a.sector;
+    const al = sec.cal * intro * Math.min(l.a.cal, l.b.cal);
+    if (al < 0.02) continue;
+    const pa = polar(l.a.cang, g.rB), pb = polar(l.b.cang, g.rB);
+    const pn = polar((sec.ca0 + sec.ca1) / 2, g.rN + (g.rB - g.rN) * 0.2);
+    c.beginPath(); c.moveTo(pa[0], pa[1]); c.quadraticCurveTo(pn[0], pn[1], pb[0], pb[1]);
+    const on = hv && hv.kind === "dot" && (hv.dot === l.a || hv.dot === l.b);
+    c.strokeStyle = on ? `rgba(${BONE}, ${al})` : `rgba(200, 20, 32, ${al * 0.55 * sec.cdim})`;
+    c.lineWidth = (on ? 1.5 : 1) * px;
     c.stroke();
   }
 
   for (const sec of m.sectors) {
-    if (sec.hidden) continue;
-    const secOn = hv && (hv.sector === sec);
-    // The sector on the ring: a dark band with its name along it, edged
-    // with the colour of its worst finding.
-    const band = 11;
-    arcBand(c, g, sec.a0, sec.a1, g.r1 - band, g.r1 + band);
-    c.fillStyle = secOn ? "#231d1b" : "#161211";
-    c.fill();
-    c.strokeStyle = sec.scope === "out" ? COLORS.blood : secOn ? COLORS.bone : COLORS.strong;
-    c.lineWidth = 1;
-    if (sec.scope === "out") c.setLineDash([4, 3]);
+    const al = sec.cal * intro;
+    if (al < 0.01) continue;
+    const dim = sec.cdim;
+    const am = (sec.ca0 + sec.ca1) / 2;
+    const span = sec.ca1 - sec.ca0;
+
+    // Fibers, one per finding, fanning from the node to its bar.
+    c.lineWidth = 0.8 * px;
+    for (const st of sec.strips) {
+      if (st.dots.length === 0) {
+        const p = fiberCurve(sec, (st.ca0 + st.ca1) / 2, g);
+        c.setLineDash([2 * px, 3 * px]);
+        c.strokeStyle = `rgba(${BONE}, ${al * 0.12 * dim})`;
+        c.beginPath(); c.moveTo(p[0], p[1]); c.bezierCurveTo(p[2], p[3], p[4], p[5], p[6], p[7]); c.stroke();
+        c.setLineDash([]);
+        continue;
+      }
+      for (const d of st.dots) {
+        const p = fiberCurve(sec, d.cang, g);
+        const a2 = al * d.cal * d.cdim;
+        c.strokeStyle = hot(d.f) ? `rgba(255, 77, 63, ${a2 * 0.55})` : `rgba(${BONE}, ${a2 * 0.22})`;
+        c.beginPath(); c.moveTo(p[0], p[1]); c.bezierCurveTo(p[2], p[3], p[4], p[5], p[6], p[7]); c.stroke();
+        // The serious ones pulse: a spark runs out to them now and then.
+        if (!still && hot(d.f)) {
+          const t = ((now / 2600) + hash(String(d.f.id))) % 1;
+          if (t < 0.7) {
+            const [x, y] = cubicAt(p, t / 0.7);
+            c.beginPath(); c.arc(x, y, 1.5 * px + 0.5, 0, Math.PI * 2);
+            c.fillStyle = SPARK; c.globalAlpha = a2; c.fill(); c.globalAlpha = 1;
+          }
+        }
+      }
+    }
+
+    // The strips: a faint wedge, and a bar per finding.
+    for (const st of sec.strips) {
+      const sal = st.cal * intro;
+      if (sal < 0.01) continue;
+      const stOn = hv && hv.strip === st;
+      arcBand(c, st.ca0 + 0.004, st.ca1 - 0.004, g.rB, g.rE);
+      c.fillStyle = stOn ? `rgba(${BONE}, 0.06)` : `rgba(${BONE}, ${(st.dots.length ? 0.025 : 0.012) * sal})`;
+      c.fill();
+      for (const d of st.dots) {
+        const a2 = sal * d.cal * d.cdim;
+        if (a2 < 0.01) continue;
+        const [x0, y0] = polar(d.cang, g.rB);
+        const [x1, y1] = polar(d.cang, d.crad);
+        d.x = x1; d.y = y1;
+        c.strokeStyle = `rgba(${BONE}, ${a2 * 0.5})`;
+        c.lineWidth = Math.max(0.7 * px, d.csize * 0.3);
+        c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+        drawDot(c, d, a2, px, now);
+      }
+    }
+
+    // The outer ring, with the strips' names along it.
+    c.lineWidth = px;
+    c.strokeStyle = sec.scope === "out" ? `rgba(200, 20, 32, ${al * 0.9})` : `rgba(${BONE}, ${al * (0.18 + 0.3 * dim)})`;
+    if (sec.scope === "out") c.setLineDash([4 * px, 3 * px]);
+    c.beginPath(); c.arc(0, 0, g.rO, sec.ca0 + mission.spin + 0.006, sec.ca1 + mission.spin - 0.006); c.stroke();
+    c.setLineDash([]);
+    const stripFont = mission.focus ? 11 : 9.5;
+    c.font = font(stripFont);
+    for (const st of sec.strips) {
+      const sal = st.cal * intro;
+      const sm = (st.ca0 + st.ca1) / 2;
+      const [tx0, ty0] = polar(sm, g.rO);
+      const [tx1, ty1] = polar(sm, g.rO + 4);
+      c.strokeStyle = `rgba(${BONE}, ${sal * 0.35})`;
+      c.beginPath(); c.moveTo(tx0, ty0); c.lineTo(tx1, ty1); c.stroke();
+      const stOn = hv && hv.strip === st;
+      c.fillStyle = `rgba(${BONE}, ${sal * (stOn ? 1 : st.dots.length ? 0.55 * dim + 0.1 : 0.22)})`;
+      curvedText(c, st.label, sm, g.rO + 10, (st.ca1 - st.ca0) * (g.rO + 10) - 6);
+    }
+
+    // The node: a ring, its edge red when the sector holds a serious finding.
+    const [nx, ny] = polar(am, g.rN);
+    const nr = sec.cnode;
+    const secOn = hv && hv.sector === sec && hv.kind !== "dot";
+    c.beginPath(); c.arc(nx, ny, nr + 3, 0, Math.PI * 2);
+    c.fillStyle = COLORS.soot; c.fill();
+    const worst = sec.worst >= 0 ? SEVERITIES[sec.worst] : null;
+    const red = sec.strips.some((st) => st.dots.some((d) => hot(d.f)));
+    c.lineWidth = 1.2 * px;
+    if (sec.count === 0 || sec.scope === "out") c.setLineDash([2.5 * px, 2.5 * px]);
+    c.strokeStyle = sec.scope === "out" || red ? `rgba(255, 77, 63, ${al})` : `rgba(${BONE}, ${al * (0.45 + 0.55 * dim)})`;
     c.stroke();
     c.setLineDash([]);
-    const worst = sec.worst >= 0 ? SEVERITIES[sec.worst] : null;
-    if (worst) {
-      c.beginPath();
-      c.arc(g.cx, g.cy, g.r1 + band - 1.5, sec.a0 + 0.004, sec.a1 - 0.004);
-      c.strokeStyle = worst === "hypothesis" ? COLORS.strong : SEV_FILL[worst];
-      c.lineWidth = 3;
-      c.stroke();
+    if (red && !still) {
+      const pulse = (now % 2200) / 2200;
+      c.beginPath(); c.arc(nx, ny, nr + 3 + pulse * 10, 0, Math.PI * 2);
+      c.strokeStyle = `rgba(255, 77, 63, ${al * (1 - pulse) * 0.6})`; c.stroke();
     }
-    c.font = font(mission.focus ? 13 : 11, 600);
-    c.fillStyle = secOn ? COLORS.bone : sec.count === 0 ? COLORS.ash : COLORS.bone;
-    curvedText(c, g, sec.label, (sec.a0 + sec.a1) / 2, g.r1, (sec.a1 - sec.a0) * g.r1 - 10);
+    c.beginPath(); c.arc(nx, ny, Math.max(1.6, nr * 0.32), 0, Math.PI * 2);
+    c.fillStyle = sec.count ? `rgba(${BONE}, ${al * (0.4 + 0.6 * dim)})` : `rgba(${BONE}, ${al * 0.25})`;
+    c.fill();
+    if (secOn) {
+      c.beginPath(); c.arc(nx, ny, nr + 7, 0, Math.PI * 2);
+      c.strokeStyle = `rgba(${BONE}, ${al})`; c.lineWidth = px; c.stroke();
+    }
 
-    for (const st of sec.strips) {
-      const stOn = hv && hv.strip === st;
-      // The strip: a thin wedge outwards.
-      arcBand(c, g, st.a0 + 0.004, st.a1 - 0.004, g.r1 + 13, g.r2);
-      c.fillStyle = stOn ? "rgba(226, 216, 196, 0.07)" : st.empty ? "rgba(44, 37, 35, 0.25)" : "rgba(44, 37, 35, 0.55)";
-      c.fill();
-      // Its label, beyond the end.
-      c.save();
-      c.translate(g.cx + Math.cos(st.am) * (g.r2 + 6), g.cy + Math.sin(st.am) * (g.r2 + 6));
-      const fl = Math.cos(st.am) < 0;
-      c.rotate(fl ? st.am + Math.PI : st.am);
-      c.textAlign = fl ? "right" : "left";
-      c.textBaseline = "middle";
-      c.font = font(mission.focus ? 12 : 11);
-      c.fillStyle = stOn ? COLORS.bone : st.empty ? COLORS.strong : COLORS.ash;
-      const span = (st.a1 - st.a0) * g.r2;
-      if (span > 9 || stOn || mission.focus) c.fillText(st.label.length > 22 ? `${st.label.slice(0, 21)}…` : st.label, 0, 0);
-      c.restore();
-
-      for (const d of st.dots) {
-        const f = d.f;
-        const on = lit(d);
-        c.globalAlpha = mission.fade * (on === false ? 0.25 : 1);
-        const st2 = statusOf(f);
-        // A known exploited CVE gets a halo.
-        if (/cisa kev/i.test(f.evidence || "")) {
-          c.beginPath(); c.arc(d.x, d.y, d.r + 4, 0, Math.PI * 2);
-          c.strokeStyle = COLORS.blood; c.lineWidth = 1.2; c.stroke();
-        }
-        c.beginPath(); c.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-        if (st2 === "dismissed" || st2 === "ai") {
-          c.fillStyle = COLORS.soot; c.fill();
-          c.strokeStyle = st2 === "ai" ? COLORS.blood : COLORS.strong; c.lineWidth = 1; c.stroke();
-        } else if (f.severity === "hypothesis") {
-          c.fillStyle = COLORS.soot; c.fill();
-          c.setLineDash([2, 2]); c.strokeStyle = COLORS.blood; c.lineWidth = 1.4; c.stroke(); c.setLineDash([]);
-        } else {
-          c.fillStyle = SEV_FILL[f.severity] || COLORS.ash; c.fill();
-          if (st2 === "confirmed") { c.strokeStyle = COLORS.bone; c.lineWidth = 1.4; c.stroke(); }
-        }
-        if (mission.selected && mission.selected.dot === d) {
-          c.beginPath(); c.arc(d.x, d.y, d.r + 7, 0, Math.PI * 2);
-          c.strokeStyle = COLORS.bone; c.lineWidth = 1; c.stroke();
-        }
-        c.globalAlpha = mission.fade;
+    // Its name beyond the ring, level, with a leader line.
+    sec.labelBox = null;
+    if (span * g.rL > 4 || mission.focus) {
+      const t = am + mission.spin;
+      const cx = Math.cos(t), cy = Math.sin(t);
+      const lx = cx * g.rL, ly = cy * (g.rL + 6);
+      c.strokeStyle = `rgba(${BONE}, ${al * 0.22})`;
+      c.setLineDash([1.5 * px, 2.5 * px]);
+      c.beginPath(); c.moveTo(cx * (g.rO + 4), cy * (g.rO + 4)); c.lineTo(cx * (g.rL - 8), cy * (g.rL - 2)); c.stroke();
+      c.setLineDash([]);
+      const align = cx > 0.2 ? "left" : cx < -0.2 ? "right" : "center";
+      const title = clipText(c, sec.label, 150, font(12.5, 600));
+      const subline = sec.count === 0
+        ? (mission.group === "targets" ? "not explored yet" : "nothing yet")
+        : `${sec.count} finding${sec.count > 1 ? "s" : ""}${worst ? ` · worst ${worst}` : ""}`;
+      c.font = font(12.5, 600);
+      const w = Math.max(c.measureText(title).width, Math.min(150, subline.length * 6));
+      const bx = align === "left" ? lx : align === "right" ? lx - w : lx - w / 2;
+      const by = ly + (cy < -0.2 ? -26 : cy > 0.2 ? 0 : -13);
+      const box = { x: bx - 4, y: by - 4, w: w + 8, h: 34 };
+      const clash = mission.labels.some((o) => box.x < o.x + o.w && o.x < box.x + box.w && box.y < o.y + o.h && o.y < box.y + box.h);
+      if (!clash || secOn || mission.focus) {
+        mission.labels.push(box);
+        sec.labelBox = box;
+        c.textAlign = align;
+        c.textBaseline = "top";
+        c.fillStyle = sec.scope === "out" ? `rgba(255, 77, 63, ${al})` : `rgba(${BONE}, ${al * (secOn ? 1 : 0.4 + 0.6 * dim)})`;
+        c.fillText(title, lx, by);
+        c.font = font(10);
+        c.fillStyle = `rgba(156, 146, 130, ${al * (0.5 + 0.5 * dim)})`;
+        c.fillText(clipText(c, sec.scope === "out" ? `OUT OF SCOPE · ${subline}` : subline, 150), lx, by + 16);
       }
     }
   }
+  mission.labels = [];
 
-  // The mission disc: name, phase ring, counts.
+  // The middle: shade over the bundles, the phase ring, the mission's name.
+  const shade = c.createRadialGradient(0, 0, g.r0 * 0.4, 0, 0, g.r0 * 1.5);
+  shade.addColorStop(0, "rgba(9, 8, 8, 0.96)");
+  shade.addColorStop(1, "rgba(9, 8, 8, 0)");
+  c.fillStyle = shade;
+  c.beginPath(); c.arc(0, 0, g.r0 * 1.5, 0, Math.PI * 2); c.fill();
   const phases = PHASES.length;
   for (let i = 0; i < phases; i++) {
-    const a0 = -Math.PI / 2 + (i / phases) * Math.PI * 2 + 0.03;
-    const a1 = -Math.PI / 2 + ((i + 1) / phases) * Math.PI * 2 - 0.03;
-    arcBand(c, g, a0, a1, g.r0 - 4, g.r0);
+    const a0 = -Math.PI / 2 + (i / phases) * Math.PI * 2 + 0.04;
+    const a1 = -Math.PI / 2 + ((i + 1) / phases) * Math.PI * 2 - 0.04;
+    arcBand(c, a0 - mission.spin, a0 - mission.spin + (a1 - a0) * intro, g.r0 - 3, g.r0);
     c.fillStyle = i < m.phase ? COLORS.ash : i === m.phase ? COLORS.blood : COLORS.line;
     c.fill();
   }
-  c.beginPath(); c.arc(g.cx, g.cy, g.r0 - 8, 0, Math.PI * 2);
-  c.fillStyle = hv && hv.kind === "centre" ? "#14100f" : COLORS.soot; c.fill();
+  if (m.phase >= 0 && !still) {
+    // A spark circling the current phase.
+    const a0 = -Math.PI / 2 + (m.phase / phases) * Math.PI * 2 + 0.04;
+    const a1 = -Math.PI / 2 + ((m.phase + 1) / phases) * Math.PI * 2 - 0.04;
+    const t = (now % 3000) / 3000;
+    const a = a0 + (a1 - a0) * t;
+    c.beginPath(); c.arc(Math.cos(a) * (g.r0 - 1.5), Math.sin(a) * (g.r0 - 1.5), 2 * px + 0.5, 0, Math.PI * 2);
+    c.fillStyle = SPARK; c.globalAlpha = intro * Math.sin(Math.PI * t); c.fill(); c.globalAlpha = 1;
+  }
   c.textAlign = "center";
   c.textBaseline = "middle";
-  const inner = (g.r0 - 14) * 2;
   const focusSec = mission.focus ? m.sectors.find((x) => x.key === mission.focus) : null;
   const title = focusSec ? focusSec.label : missionName(m);
-  c.font = font(Math.max(12, Math.min(20, g.r0 / 4)), 600);
-  c.fillStyle = COLORS.bone;
-  let t = title;
-  while (t.length > 3 && c.measureText(t).width > inner) t = `${t.slice(0, -2)}…`;
-  c.fillText(t, g.cx, g.cy - 10);
-  c.font = font(11);
-  c.fillStyle = COLORS.ash;
-  const sub = focusSec
-    ? `${focusSec.count} finding(s) · back ↩`
-    : `${m.phase >= 0 ? PHASES[m.phase] : "no phase yet"} · ${m.all.length} finding(s)`;
-  c.fillText(sub, g.cx, g.cy + 12);
+  const big = font(Math.max(12, Math.min(18, g.r0 / 4)), 600);
+  c.font = big;
+  c.fillStyle = `rgba(${BONE}, ${intro})`;
+  c.fillText(clipText(c, title, (g.r0 - 12) * 2, big), 0, -12);
+  c.font = font(10);
+  c.fillStyle = `rgba(156, 146, 130, ${intro})`;
+  const lines = focusSec
+    ? [`${focusSec.count} finding(s)`, "back ↩"]
+    : [m.phase >= 0 ? `phase: ${PHASES[m.phase]}` : "no phase yet", `${m.all.length} finding(s)`];
+  c.fillText(lines[0], 0, 6);
+  c.fillText(lines[1], 0, 20);
 
-  // The hovered thing, named next to the pointer.
-  if (hv && hv.kind === "dot" && hv.x !== undefined) {
+  // Screen space from here: the crosshair and the hovered thing's name.
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const pt = mission.pointer;
+  if (pt.x >= 0 && !mission.drag) {
+    c.fillStyle = `rgba(${BONE}, 0.05)`;
+    c.fillRect(Math.round(pt.x), 0, 1, mission.h);
+    c.fillRect(0, Math.round(pt.y), mission.w, 1);
+    if (!hv) {
+      const [wx, wy] = toWorld(pt.x, pt.y);
+      const r = Math.hypot(wx, wy);
+      let a = Math.atan2(wy, wx) - mission.spin;
+      if (a < -Math.PI / 2) a += Math.PI * 2;
+      const sec = m.sectors.find((x) => !x.hidden && a >= x.a0 && a <= x.a1);
+      const where = r < g.r0 ? "mission" : sec ? sec.label : "";
+      c.font = font(10);
+      c.textAlign = "left";
+      c.textBaseline = "alphabetic";
+      c.fillStyle = `rgba(${BONE}, 0.3)`;
+      const deg = String(Math.round(((a + Math.PI / 2) * 180) / Math.PI) % 360).padStart(3, "0");
+      c.fillText(`${deg}°  r ${String(Math.round(r)).padStart(4, "0")}${where ? `  ${where}` : ""}`, Math.min(pt.x + 8, mission.w - 220), Math.min(pt.y + 16, mission.h - 8));
+    }
+  }
+  if (hv && hv.kind === "dot") {
     const f = hv.dot.f;
     const lines = [`F${f.id} [${f.severity}] ${f.title}`, f.target || hv.dot.place.service];
     c.font = font(12);
     const w = Math.min(420, Math.max(...lines.map((x) => c.measureText(x).width)) + 16);
-    let x = hv.x + 14, y = hv.y + 14;
-    if (x + w > mission.w) x = hv.x - w - 14;
-    if (y + 44 > mission.h) y = hv.y - 50;
-    c.globalAlpha = 1;
+    let x = pt.x + 14, y = pt.y + 14;
+    if (x + w > mission.w) x = pt.x - w - 14;
+    if (y + 44 > mission.h) y = pt.y - 50;
     c.fillStyle = "rgba(9, 8, 8, 0.94)"; c.fillRect(x, y, w, 42);
-    c.strokeStyle = COLORS.strong; c.strokeRect(x + 0.5, y + 0.5, w - 1, 41);
-    c.textAlign = "left";
+    c.strokeStyle = COLORS.strong; c.lineWidth = 1; c.strokeRect(x + 0.5, y + 0.5, w - 1, 41);
+    c.textAlign = "left"; c.textBaseline = "middle";
     c.fillStyle = COLORS.bone; c.fillText(clipText(c, lines[0], w - 16), x + 8, y + 14);
     c.fillStyle = COLORS.ash; c.fillText(clipText(c, lines[1], w - 16), x + 8, y + 30);
+  }
+}
+
+function drawDot(c, d, al, px, now) {
+  const f = d.f;
+  const r = d.csize;
+  if (r < 0.3) return;
+  const st = statusOf(f);
+  c.globalAlpha = al;
+  if (/cisa kev/i.test(f.evidence || "")) {
+    // A known exploited CVE breathes.
+    const swell = mission.reduce ? 0 : 1.5 * Math.sin(now / 420);
+    c.beginPath(); c.arc(d.x, d.y, r + 3.5 + swell, 0, Math.PI * 2);
+    c.strokeStyle = SPARK; c.lineWidth = 1.2 * px; c.stroke();
+  }
+  c.beginPath(); c.arc(d.x, d.y, r, 0, Math.PI * 2);
+  if (st === "dismissed" || st === "ai") {
+    c.fillStyle = COLORS.soot; c.fill();
+    c.strokeStyle = st === "ai" ? COLORS.blood : COLORS.strong; c.lineWidth = px; c.stroke();
+  } else if (f.severity === "hypothesis") {
+    c.fillStyle = COLORS.soot; c.fill();
+    c.setLineDash([2 * px, 2 * px]); c.strokeStyle = COLORS.blood; c.lineWidth = 1.3 * px; c.stroke(); c.setLineDash([]);
+  } else {
+    c.fillStyle = SEV_FILL[f.severity] || COLORS.ash; c.fill();
+    if (st === "confirmed") { c.strokeStyle = COLORS.bone; c.lineWidth = 1.3 * px; c.stroke(); }
+  }
+  if (mission.selected && mission.selected.dot === d) {
+    // The selected finding: a slowly turning dashed ring.
+    c.beginPath(); c.arc(d.x, d.y, r + 6, 0, Math.PI * 2);
+    c.setLineDash([3 * px, 3 * px]);
+    c.lineDashOffset = mission.reduce ? 0 : -now / 60 * px;
+    c.strokeStyle = COLORS.bone; c.lineWidth = px; c.stroke();
+    c.setLineDash([]); c.lineDashOffset = 0;
   }
   c.globalAlpha = 1;
 }
 
 // Writes along an arc, centred on `mid`, upright on either half.
-function curvedText(c, g, text, mid, r, room) {
-  if (room < 18) return;
+function curvedText(c, text, mid, r, room) {
+  if (room < 16) return;
   const t = clipText(c, text, room);
   const width = c.measureText(t).width;
-  const lower = Math.sin(mid) > 0.05;
+  const at0 = mid + mission.spin;
+  const lower = Math.sin(at0) > 0.05;
   const dir = lower ? -1 : 1;
-  let a = mid - dir * (width / 2) / r;
+  let a = at0 - dir * (width / 2) / r;
   c.save();
   c.textAlign = "center";
   c.textBaseline = "middle";
@@ -528,16 +848,17 @@ function curvedText(c, g, text, mid, r, room) {
     const w = c.measureText(ch).width;
     const at = a + dir * (w / 2) / r;
     c.save();
-    c.translate(g.cx + Math.cos(at) * r, g.cy + Math.sin(at) * r);
+    c.translate(Math.cos(at) * r, Math.sin(at) * r);
     c.rotate(at + (lower ? -Math.PI / 2 : Math.PI / 2));
-    c.fillText(ch, 0, 1);
+    c.fillText(ch, 0, 0);
     c.restore();
     a += dir * w / r;
   }
   c.restore();
 }
 
-function clipText(c, text, width) {
+function clipText(c, text, width, font) {
+  if (font) c.font = font;
   let t = String(text);
   while (t.length > 3 && c.measureText(t).width > width) t = `${t.slice(0, -2)}…`;
   return t;
@@ -553,64 +874,74 @@ function missionName(m) {
 
 // --- pointing ------------------------------------------------------------------------
 
+function toWorld(x, y) {
+  const cam = mission.cam;
+  return [(x - mission.w / 2) / cam.s + cam.x, (y - mission.h / 2) / cam.s + cam.y];
+}
+
 function pick(ev) {
   const m = mission.model;
   if (!m || !m.geo) return null;
-  const r = mission.canvas.getBoundingClientRect();
-  const x = ev.clientX - r.left, y = ev.clientY - r.top;
+  const rect = mission.canvas.getBoundingClientRect();
+  const sx = ev.clientX - rect.left, sy = ev.clientY - rect.top;
+  const [x, y] = toWorld(sx, sy);
   const g = m.geo;
-  const dx = x - g.cx, dy = y - g.cy;
-  const dist = Math.hypot(dx, dy);
+  const slack = 5 / mission.cam.s;
   let best = null, bestD = Infinity;
   for (const sec of m.sectors) {
     if (sec.hidden) continue;
     for (const st of sec.strips) for (const d of st.dots) {
+      if (d.x === undefined || d.cal < 0.5) continue;
       const dd = Math.hypot(d.x - x, d.y - y);
-      if (dd < d.r + 5 && dd < bestD) { best = d; bestD = dd; }
+      if (dd < d.csize + slack && dd < bestD) { best = d; bestD = dd; }
     }
   }
-  if (best) {
-    const st = best.strip || null;
-    return { kind: "dot", dot: best, strip: st, x, y };
-  }
-  if (dist < g.r0) return { kind: "centre", x, y };
-  let ang = Math.atan2(dy, dx);
+  if (best) return { kind: "dot", dot: best, strip: best.strip, sector: best.sector };
+  const dist = Math.hypot(x, y);
+  if (dist < g.r0) return { kind: "centre" };
   for (const sec of m.sectors) {
-    if (sec.hidden) continue;
-    let a = ang;
-    while (a < sec.a0) a += Math.PI * 2;
-    while (a > sec.a0 + Math.PI * 2) a -= Math.PI * 2;
-    if (a < sec.a0 || a > sec.a1) continue;
-    if (dist >= g.r1 - 14 && dist <= g.r1 + 12) return { kind: "sector", sector: sec, x, y };
-    if (dist > g.r1 + 12 && dist <= g.r2 + 60) {
-      for (const st of sec.strips) if (a >= st.a0 && a <= st.a1) return { kind: "strip", sector: sec, strip: st, x, y };
+    if (sec.hidden || !sec.labelBox) continue;
+    const b = sec.labelBox;
+    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return { kind: "sector", sector: sec };
+  }
+  let a = Math.atan2(y, x) - mission.spin;
+  while (a < -Math.PI / 2) a += Math.PI * 2;
+  while (a >= Math.PI * 1.5) a -= Math.PI * 2;
+  for (const sec of m.sectors) {
+    if (sec.hidden || a < sec.a0 || a > sec.a1) continue;
+    const [nx, ny] = polar(sec.am, g.rN);
+    if (Math.hypot(nx - x, ny - y) < sec.nodeR + 10 / mission.cam.s) return { kind: "sector", sector: sec };
+    if (dist > g.rN - 14 && dist < g.rB - 2) return { kind: "sector", sector: sec };
+    if (dist >= g.rB - 2 && dist <= g.rO + 30) {
+      for (const st of sec.strips) if (a >= st.a0 && a <= st.a1) return { kind: "strip", sector: sec, strip: st };
     }
   }
   return null;
 }
 
-function same(a, b) {
-  if (!a || !b) return a === b;
-  return a.kind === b.kind && a.dot === b.dot && a.strip === b.strip && a.sector === b.sector;
-}
-
 function openSector(key) {
   mission.focus = key;
   mission.selected = null;
-  mission.fade = 0;
   layout();
-  animate();
+  fitCamera();
   renderMissionDetail();
 }
 
-function animate() {
-  if (mission.frame) return;
-  const tick = () => {
-    mission.fade = Math.min(1, mission.fade + 0.12);
-    drawMission();
-    mission.frame = mission.fade < 1 ? requestAnimationFrame(tick) : 0;
-  };
-  mission.frame = requestAnimationFrame(tick);
+function fitCamera() {
+  // Centred in the room the panel leaves.
+  Object.assign(mission.goal, { x: panelWidth() / 2, y: 0, s: 1 });
+}
+
+// Runs while the tab shows: the easing, the sparks, the pulses.
+function loop(t) {
+  mission.frame = requestAnimationFrame(loop);
+  if (document.hidden || !mission.canvas || mission.canvas.offsetParent === null) { mission.last = 0; return; }
+  const dt = mission.last ? Math.min(64, t - mission.last) : 16;
+  mission.last = t;
+  mission.now = t;
+  if (!mission.introAt) mission.introAt = t;
+  step(dt);
+  drawMission();
 }
 
 function setupMission() {
@@ -618,35 +949,68 @@ function setupMission() {
   if (!cv) return;
   mission.canvas = cv;
   mission.ctx = cv.getContext("2d");
+  mission.reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   try {
     const g = localStorage.getItem("paraclet.mission.group");
     if (g === "targets" || g === "kinds") mission.group = g;
   } catch (_) { /* storage not available */ }
   new ResizeObserver(resizeMission).observe($("mission-box"));
-  cv.addEventListener("pointermove", (ev) => {
-    const p = pick(ev);
-    const changed = !same(p, mission.hover) || (p && p.kind === "dot");
-    mission.hover = p;
-    cv.style.cursor = p ? "pointer" : "default";
-    if (changed) drawMission();
+  cv.addEventListener("pointerdown", (ev) => {
+    mission.drag = { x: ev.clientX, y: ev.clientY, cx: mission.goal.x, cy: mission.goal.y };
+    mission.moved = false;
+    cv.setPointerCapture(ev.pointerId);
   });
-  cv.addEventListener("pointerleave", () => { mission.hover = null; drawMission(); });
-  cv.addEventListener("click", (ev) => {
+  cv.addEventListener("pointermove", (ev) => {
+    const rect = cv.getBoundingClientRect();
+    mission.pointer = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+    const dr = mission.drag;
+    if (dr) {
+      const dx = ev.clientX - dr.x, dy = ev.clientY - dr.y;
+      if (Math.hypot(dx, dy) > 4) mission.moved = true;
+      if (mission.moved) {
+        mission.goal.x = mission.cam.x = dr.cx - dx / mission.cam.s;
+        mission.goal.y = mission.cam.y = dr.cy - dy / mission.cam.s;
+        cv.style.cursor = "grabbing";
+        return;
+      }
+    }
     const p = pick(ev);
-    if (!p) { mission.selected = null; renderMissionDetail(); drawMission(); return; }
+    mission.hover = p;
+    cv.style.cursor = p ? "pointer" : "grab";
+  });
+  cv.addEventListener("pointerup", (ev) => {
+    const dragged = mission.moved;
+    mission.drag = null;
+    cv.style.cursor = "grab";
+    if (dragged) return;
+    const p = pick(ev);
+    if (!p) { mission.selected = null; renderMissionDetail(); return; }
     if (p.kind === "centre") {
       if (mission.focus) openSector(null);
-      else { mission.selected = null; renderMissionDetail(); drawMission(); }
+      else { mission.selected = null; fitCamera(); renderMissionDetail(); }
       return;
     }
     if (p.kind === "sector" && !mission.focus) { openSector(p.sector.key); return; }
     mission.selected = p;
     renderMissionDetail();
-    drawMission();
   });
+  cv.addEventListener("pointerleave", () => { mission.hover = null; mission.pointer = { x: -1, y: -1 }; });
+  cv.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const rect = cv.getBoundingClientRect();
+    const sx = ev.clientX - rect.left, sy = ev.clientY - rect.top;
+    const goal = mission.goal;
+    const s = Math.max(0.5, Math.min(6, goal.s * Math.exp(-0.0016 * ev.deltaY)));
+    // Zooms about the pointer: the point under it stays under it.
+    const wx = (sx - mission.w / 2) / goal.s + goal.x, wy = (sy - mission.h / 2) / goal.s + goal.y;
+    goal.x = wx - (sx - mission.w / 2) / s;
+    goal.y = wy - (sy - mission.h / 2) / s;
+    goal.s = s;
+  }, { passive: false });
   cv.addEventListener("dblclick", (ev) => {
     const p = pick(ev);
-    if (p && p.kind === "dot") { ui.selected = p.dot.f.id; ui.status.add(statusOf(p.dot.f)); show("findings"); }
+    if (p && p.kind === "dot") { ui.selected = p.dot.f.id; ui.status.add(statusOf(p.dot.f)); show("findings"); return; }
+    if (!p) fitCamera();
   });
   for (const b of document.querySelectorAll("[data-group]")) {
     b.addEventListener("click", () => {
@@ -655,6 +1019,7 @@ function setupMission() {
       mission.focus = null;
       mission.selected = null;
       mission.key = "";
+      fitCamera();
       renderMission(ui.state);
     });
   }
@@ -665,6 +1030,7 @@ function setupMission() {
       renderMission(ui.state);
     });
   }
+  mission.frame = requestAnimationFrame(loop);
 }
 
 function resizeMission() {
@@ -678,7 +1044,7 @@ function resizeMission() {
   mission.canvas.style.width = `${mission.w}px`;
   mission.canvas.style.height = `${mission.h}px`;
   layout();
-  drawMission();
+  if (!mission.drag) fitCamera();
 }
 
 // --- the panel beside it -------------------------------------------------------------
@@ -797,15 +1163,19 @@ function renderMission(s) {
   if (key === mission.key) return;
   mission.key = key;
   const prevSel = mission.selected && mission.selected.dot ? mission.selected.dot.f.id : null;
+  const prev = mission.model;
   mission.model = buildModel(s);
-  for (const sec of mission.model.sectors) for (const st of sec.strips) for (const d of st.dots) d.strip = st;
+  for (const sec of mission.model.sectors) for (const st of sec.strips) for (const d of st.dots) { d.strip = st; d.sector = sec; }
+  bundle(mission.model);
   if (mission.focus && !mission.model.sectors.some((x) => x.key === mission.focus)) mission.focus = null;
   mission.selected = null;
   if (prevSel) {
     for (const sec of mission.model.sectors) for (const st of sec.strips) for (const d of st.dots) if (d.f.id === prevSel) mission.selected = { kind: "dot", dot: d };
   }
   mission.hover = null;
-  if (!mission.w) resizeMission(); else { layout(); drawMission(); }
+  if (!mission.w) resizeMission(); else layout();
+  carry(prev, mission.model);
+  if (!prev) mission.introAt = 0;
   renderMissionDetail();
   $("mission-count").textContent = `${mission.model.sectors.length} ${mission.group === "targets" ? "target(s)" : "kinds"} · ${mission.model.links.length} link(s)`;
 }

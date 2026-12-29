@@ -6,14 +6,17 @@ startup line gives the address.
 
 ## Layout
 
-- **Right column**: status, the **feed** (one line per analysis, scope
-  warnings in red), **I suggest** (the latest next steps), the **audit
+- **Right column**: status, the **feed** (what happened: verdicts,
+  lookups, AI closes, scope warnings in red; the advice itself is not
+  repeated there), **I suggest** (the latest next steps), the **audit
   phase** as the model sees it, and **analyze now**.
 - **Views**:
   - **Mission**: the engagement on one circle (see [below](#mission)).
-  - **Findings**: filter by severity and status (to review, closed by AI,
-    confirmed, false positives); details, verdict and notes.
-  - **Analyses**: every model call, newest first, the running one live.
+  - **Findings**: two rows of filters, **severity** (critical to
+    hypothesis) and **status** (to review, closed by AI, confirmed, false
+    positives), each with an **all** button; details, verdict and notes.
+  - **Advice**: every analysis and what it advised, newest first, the
+    running one live.
   - **Brain**: notes, findings and runs as an Obsidian-like graph. Scroll to
     zoom, drag to pan or move a node, click to read. `/#brain:hosts/10.10.11.42`
     opens on a node. See [Brain and introspection](brain.md).
@@ -32,7 +35,7 @@ analysis. Everything is built in, so it works offline.
 ## Mission
 
 <figure class="gravure wide">
-  <img src="assets/mission.webp" alt="The Mission tab: the mission Lantern in the centre with its phase ring, the targets around it on a dark ring, each with strips for its services (21/ftp, 8080/http, 445/smb...) holding one dot per finding, coloured by severity; red lines cross the middle between linked findings. The panel on the right sums up the mission: scope, targets not explored yet, the most serious findings, what waits for a verdict.">
+  <img src="assets/mission.webp" alt="The Mission tab: the mission Lantern in the centre with its phase ring, a node per target around it with fibers fanning out to its services (21/ftp, 8080/http, 445/smb...), one bar per finding tipped with a dot coloured by severity, the services named along an outer ring and the targets beyond it; curves cross the middle between linked targets. The panel on the right sums up the mission: scope, targets not explored yet, the most serious findings, what waits for a verdict.">
   <figcaption>Grouped by target: the hosts of the scope, explored or not, their services, their findings.</figcaption>
 </figure>
 
@@ -44,14 +47,23 @@ analysis. Everything is built in, so it works offline.
   vulnerabilities, credentials, Active Directory, privilege escalation,
   lateral movement and objectives; an empty kind stays dimmed, which shows
   what is left to cover.
-- **Strips** go outwards: the services of a target (`21/ftp`,
-  `8080/http`, accounts), or the sub-kinds of a kind.
-- **Dots** are findings, coloured by severity: hypotheses dashed, confirmed
+- **Fibers** fan out from each target to its findings, and **strips** go
+  outwards: the services of a target (`21/ftp`, `8080/http`, accounts), or
+  the sub-kinds of a kind, named along the outer ring.
+- **Bars** are findings, one each, longer the more serious, with a dot
+  coloured by severity at the tip: hypotheses dashed, confirmed
   ones ringed, known exploited CVEs haloed. False positives are hidden
   unless you ask.
 - **Lines through the middle** join what belongs together: a hypothesis and
   the findings it rests on, one CVE on two hosts, and, grouped by kind,
   findings on the same target, which shows the chains.
+
+The map moves: it swings in when it opens, eases to its new shape when a
+sector opens or a finding arrives, sparks run along the links, and the
+targets holding a critical or known exploited finding pulse. Hovering a
+target or a finding dims what is not linked to it. Scroll to zoom about the
+pointer, drag to pan, double click the background to fit. Your system's
+"reduce motion" setting turns the motion off.
 
 Click a sector to open it full circle, a strip or a dot to read it in the
 panel, the centre to come back; double click a dot to open the finding. With
