@@ -188,7 +188,11 @@ for _ in $(seq 50); do
   sleep 0.1
 done
 kill -0 "$paraclet" 2>/dev/null && fail "Paraclet does not stop on SIGTERM"
-wait "$paraclet" || true
+status=0
+wait "$paraclet" || status=$?
+# Killed by the signal (143) would mean the loop never saw it: nothing saved.
+[[ $status == 0 ]] || fail "Paraclet was killed by SIGTERM instead of stopping (exit $status)"
+grep -q '^paraclet: stopping' "$work/err.txt" || fail "Paraclet did not stop through its own loop on SIGTERM"
 if tmux -S "$sock" list-clients -F '#{client_control_mode}' | grep -q 1; then fail "a control client is still attached"; fi
 pass "clean stop on SIGTERM, control clients detached"
 

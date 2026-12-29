@@ -163,6 +163,15 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     if lock is .Some(_) {
         a.open_history()
     }
+    // Before any task is forked: the tasks' threads must inherit the blocked
+    // signals, or SIGTERM kills the process before the loop ever sees it.
+    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("paraclet: signals are not available ($kind)")
+            release_lock(move lock)
+            return 1
+        },
+    }
     // `port` is the one actually opened, which may be after the configured one.
     let (listener, port) = open_listener(cfg.web, opts.web && opts.mode == Mode.Attach)
     let web_on = listener is .Some(_)
@@ -194,7 +203,7 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
         let thinker = fork { paraclet.llm.run_worker(bg_jobs, bg_outcomes, stop) }
         let looker = fork { paraclet.intel.run_worker(intel_jobs, intel_out, stop) }
         let web = fork { web_task(listener, bind, port, web_state, stop) }
-        code = main_loop(mut a, orders, tevents, jobs, outcomes, bg_jobs, bg_outcomes, intel_jobs, intel_out, web_state)
+        code = main_loop(mut a, move signals, orders, tevents, jobs, outcomes, bg_jobs, bg_outcomes, intel_jobs, intel_out, web_state)
         stop.store(true, std.sync.Ordering.Relaxed)
         let _ = orders.send(paraclet.tmux.Order.Stop)
         jobs.close()
@@ -288,13 +297,7 @@ priv fn App.publish(mut a: App, web_state: view std.sync.Shared<std.sync.Mutex<p
     a.dirty = false
 }
 
-priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, bg_jobs: std.sync.Channel<paraclet.llm.Job>, bg_outcomes: std.sync.Channel<paraclet.llm.Outcome>, intel_jobs: std.sync.Channel<paraclet.intel.Request>, intel_out: std.sync.Channel<paraclet.intel.Intel>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
-    let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch {
-        std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("paraclet: signals are not available ($kind)")
-            return 1
-        },
-    }
+priv fn main_loop(mut a: App, move signals: std.sys.SignalWatcher, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, bg_jobs: std.sync.Channel<paraclet.llm.Job>, bg_outcomes: std.sync.Channel<paraclet.llm.Outcome>, intel_jobs: std.sync.Channel<paraclet.intel.Request>, intel_out: std.sync.Channel<paraclet.intel.Intel>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
     let start = mono_ms()
     let reconcile_ms = std.num.max((a.cfg.tmux.reconcile_secs * 1000.0).to_u64(), 1000)
     let focus_ms = std.num.max((a.cfg.focus.poll_secs * 1000.0).to_u64(), 250)
