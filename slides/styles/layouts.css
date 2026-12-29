@@ -1,12 +1,13 @@
 /* The layouts: cover, section opener, one symbol, two columns, end. */
 
 /* Cover: the name on the left, the gargoyle in its halo on the right. */
-.layout-cover { --halo-x: 76%; --halo-y: 50%; display: flex; align-items: center; }
+.layout-cover { --halo-x: 74%; --halo-y: 44%; display: flex; align-items: center; }
 .layout-cover .cover-text { position: relative; z-index: 1; width: 58%; }
 .layout-cover .cover-text .name { font-size: 132px; margin: 0 0 18px; }
 .layout-cover .cover-text h2 { font-size: 26px; font-weight: 400; color: var(--bone); margin: 0 0 30px; }
 .layout-cover .cover-text p { color: var(--ash); font-size: 18px; margin: 4px 0; }
-.layout-cover .cover-image { position: absolute; right: 40px; top: 50%; transform: translateY(-50%); height: 620px; z-index: 1; }
+/* Anchored to the bottom edge: the bust fades into it, no empty band below. */
+.layout-cover .cover-image { position: absolute; right: 56px; bottom: 0; height: 690px; z-index: 1; }
 
 /* Section opener: a number, a stretched title, the crown of thorns. */
 .layout-section { --halo-x: 82%; --halo-y: 50%; display: flex; flex-direction: column; justify-content: center; }
