@@ -13,3 +13,7 @@
 # Session files (paraclet.save): audit data
 *.save
 *.save.tmp
+# Built presentation (Slidev)
+/slides/dist/
+/slides/.slidev/
+/slides/node_modules/

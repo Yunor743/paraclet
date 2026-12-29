@@ -1,0 +1,39 @@
+/* Code and terminals: bone on soot; the prompt and your own output stay in
+   bone and ash, red is only what Paraclet says. */
+
+.slidev-layout pre,
+.slidev-layout .shiki {
+  background: #0f0d0d !important;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  padding: 14px 18px;
+  margin: 10px 0;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--bone);
+  overflow: hidden;
+}
+.slidev-layout pre code { font: inherit; background: none !important; padding: 0; }
+.slidev-layout :not(pre) > code {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.9em;
+  color: var(--bone);
+  background: #1d1a1a;
+  padding: 0 0.3em;
+}
+
+/* A terminal written by hand, like the docs' first page. */
+pre.term { white-space: pre-wrap; font-size: 17px; line-height: 1.5; }
+.term .t-prompt { color: var(--ash); user-select: none; }
+.term .t-cmd { color: var(--bone); font-weight: 600; }
+.term .t-arg { color: #d9c8a8; }
+.term .t-flag { color: var(--ash); }
+.term .t-comment { color: var(--ash); font-style: italic; }
+.term .t-info { color: var(--ash); }
+.term .t-head { color: var(--blood); }
+.term .t-label { color: var(--bone); font-weight: 600; }
+.term .t-code { color: var(--bone); background: #1d1a1a; padding: 0 0.3em; }
+.term .t-warn { color: var(--blood); font-weight: 600; }
+.term .t-find { color: var(--blood); font-weight: 600; }
+.term .t-sev { color: #e7a04a; }

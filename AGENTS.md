@@ -89,6 +89,7 @@ scripts/e2e.sh ./paraclet      # full scenario: isolated tmux, fake model, web U
 nix flake check                # offline package + tests + embedded files up to date
 nix build .#release            # archive with the static binary
 mdbook serve docs              # documentation
+slidev slides/slides.md        # presentation (slidev build slides/slides.md to check it builds)
 ```
 
 Before you call a change done: `blood test --all-reaching`, `blood lint`,
@@ -111,6 +112,17 @@ dependencies, the flake or `web/` change.
   release workflow checks them.
 - **Documentation**: every option, config key or visible behavior you add or
   change goes into `docs/src/` (and into `config.example.toml` for a key).
+- **Keep everything in step, and check it regularly**: `AGENTS.md`,
+  `README.md`, the documentation (`docs/src/`) and the slides
+  (`slides/slides.md`) must always match the project as it is. After a
+  change, and every few changes anyway, reread them for what it made wrong
+  or left out: a command, an option, a feature, a number, an invariant. A
+  feature nobody can learn about, or a doc that describes what is gone, is
+  a bug.
+- **Slides** (`slides/`, Slidev, in the dev shell): the same art direction
+  as the web UI and the docs (`docs/src/art-direction.md`), red only for the
+  AI stepping in. Fonts and engravings are symbolic links to `web/` and
+  `docs/src/`, never copies.
 - **Tests next to the code** (`foo_tests.blood`). Pure logic is tested
   without the system (injected clock in `trigger.blood`, pure functions in
   `context.blood`, `findings.blood`, `brain.blood`, `app/save.blood`,

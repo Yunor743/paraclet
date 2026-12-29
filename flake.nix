@@ -69,6 +69,8 @@
           pkgs.zig
           # Only to check the web UI's scripts parse (node --check).
           pkgs.nodejs
+          # The presentation (slides/, Slidev).
+          pkgs.slidev-cli
         ];
         shellHook = ''
           echo "paraclet: $(blood --version)"
@@ -76,6 +78,7 @@
           echo "  blood build -o paraclet   binary"
           echo "  scripts/e2e.sh    end-to-end scenario"
           echo "  mdbook serve docs documentation"
+          echo "  slidev slides/slides.md   presentation"
         '';
       };
 

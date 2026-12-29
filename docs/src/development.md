@@ -70,6 +70,7 @@ tests/fixtures/         real tmux -C transcript, real SSE stream
 scripts/                e2e, fake model, generation, Blood receipts
 nix/                    Blood toolchain, package, release
 docs/                   this documentation (mdBook)
+slides/                 the presentation (Slidev)
 ```
 
 Tests sit next to the code (`*_tests.blood`, the vault in
@@ -159,3 +160,19 @@ GitHub Actions**); until then `configure-pages` fails and the site answers
 - A `priv` method is private to its file, a `priv` function to its namespace.
 - References: `blood guide <topic>` (offline) and `share/skill/` in the
   toolchain.
+
+## The presentation
+
+`slides/` holds a presentation of Paraclet made with
+[Slidev](https://sli.dev), in the dev shell:
+
+```console
+$ slidev slides/slides.md                    # present, with live reload
+$ slidev build slides/slides.md --out dist   # a static site in slides/dist
+```
+
+It follows the [art direction](art-direction.md): its own theme in
+`slides/styles/` and `slides/layouts/` (cover, section, one symbol per
+image, two columns, end), the project's fonts and engravings linked from
+`web/` and `docs/src/`, and a code theme with no red. Keep it in step with
+the project, like this documentation.
