@@ -155,6 +155,38 @@ domain of the engagement file or of a finding's target, or one of your
 model is told why, and searches for the product, the version or the CVE
 instead.
 
+### Why they are off by default
+
+Everywhere else, nothing leaves your machine but the model call and the
+CVE lookups, which send a product and a version. The web tools are the
+exception, so they wait for you to turn them on:
+
+- **A search goes to a third party.** Exa, Parallel or another engine
+  receives the query and may keep it, log it, tie it to your address.
+  Whatever the model searches for leaves with it.
+- **Many engagements forbid it.** A pentest contract often says that nothing
+  about the client may leave your machine, or that only named services may
+  see it. Paraclet cannot read your contract: you decide.
+- **The checks are a best effort.** They refuse what can be recognized: an
+  address, a host or a domain of the engagement, a secret, a word of
+  `blocked_terms`. A query can still give the client away without naming
+  it: a rare product with its exact version and a line of business, an
+  internal application's name you never listed. That is enough, for whoever
+  reads the logs, to tell who is being tested.
+
+So:
+
+- **A lab, a CTF, Hack The Box:** turn them on (`websearch = true`,
+  `webfetch = true`), nothing is at stake.
+- **A real client:** read the contract first. If searching is allowed but
+  third parties are not, use your own SearXNG (`search_provider =
+  "searxng"`), and put the client's names in `blocked_terms`. If nothing
+  may leave, keep them off: the brain still works, with the file tools and
+  the CVE lookups.
+
+They only serve the learning and the introspection, never the live advice:
+turning them off costs you nothing while you work.
+
 Each call shows up under its pass in the Introspection tab ("4 tool
 calls"), refusals included, and stays in the run's journal.
 

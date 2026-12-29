@@ -227,8 +227,8 @@ Tools the learning and the introspection may call, see
 | `roots` | `[]` | More folders the file tools may read: your loot, your scans. |
 | `subagent` | `true` | Hand a side question to a subagent with the same tools. |
 | `subagent_max_steps` | `5` | Its rounds of tool calls. |
-| `websearch` | `false` | Search the web. |
-| `webfetch` | `false` | Read a public web page. |
+| `websearch` | `false` | Search the web. Off by default: a query goes to a third party ([why](brain.md#why-they-are-off-by-default)). |
+| `webfetch` | `false` | Read a public web page. Off by default, like `websearch`. |
 | `search_provider` | `"random"` | `random` (Exa or Parallel, whichever answers, no key needed), `exa`, `parallel` or `searxng`. |
 | `searxng_url` | `""` | Your SearXNG instance, for `searxng`. |
 | `search_api_key_env` | `""` | **Name** of the variable holding a key for `search_provider` (optional). |

@@ -194,7 +194,8 @@ secret's placeholder, a host or domain of the engagement, a finding's
 target or one of `blocked_terms` is refused and never sent (the end-to-end
 test checks it), and `webfetch` never reads an address, `localhost` or an
 internal domain. A search engine keeps its queries: if the engagement says
-nothing may leave, keep `websearch` off or point it at your own SearXNG.
+nothing may leave, keep `websearch` off or point it at your own SearXNG
+([why they are off by default](brain.md#why-they-are-off-by-default)).
 Every call is listed under its pass in the Introspection tab and in the
 run's journal.
 
