@@ -31,6 +31,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "Paraclet ${GITHUB_REF_NAME#v}" \
-            --notes "Static binary for Linux x86_64 (x86-64-v3 CPU). Check it with \`sha256sum -c\`. Needs tmux 3.2 or newer and curl. With Nix: \`nix run github:${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}\`."
+          # A tag moved and pushed again updates its release instead of failing.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --title "Paraclet ${GITHUB_REF_NAME#v}" \
+              --notes "Static binary for Linux x86_64 (x86-64-v3 CPU). Check it with \`sha256sum -c\`. Needs tmux 3.2 or newer and curl. With Nix: \`nix run github:${GITHUB_REPOSITORY}/${GITHUB_REF_NAME}\`."
+          fi
