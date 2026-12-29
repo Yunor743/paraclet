@@ -106,3 +106,22 @@ learn_every_minutes = 30.0
 introspect_every_minutes = 60.0
 max_load = 0.0                # skip when the 1-minute load per CPU is above (0 = never)
 max_tokens = 2500
+
+[skills]
+# Guides given to the model, one per situation (skills/*.md in the
+# repository). Your own: markdown files in dir, with a front matter holding
+# name and description; one with the name of a built-in skill replaces it.
+enabled = true
+dir = ""                      # "" = ~/.config/paraclet/skills
+disabled = []                 # names to leave out, e.g. ["vulnerability-lookup"]
+
+[intel]
+# Vulnerability lookups on securitycontext.com (free, no key needed): when
+# the model spots a software and its version, it asks, and known exploited
+# (CISA KEV) or critical CVEs become findings. Only the product, its vendor
+# and the version are sent, never a host or an address.
+enabled = true
+base_url = "https://api.securitycontext.com"
+api_key_env = ""              # NAME of the variable with an optional key
+timeout_secs = 20
+max_per_hour = 60

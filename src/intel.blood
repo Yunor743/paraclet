@@ -1,0 +1,567 @@
+/// Vulnerability intel: what securitycontext.com knows about a piece of
+/// software at a version (CVE, CVSS, EPSS, public exploits, CISA KEV).
+///
+/// The model asks for lookups in its data block (the vulnerability-lookup
+/// skill tells it how); the worker in intel_net.blood runs them. Only the
+/// product, its vendor and the version leave the machine: never a host, an
+/// address or anything from the terminals. These are pure functions.
+namespace paraclet.intel
+
+/// A lookup the model asked for.
+pub struct Lookup {
+    vendor: str = ""
+    product: str
+    version: str
+    /// Where it was seen (`host:port`, URL...): kept here, never sent.
+    target: str = ""
+}
+
+/// One CVE worth knowing about.
+pub struct Hit {
+    cve: str
+    name: str = ""
+    severity: str = ""
+    /// CVSS score times ten (98 for 9.8), so it sorts and prints exactly.
+    cvss10: u64 = 0
+    /// EPSS, in percent.
+    epss: u64 = 0
+    /// In a known exploited catalog (CISA KEV and others).
+    kev: bool = false
+    kev_since: str = ""
+    kev_by: Vec<str> = []
+    exploit: bool = false
+    exploit_count: u64 = 0
+    nuclei: str = ""
+    /// How the version was matched (`exact_version`, `version_list`,
+    /// `range`, `all_versions`) and the affected versions.
+    basis: str = ""
+    affected: str = ""
+    url: str = ""
+}
+
+/// What a lookup gave.
+pub struct Intel {
+    key: str
+    lookup: Lookup
+    /// `pending`, `done`, `not_found` or `error`.
+    status: str = "pending"
+    /// The NVD product it was matched to (`vendor:product`).
+    product: str = ""
+    /// securitycontext.com knows this exact version (otherwise the match
+    /// comes from version ranges only).
+    version_known: bool = false
+    total: u64 = 0
+    critical: u64 = 0
+    high: u64 = 0
+    kev: u64 = 0
+    /// The CVEs worth showing: known exploited, critical, or high with a
+    /// public exploit, most urgent first.
+    hits: Vec<Hit> = []
+    /// Close product names, when nothing matched.
+    candidates: Vec<str> = []
+    error: str = ""
+    at_ms: i64 = 0
+}
+
+pub const DEFAULT_BASE_URL: str = "https://api.securitycontext.com"
+/// Most lookups one answer may ask for.
+pub const MAX_PER_ANSWER: u64 = 6
+/// Most CVEs kept per lookup.
+pub const MAX_HITS: u64 = 10
+/// Most findings one lookup creates.
+pub const MAX_FINDINGS: u64 = 5
+
+// --- what the model asks for -----------------------------------------------------------
+
+/// A vendor or product name as NVD writes it: lowercase letters, digits,
+/// `.`, `_`, `+` and `-`; spaces become `_`. Empty when nothing is left.
+pub fn clean_name(raw: str) -> str {
+    let out = ""
+    for c in raw.trim().lower().chars() {
+        let ok = (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39) || c == 0x2e || c == 0x5f || c == 0x2b || c == 0x2d
+        if ok {
+            std.text.push_scalar(mut out, c)
+        } else if c == 0x20 {
+            out.push("_")
+        }
+    }
+    while out.starts_with(".") || out.starts_with("_") || out.starts_with("-") {
+        out = paraclet.util.from(out, 1)
+    }
+    if out.len() > 64 { "" } else { out }
+}
+
+/// A version: letters, digits, `.`, `_`, `+`, `-`, `~` and `:`. Empty when
+/// it holds anything else (a placeholder, a sentence): better no lookup
+/// than a wrong one.
+pub fn clean_version(raw: str) -> str {
+    let t = raw.trim()
+    if t.lower().starts_with("v") && t.len() > 1 {
+        t = paraclet.util.from(t, 1)
+    }
+    if t.is_empty() || t.len() > 40 {
+        return ""
+    }
+    for c in t.chars() {
+        let ok = (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39) || c == 0x2e || c == 0x5f || c == 0x2b || c == 0x2d || c == 0x7e || c == 0x3a
+        if !ok {
+            return ""
+        }
+    }
+    // A version starts with a digit: "latest" or "unknown" are not one.
+    let first = std.bytes.of_str(t)[0]
+    if first < 0x30 || first > 0x39 {
+        return ""
+    }
+    t
+}
+
+/// The same lookup, whatever the case or the spelling details.
+pub fn Lookup.key(l: Lookup) -> str {
+    "${l.vendor}:${l.product}@${l.version.lower()}"
+}
+
+/// The lookups in a data block (`"lookups": [...]`), cleaned; the ones
+/// without a usable product or version are dropped.
+pub fn parse_lookups(v: std.json.Value) -> Vec<Lookup> {
+    let out: Vec<Lookup> = []
+    let .Some(items) = v.get_view("lookups") else { return out }
+    for i in 0..items.len() {
+        if out.len() >= MAX_PER_ANSWER {
+            break
+        }
+        let .Some(item) = items.at_view(i) else { continue }
+        let product = clean_name(text(item, "product"))
+        let version = clean_version(text(item, "version"))
+        let vendor = clean_name(text(item, "vendor"))
+        // "vendor:product" in the product field is fine too.
+        if vendor.is_empty() && paraclet.util.find(text(item, "product"), ":", 0) is .Some(c) {
+            let raw = text(item, "product")
+            vendor = clean_name(paraclet.util.sub(raw, 0, c))
+            product = clean_name(paraclet.util.from(raw, c + 1))
+        }
+        if product.is_empty() || version.is_empty() {
+            continue
+        }
+        let l = Lookup { vendor, product, version, target: paraclet.util.clip(text(item, "target").trim(), 200) }
+        let dup = false
+        for o in out {
+            if o.key() == l.key() {
+                dup = true
+            }
+        }
+        if !dup {
+            out.push(l)
+        }
+    }
+    out
+}
+
+priv fn text(v: std.json.Value, name: str) -> str {
+    if v.get_view(name) is .Some(x) {
+        if x.as_str() is .Some(s) {
+            return s.clone()
+        }
+    }
+    ""
+}
+
+priv fn num(v: std.json.Value, name: str) -> u64 {
+    if v.get_view(name) is .Some(x) {
+        return x.as_u64() ?? 0
+    }
+    0
+}
+
+priv fn flag(v: std.json.Value, name: str) -> bool {
+    if v.get_view(name) is .Some(x) {
+        return x.as_bool() ?? false
+    }
+    false
+}
+
+/// A score (0 to 10) times ten, rounded.
+priv fn tenths(v: std.json.Value, name: str) -> u64 {
+    if v.get_view(name) is .Some(x) {
+        let f = x.as_f64() ?? 0.0
+        if f > 0.0 {
+            return (f * 10.0 + 0.5).to_u64()
+        }
+    }
+    0
+}
+
+// --- the API ---------------------------------------------------------------------------
+
+/// Percent-encodes everything but the unreserved characters.
+pub fn pct(s: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for b in std.bytes.of_str(s) {
+        let ok = (b >= 0x61 && b <= 0x7a) || (b >= 0x41 && b <= 0x5a) || (b >= 0x30 && b <= 0x39) || b == 0x2e || b == 0x5f || b == 0x2d || b == 0x7e
+        if ok && b < 128 {
+            out.push_byte(b)
+        } else {
+            out.push("%")
+            out.push(paraclet.util.sub(hex, (b / 16).to_u64(), (b / 16).to_u64() + 1))
+            out.push(paraclet.util.sub(hex, (b % 16).to_u64(), (b % 16).to_u64() + 1))
+        }
+    }
+    out
+}
+
+priv fn base(raw: str) -> str {
+    let b = raw.trim()
+    while b.ends_with("/") {
+        b = paraclet.util.sub(b, 0, b.len() - 1)
+    }
+    b
+}
+
+/// Product search: `GET /v1/products?q=...`.
+pub fn search_url(base_url: str, product: str) -> str {
+    "${base(base_url)}/v1/products?q=${pct(product)}"
+}
+
+/// Advisories for a version: `GET /v1/products/{vendor}/{product}/versions/{version}`,
+/// most severe first; `kev_only` keeps the known exploited ones.
+pub fn version_url(base_url: str, l: Lookup, kev_only: bool) -> str {
+    let filter = if kev_only { "&exploit=known_exploited" } else { "" }
+    "${base(base_url)}/v1/products/${pct(l.vendor)}/${pct(l.product)}/versions/${pct(l.version)}?limit=100$filter"
+}
+
+/// The product a search answer points to: the one named exactly like the
+/// lookup with the best score, else the first one whose name contains it.
+/// Returns it as `(vendor, product)`, and the close names found.
+pub fn pick_product(body: str, product: str) -> (Option<(str, str)>, Vec<str>) {
+    let candidates: Vec<str> = []
+    let parsed = try std.json.Value.parse(body)
+    let .Ok(v) = parsed else { return (.None, candidates) }
+    let .Some(items) = v.get_view("items") else { return (.None, candidates) }
+    let best: Option<(str, str)> = .None
+    let best_score: u64 = 0
+    let loose: Option<(str, str)> = .None
+    for i in 0..items.len() {
+        let .Some(item) = items.at_view(i) else { continue }
+        let vendor = text(item, "vendor")
+        let name = text(item, "name")
+        if vendor.is_empty() || name.is_empty() {
+            continue
+        }
+        if candidates.len() < 5 {
+            candidates.push("$vendor:$name")
+        }
+        let score = num(item, "score") + 1
+        if name.lower() == product && score > best_score {
+            best = .Some((vendor.clone(), name.clone()))
+            best_score = score
+        }
+        if loose is .None && name.lower().contains(product) {
+            loose = .Some((vendor.clone(), name.clone()))
+        }
+    }
+    if best is .Some(_) {
+        return (best, candidates)
+    }
+    (loose, candidates)
+}
+
+/// Reads an answer for a version into `intel`: counts, and the CVEs worth
+/// showing. Returns false when the product or the version is unknown.
+pub fn read_versions(mut intel: Intel, body: str) -> bool {
+    let parsed = try std.json.Value.parse(body)
+    let .Ok(v) = parsed else { return false }
+    if !flag(v, "found") {
+        return false
+    }
+    intel.product = text(v, "product")
+    intel.version_known = flag(v, "version_known")
+    intel.total = num(v, "advisories_total")
+    if v.get_view("by_severity") is .Some(s) {
+        intel.critical = num(s, "critical")
+        intel.high = num(s, "high")
+    }
+    add_hits(mut intel, v)
+    true
+}
+
+/// Adds the CVEs of a second answer (the known exploited ones, when the
+/// first page did not hold every advisory).
+pub fn read_more(mut intel: Intel, body: str) {
+    let parsed = try std.json.Value.parse(body)
+    if parsed is .Ok(v) {
+        add_hits(mut intel, v)
+    }
+}
+
+/// Whether the first answer left advisories out (more than one page).
+pub fn truncated(body: str) -> bool {
+    let parsed = try std.json.Value.parse(body)
+    let .Ok(v) = parsed else { return false }
+    num(v, "advisories_total") > num(v, "count")
+}
+
+priv fn add_hits(mut intel: Intel, v: std.json.Value) {
+    let .Some(items) = v.get_view("advisories") else { return }
+    for i in 0..items.len() {
+        let .Some(a) = items.at_view(i) else { continue }
+        let h = Hit { cve: text(a, "cve"), name: text(a, "name"), severity: text(a, "severity").lower(), cvss10: tenths(a, "cvss_score"), url: text(a, "advisory_url") }
+        if h.cve.is_empty() {
+            continue
+        }
+        if a.get_view("epss_score") is .Some(e) {
+            h.epss = ((e.as_f64() ?? 0.0) * 100.0 + 0.5).to_u64()
+        }
+        if a.get_view("exploitation") is .Some(x) {
+            h.kev = flag(x, "known_exploited")
+            h.kev_since = text(x, "known_exploited_since")
+            if x.get_view("known_exploited_by") is .Some(by) {
+                for j in 0..by.len() {
+                    if by.at_view(j) is .Some(s) {
+                        h.kev_by.push((s.as_str() ?? "").clone())
+                    }
+                }
+            }
+            h.exploit = flag(x, "public_exploit")
+            h.exploit_count = num(x, "public_exploit_count")
+            if x.get_view("nuclei_template") is .Some(n) {
+                h.nuclei = text(n, "id")
+            }
+        }
+        if a.get_view("match") is .Some(m) {
+            h.basis = text(m, "basis")
+            if m.get_view("affected") is .Some(af) {
+                let parts: Vec<str> = []
+                for j in 0..af.len() {
+                    if af.at_view(j) is .Some(s) {
+                        parts.push((s.as_str() ?? "").clone())
+                    }
+                }
+                h.affected = paraclet.util.clip(std.text.join(parts, "; "), 200)
+            }
+        }
+        if intel.hits.len() > 0 {
+            let seen = false
+            for o in intel.hits {
+                if o.cve == h.cve {
+                    seen = true
+                }
+            }
+            if seen {
+                continue
+            }
+        }
+        if h.kev {
+            intel.kev += 1
+        }
+        if worth(h) {
+            intel.hits.push(h)
+        }
+    }
+    intel.hits.sort_by { x, y => urgency(y).cmp(urgency(x)) }
+    if intel.hits.len() > MAX_HITS {
+        let kept: Vec<Hit> = []
+        for i in 0..MAX_HITS {
+            kept.push(intel.hits[i].clone())
+        }
+        intel.hits = kept
+    }
+}
+
+/// Known exploited, critical, or high with a public exploit or a template.
+pub fn worth(h: Hit) -> bool {
+    h.kev || h.severity == "critical" || (h.severity == "high" && (h.exploit || !h.nuclei.is_empty()))
+}
+
+/// Known exploited first, then by score, a public exploit breaking ties.
+priv fn urgency(h: Hit) -> u64 {
+    (if h.kev { 10_000 } else { 0 }) + h.cvss10 * 10 + (if h.exploit { 5 } else { 0 })
+}
+
+/// `9.8` for 98.
+pub fn score(cvss10: u64) -> str {
+    "${cvss10 / 10}.${cvss10 % 10}"
+}
+
+// --- what the model and the human see --------------------------------------------------
+
+/// One line for a CVE.
+pub fn hit_line(h: Hit) -> str {
+    let tags: Vec<str> = []
+    if h.kev {
+        let since = if h.kev_since.is_empty() { "" } else { " since ${h.kev_since}" }
+        tags.push("CISA KEV$since")
+    }
+    tags.push("${h.severity} ${score(h.cvss10)}")
+    if h.epss > 0 {
+        tags.push("EPSS ${h.epss}%")
+    }
+    if h.exploit {
+        tags.push(if h.exploit_count > 1 { "${h.exploit_count} public exploits" } else { "public exploit" })
+    }
+    if !h.nuclei.is_empty() {
+        tags.push("nuclei template ${h.nuclei}")
+    }
+    let name = if h.name.is_empty() { "" } else { ": ${h.name}" }
+    "${h.cve} (${std.text.join(tags, ", ")})$name"
+}
+
+/// What the lookup is about: `vsftpd 2.3.4`, with the vendor when given.
+pub fn Lookup.label(l: Lookup) -> str {
+    let who = if l.vendor.is_empty() { l.product.clone() } else { "${l.vendor}:${l.product}" }
+    "$who ${l.version}"
+}
+
+/// One line for the feed and the standard output.
+pub fn summary(i: Intel) -> str {
+    let what = i.lookup.label()
+    if i.status == "pending" {
+        return "$what: lookup pending"
+    }
+    if i.status == "not_found" {
+        return "$what: unknown to securitycontext.com"
+    }
+    if i.status == "error" {
+        return "$what: lookup failed (${i.error})"
+    }
+    let exact = if i.version_known { "" } else { ", version matched by range" }
+    "$what: ${i.total} CVE(s), ${i.critical} critical, ${i.kev} known exploited$exact"
+}
+
+/// The section of the message: every lookup, newest first, with its CVEs.
+pub fn context_text(all: Vec<Intel>, max_lookups: u64) -> str {
+    if all.is_empty() {
+        return ""
+    }
+    let out = ""
+    let shown: u64 = 0
+    let i = all.len()
+    while i > 0 && shown < max_lookups {
+        i -= 1
+        let it = all[i].clone()
+        let at = if it.lookup.target.is_empty() { "" } else { " (seen on ${it.lookup.target})" }
+        out.push("## ${summary(it)}$at\n")
+        if it.status == "done" && !it.product.is_empty() {
+            out.push("Matched to ${it.product}.\n")
+        }
+        if it.status == "not_found" && !it.candidates.is_empty() {
+            out.push("Close names: ${std.text.join(it.candidates, ", ")}. Ask again with vendor and product if one fits.\n")
+        }
+        for h in it.hits {
+            out.push("- ${hit_line(h)}\n")
+        }
+        out.push("\n")
+        shown += 1
+    }
+    out
+}
+
+/// The finding a CVE becomes, when it is known exploited or critical. A
+/// version that securitycontext.com does not know exactly only gives a
+/// hypothesis: the match then rests on ranges.
+pub fn finding_of(i: Intel, h: Hit) -> Option<paraclet.findings.Reported> {
+    if !h.kev && h.severity != "critical" {
+        return .None
+    }
+    let sev = if !i.version_known || h.basis == "all_versions" {
+        paraclet.findings.Severity.Hypothesis
+    } else {
+        paraclet.findings.parse_severity(h.severity)
+    }
+    let what = i.lookup.label()
+    let evidence = "$what, from securitycontext.com: ${hit_line(h)}."
+    if !h.affected.is_empty() {
+        evidence.push(" Affected: ${h.affected}.")
+    }
+    if !i.version_known {
+        evidence.push(" This exact version is not listed: the match rests on version ranges.")
+    }
+    let target = if i.lookup.target.is_empty() { what.clone() } else { i.lookup.target.clone() }
+    let action = if !h.nuclei.is_empty() {
+        "Confirm before exploiting: `nuclei -id ${h.nuclei} -u $target` (a version match is not proof: backports, modules, settings)."
+    } else {
+        "Confirm before exploiting (a version match is not proof: backports, modules, settings): ${h.url}"
+    }
+    let title = if h.name.is_empty() { h.cve.clone() } else { "${h.cve} ${h.name}" }
+    .Some(paraclet.findings.Reported { title: paraclet.util.clip(title, 200), severity: sev, target: paraclet.util.clip(target, 200), evidence: paraclet.util.clip(evidence, 2000), action: paraclet.util.clip(action, 1000) })
+}
+
+// --- on disk (intel.json in the engagement folder) -------------------------------------
+
+priv fn js(s: str) -> str {
+    paraclet.util.json_str(s)
+}
+
+priv fn strs(v: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for s in v {
+        parts.push(js(s))
+    }
+    "[${std.text.join(parts, ",")}]"
+}
+
+pub fn encode_hit(h: Hit) -> str {
+    "{\"cve\":${js(h.cve)},\"name\":${js(h.name)},\"severity\":${js(h.severity)},\"cvss10\":${h.cvss10},\"epss\":${h.epss},\"kev\":${h.kev},\"kev_since\":${js(h.kev_since)},\"kev_by\":${strs(h.kev_by)},\"exploit\":${h.exploit},\"exploit_count\":${h.exploit_count},\"nuclei\":${js(h.nuclei)},\"basis\":${js(h.basis)},\"affected\":${js(h.affected)},\"url\":${js(h.url)}}"
+}
+
+pub fn encode(i: Intel) -> str {
+    let hits: Vec<str> = []
+    for h in i.hits {
+        hits.push(encode_hit(h))
+    }
+    let l = i.lookup
+    "{\"key\":${js(i.key)},\"vendor\":${js(l.vendor)},\"product\":${js(l.product)},\"version\":${js(l.version)},\"target\":${js(l.target)},\"status\":${js(i.status)},\"matched\":${js(i.product)},\"version_known\":${i.version_known},\"total\":${i.total},\"critical\":${i.critical},\"high\":${i.high},\"kev\":${i.kev},\"hits\":[${std.text.join(hits, ",")}],\"candidates\":${strs(i.candidates)},\"error\":${js(i.error)},\"at_ms\":${i.at_ms}}"
+}
+
+pub fn encode_all(all: Vec<Intel>) -> str {
+    let parts: Vec<str> = []
+    for i in all {
+        parts.push(encode(i))
+    }
+    "{\"version\":1,\"lookups\":[${std.text.join(parts, ",")}]}\n"
+}
+
+priv fn texts(v: std.json.Value, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(name) is .Some(arr) {
+        for j in 0..arr.len() {
+            if arr.at_view(j) is .Some(s) {
+                if s.as_str() is .Some(t) {
+                    out.push(t.clone())
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Reads intel.json back. Lookups left pending are dropped: they run again
+/// when the model asks.
+pub fn decode_all(body: str) -> Vec<Intel> {
+    let out: Vec<Intel> = []
+    let parsed = try std.json.Value.parse(body)
+    let .Ok(v) = parsed else { return out }
+    let .Some(items) = v.get_view("lookups") else { return out }
+    for i in 0..items.len() {
+        let .Some(x) = items.at_view(i) else { continue }
+        let l = Lookup { vendor: text(x, "vendor"), product: text(x, "product"), version: text(x, "version"), target: text(x, "target") }
+        if l.product.is_empty() || l.version.is_empty() {
+            continue
+        }
+        let it = Intel { key: l.key(), lookup: l, status: text(x, "status"), product: text(x, "matched"), version_known: flag(x, "version_known"), total: num(x, "total"), critical: num(x, "critical"), high: num(x, "high"), kev: num(x, "kev"), candidates: texts(x, "candidates"), error: text(x, "error") }
+        if x.get_view("at_ms") is .Some(t) {
+            it.at_ms = (t.as_u64() ?? 0).to_i64()
+        }
+        if it.status == "pending" || it.status.is_empty() {
+            continue
+        }
+        if x.get_view("hits") is .Some(hs) {
+            for j in 0..hs.len() {
+                let .Some(h) = hs.at_view(j) else { continue }
+                it.hits.push(Hit { cve: text(h, "cve"), name: text(h, "name"), severity: text(h, "severity"), cvss10: num(h, "cvss10"), epss: num(h, "epss"), kev: flag(h, "kev"), kev_since: text(h, "kev_since"), kev_by: texts(h, "kev_by"), exploit: flag(h, "exploit"), exploit_count: num(h, "exploit_count"), nuclei: text(h, "nuclei"), basis: text(h, "basis"), affected: text(h, "affected"), url: text(h, "url") })
+            }
+        }
+        out.push(it)
+    }
+    out
+}

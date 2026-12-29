@@ -66,7 +66,7 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         for l in f.links {
             links.push(js(l))
         }
-        o.push_str(",\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"locked\":${jb(f.severity_locked)},\"links\":[${std.text.join(links, ",")}],\"notes\":[${std.text.join(notes, ",")}]}")
+        o.push_str(",\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"locked\":${jb(f.severity_locked)},\"ai_tag\":${js(f.ai_tag)},\"links\":[${std.text.join(links, ",")}],\"notes\":[${std.text.join(notes, ",")}]}")
     }
     o.push_str("]")
 
@@ -152,7 +152,27 @@ pub fn App.snapshot(a: App, rev: u64, now_wall: i64) -> str {
         for h in t.hypotheses {
             hyps.push("$h")
         }
-        o.push_str("{\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at\":${js(date_time(t.at_ms, a.tz_offset))},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"error\":${js(t.error)}}")
+        let closed = []
+        for c in t.closed {
+            closed.push("$c")
+        }
+        o.push_str("{\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at\":${js(date_time(t.at_ms, a.tz_offset))},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"error\":${js(t.error)}}")
+    }
+    o.push_str("]")
+    // Vulnerability lookups, newest first, and the skills in use.
+    o.push_str(",\"intel\":{\"on\":${jb(a.intel_on())},\"lookups\":[")
+    let ifirst = if a.intel.len() > 40 { a.intel.len() - 40 } else { 0 }
+    let ii = a.intel.len()
+    while ii > ifirst {
+        ii -= 1
+        if ii < a.intel.len() - 1 { o.push_str(",") }
+        let it = a.intel[ii].clone()
+        o.push_str("{\"label\":${js(it.lookup.label())},\"target\":${js(it.lookup.target)},\"summary\":${js(paraclet.intel.summary(it))},\"data\":${paraclet.intel.encode(it)}}")
+    }
+    o.push_str("]},\"skills\":[")
+    for i in 0..a.skills.len() {
+        if i > 0 { o.push_str(",") }
+        o.push_str("{\"name\":${js(a.skills[i].name)},\"description\":${js(a.skills[i].description)},\"source\":${js(a.skills[i].source)}}")
     }
     o.push_str("]}")
     o.to_str() ?? "{}"

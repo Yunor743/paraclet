@@ -1,0 +1,168 @@
+/// The task that runs the lookups, one at a time, outside the main loop.
+/// Plain GETs through curl, like the model calls (Blood's TLS is not used).
+namespace paraclet.intel
+
+pub struct Request {
+    intel: Intel
+    base_url: str
+    /// Optional key (`X-API-Key`): more requests per minute.
+    api_key: str
+    curl: str
+    timeout_secs: u64
+}
+
+pub struct IntelError {
+    msg: str
+}
+
+struct Got {
+    status: u64
+    body: str
+    retry_after_secs: u64
+}
+
+/// Handles lookups until the channel closes, at most about one request a
+/// second: the anonymous API allows 60 a minute.
+pub fn run_worker(jobs: std.sync.Channel<Request>, out: std.sync.Channel<Intel>, stop: std.sync.Atomic<bool>) needs { std.sys.Process, std.sys.Clock } {
+    loop {
+        let r = jobs.recv() catch {
+            std.sync.ChannelClosed { .. } => return,
+        }
+        let done = lookup(r, stop)
+        let _ = out.send(done)
+    }
+}
+
+/// Runs one lookup: find the product (when the vendor is not known or
+/// wrong), then its advisories at that version, then the known exploited
+/// ones if the first page did not hold them all.
+pub fn lookup(r: Request, stop: std.sync.Atomic<bool>) -> Intel needs { std.sys.Process, std.sys.Clock } {
+    let it = r.intel.clone()
+    let l = r.intel.lookup.clone()
+    let vendor = l.vendor.clone()
+    let product = l.product.clone()
+    let body = ""
+    if !vendor.is_empty() {
+        let g = try get(r, version_url(r.base_url, Lookup { vendor: vendor.clone(), product: product.clone(), version: l.version.clone() }, false), stop)
+        match g {
+            .Ok(got) => {
+                if got.status == 200 {
+                    body = got.body.clone()
+                } else if got.status != 404 {
+                    return failed(it, "HTTP ${got.status}")
+                }
+            },
+            .Err(e) => return failed(it, e.msg),
+        }
+    }
+    if body.is_empty() {
+        let g = try get(r, search_url(r.base_url, product), stop)
+        let got = match g {
+            .Ok(x) => x,
+            .Err(e) => return failed(it, e.msg),
+        }
+        if got.status != 200 {
+            return failed(it, "HTTP ${got.status}")
+        }
+        let (picked, candidates) = pick_product(got.body, product)
+        it.candidates = candidates
+        let .Some(p) = picked else {
+            it.status = "not_found"
+            return it
+        }
+        let (v, n) = p
+        vendor = v
+        product = n
+        let g2 = try get(r, version_url(r.base_url, Lookup { vendor: vendor.clone(), product: product.clone(), version: l.version.clone() }, false), stop)
+        let got2 = match g2 {
+            .Ok(x) => x,
+            .Err(e) => return failed(it, e.msg),
+        }
+        if got2.status == 404 {
+            it.status = "not_found"
+            return it
+        }
+        if got2.status != 200 {
+            return failed(it, "HTTP ${got2.status}")
+        }
+        body = got2.body.clone()
+    }
+    if !read_versions(mut it, body) {
+        it.status = "not_found"
+        return it
+    }
+    if truncated(body) {
+        let g = try get(r, version_url(r.base_url, Lookup { vendor: vendor.clone(), product: product.clone(), version: l.version.clone() }, true), stop)
+        if g is .Ok(got) {
+            if got.status == 200 {
+                read_more(mut it, got.body)
+            }
+        }
+    }
+    it.status = "done"
+    it
+}
+
+priv fn failed(it: Intel, why: str) -> Intel {
+    let out = it.clone()
+    out.status = "error"
+    out.error = paraclet.util.clip(why, 200)
+    out
+}
+
+/// One GET, after a short pause (rate limit). A 429 waits as long as the
+/// API asks (at most a minute) and tries once more.
+priv fn get(r: Request, url: str, stop: std.sync.Atomic<bool>) -> Got needs { std.sys.Process, std.sys.Clock } fails { IntelError } {
+    let attempt: u64 = 0
+    loop {
+        std.sys.Clock.sleep(std.time.millis(1100))
+        if stop.load(std.sync.Ordering.Relaxed) {
+            fail IntelError { msg: "stopped" }
+        }
+        let got = once(r, url)?
+        if got.status != 429 || attempt > 0 {
+            return got
+        }
+        let wait = std.num.min(std.num.max(got.retry_after_secs, 5), 60)
+        std.sys.Clock.sleep(std.time.millis((wait * 1000).to_i64()))
+        attempt += 1
+    }
+}
+
+priv fn once(r: Request, url: str) -> Got needs { std.sys.Process } fails { IntelError } {
+    let lines: Vec<str> = [
+        "url = ${paraclet.llm.curl_quote(url)}",
+        "header = \"Accept: application/json\"",
+        "header = \"User-Agent: paraclet/${paraclet.VERSION}\"",
+        "silent",
+        "show-error",
+        "connect-timeout = 10",
+        "max-time = ${std.num.max(r.timeout_secs, 5)}",
+        "max-filesize = 8000000",
+    ]
+    if !r.api_key.is_empty() {
+        lines.push("header = ${paraclet.llm.curl_quote("X-API-Key: ${r.api_key}")}")
+    }
+    lines.push("write-out = ${paraclet.llm.curl_quote("${paraclet.llm.STATUS_MARKER}%{http_code} %header{retry-after}\n")}")
+    let cmd = std.sys.command(r.curl)
+    // -q first: ignore ~/.curlrc. The key goes through stdin, never argv.
+    std.sys.arg(mut cmd, "-q")
+    std.sys.arg(mut cmd, "--config")
+    std.sys.arg(mut cmd, "-")
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }) catch {
+        std.sys.IoError { kind, .. } => fail IntelError { msg: "cannot start ${r.curl}: $kind" },
+    }
+    let wrote = try child.write_all(std.bytes.of_str("${std.text.join(lines, "\n")}\n"))
+    child.close_stdin()
+    let out = std.sys.IoChild.close(move child) catch {
+        std.sys.IoError { kind, .. } => fail IntelError { msg: "curl: $kind" },
+    }
+    if wrote is .Err(e) {
+        fail IntelError { msg: "cannot write to curl: ${e.kind}" }
+    }
+    let t = paraclet.llm.split_trailer(out.stdout)
+    if t.status == 0 {
+        fail IntelError { msg: "no answer: ${paraclet.util.clip(out.stderr.trim(), 160)}" }
+    }
+    Got { status: t.status, body: t.body, retry_after_secs: t.retry_after_secs }
+}

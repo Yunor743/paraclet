@@ -1,0 +1,73 @@
+namespace paraclet.intel
+
+test "names and versions are cleaned, nonsense is refused" {
+    assert clean_name(" Apache HTTP Server ") == "apache_http_server"
+    assert clean_name("../etc") == "etc"
+    assert clean_version("v2.4.49") == "2.4.49"
+    assert clean_version("8.2p1") == "8.2p1"
+    assert clean_version("1:2.3~ubuntu4") == "1:2.3~ubuntu4"
+    assert clean_version("latest") == ""
+    assert clean_version("<SECRET_1>") == ""
+    assert clean_version("2.4 or so") == ""
+}
+
+test "lookups come from the data block, deduplicated, vendor:product understood" {
+    let v = std.json.Value.parse("{\"lookups\": [{\"product\": \"vsftpd\", \"version\": \"2.3.4\", \"target\": \"10.10.11.42:21\"}, {\"product\": \"openbsd:openssh\", \"version\": \"8.2p1\"}, {\"product\": \"VSFTPD\", \"version\": \"2.3.4\"}, {\"product\": \"nginx\", \"version\": \"unknown\"}]}") ?? std.json.Value.Null
+    let ls = parse_lookups(v)
+    assert ls.len() == 2
+    assert ls[0].product == "vsftpd" && ls[0].vendor == "" && ls[0].target == "10.10.11.42:21"
+    assert ls[1].vendor == "openbsd" && ls[1].product == "openssh" && ls[1].version == "8.2p1"
+    assert ls[0].key() == ":vsftpd@2.3.4"
+}
+
+test "urls never carry anything but the product and the version" {
+    assert search_url("https://api.securitycontext.com/", "c++") == "https://api.securitycontext.com/v1/products?q=c%2B%2B"
+    assert version_url("https://x", Lookup { vendor: "openbsd", product: "openssh", version: "8.2p1" }, false) == "https://x/v1/products/openbsd/openssh/versions/8.2p1?limit=100"
+    assert version_url("https://x", Lookup { vendor: "a", product: "b", version: "1:2" }, true) == "https://x/v1/products/a/b/versions/1%3A2?limit=100&exploit=known_exploited"
+}
+
+test "the product is the exact name with the best score" {
+    let body = "{\"items\":[{\"product\":\"redhat:vsftpd\",\"vendor\":\"redhat\",\"name\":\"vsftpd\",\"score\":10},{\"product\":\"vsftpd_project:vsftpd\",\"vendor\":\"vsftpd_project\",\"name\":\"vsftpd\",\"score\":43}]}"
+    let (p, c) = pick_product(body, "vsftpd")
+    assert p == .Some(("vsftpd_project", "vsftpd"))
+    assert c == ["redhat:vsftpd", "vsftpd_project:vsftpd"]
+    let (none, _) = pick_product("{\"items\":[{\"vendor\":\"apache\",\"name\":\"tomcat\",\"score\":100}]}", "httpd")
+    assert none is .None
+}
+
+priv const SAMPLE: str = "{\"found\":true,\"product\":\"apache:log4j\",\"version\":\"2.14.1\",\"version_known\":true,\"advisories_total\":3,\"count\":3,\"by_severity\":{\"critical\":1,\"high\":1,\"medium\":1},\"advisories\":[{\"cve\":\"CVE-2021-45046\",\"name\":\"Log4j2 lookup\",\"severity\":\"critical\",\"cvss_score\":9.0,\"epss_score\":0.94,\"advisory_url\":\"https://nvd.nist.gov/vuln/detail/CVE-2021-45046\",\"match\":{\"basis\":\"version_list\",\"affected\":[\">= 2.0, < 2.16.0\"]},\"exploitation\":{\"known_exploited\":false,\"public_exploit\":true,\"public_exploit_count\":3}},{\"cve\":\"CVE-2021-44228\",\"name\":\"Apache Log4j2 - JNDI Injection\",\"severity\":\"high\",\"cvss_score\":8.8,\"epss_score\":0.99999,\"match\":{\"basis\":\"version_list\",\"affected\":[\">= 2.13.0, < 2.15.0\"]},\"exploitation\":{\"known_exploited\":true,\"known_exploited_since\":\"2021-12-10\",\"known_exploited_by\":[\"cisa\"],\"public_exploit\":true,\"public_exploit_count\":100,\"nuclei_template\":{\"id\":\"CVE-2021-44228\"}}},{\"cve\":\"CVE-2021-9999\",\"severity\":\"medium\",\"cvss_score\":5.0}]}"
+
+test "answers keep known exploited first, then critical, and drop the rest" {
+    let it = Intel { key: "k", lookup: Lookup { product: "log4j", version: "2.14.1", target: "10.10.11.42:8080" } }
+    assert read_versions(mut it, SAMPLE)
+    assert it.product == "apache:log4j" && it.version_known && it.total == 3 && it.critical == 1 && it.kev == 1
+    assert it.hits.len() == 2
+    assert it.hits[0].cve == "CVE-2021-44228" && it.hits[0].kev && it.hits[0].cvss10 == 88 && it.hits[0].epss == 100 && it.hits[0].nuclei == "CVE-2021-44228"
+    assert it.hits[1].cve == "CVE-2021-45046"
+    assert hit_line(it.hits[0]).starts_with("CVE-2021-44228 (CISA KEV since 2021-12-10, high 8.8")
+    assert !truncated(SAMPLE)
+    assert !read_versions(mut it, "{\"found\":false}")
+}
+
+test "known exploited and critical CVEs become findings, a range match only a hypothesis" {
+    let it = Intel { key: "k", lookup: Lookup { product: "log4j", version: "2.14.1", target: "10.10.11.42:8080" } }
+    let _ = read_versions(mut it, SAMPLE)
+    let f = finding_of(it, it.hits[0])
+    assert f is .Some(_)
+    let .Some(r) = f else { return }
+    assert r.severity == paraclet.findings.Severity.High && r.target == "10.10.11.42:8080" && r.title.starts_with("CVE-2021-44228")
+    assert r.action.contains("nuclei -id CVE-2021-44228 -u 10.10.11.42:8080")
+    it.version_known = false
+    let g = finding_of(it, it.hits[1])
+    assert g is .Some(paraclet.findings.Reported { severity: paraclet.findings.Severity.Hypothesis, .. })
+}
+
+test "intel survives a restart, pending lookups do not" {
+    let it = Intel { key: ":log4j@2.14.1", lookup: Lookup { product: "log4j", version: "2.14.1" }, status: "done", at_ms: 5 }
+    let _ = read_versions(mut it, SAMPLE)
+    let pending = Intel { key: ":x@1", lookup: Lookup { product: "x", version: "1" } }
+    let back = decode_all(encode_all([it, pending]))
+    assert back.len() == 1
+    assert back[0].status == "done" && back[0].hits.len() == 2 && back[0].hits[0].kev_by == ["cisa"] && back[0].at_ms == 5
+    assert context_text(back, 5).contains("## log4j 2.14.1: 3 CVE(s), 1 critical, 1 known exploited")
+}

@@ -114,6 +114,26 @@ pub struct BrainConfig {
     max_tokens: u64 = 2500
 }
 
+/// Skills (see src/skills.blood): guides added to the model's instructions.
+pub struct SkillsConfig {
+    enabled: bool = true
+    /// Folder of the user's own skills ("" = ~/.config/paraclet/skills).
+    dir: str = ""
+    /// Names of the skills to leave out, built-in or not.
+    disabled: Vec<str> = []
+}
+
+/// Vulnerability lookups (see src/intel.blood) on securitycontext.com.
+pub struct IntelConfig {
+    enabled: bool = true
+    base_url: str = "https://api.securitycontext.com"
+    /// NAME of the environment variable holding an optional API key.
+    api_key_env: str = ""
+    timeout_secs: u64 = 20
+    /// Most lookups per hour: the rest wait.
+    max_per_hour: u64 = 60
+}
+
 pub struct JournalConfig {
     path: str = ""
 }
@@ -129,6 +149,8 @@ pub struct Config {
     web: WebConfig = WebConfig {}
     journal: JournalConfig = JournalConfig {}
     brain: BrainConfig = BrainConfig {}
+    skills: SkillsConfig = SkillsConfig {}
+    intel: IntelConfig = IntelConfig {}
 }
 
 /// Configuration error, with a message ready to print.
@@ -176,6 +198,10 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
             for kv in entries { read_journal(mut cfg.journal, kv)? }
         } else if section == "brain" {
             for kv in entries { read_brain(mut cfg.brain, kv)? }
+        } else if section == "skills" {
+            for kv in entries { read_skills(mut cfg.skills, kv)? }
+        } else if section == "intel" {
+            for kv in entries { read_intel(mut cfg.intel, kv)? }
         } else {
             fail bad("unknown section [$section]")
         }
@@ -183,6 +209,7 @@ pub fn parse(text: str, base_dir: str, home: str) -> Config fails { ConfigError 
     cfg.context.engagement_path = expand_path(cfg.context.engagement_path, base_dir, home)
     cfg.llm.system_prompt_path = expand_path(cfg.llm.system_prompt_path, base_dir, home)
     cfg.journal.path = expand_path(cfg.journal.path, base_dir, home)
+    cfg.skills.dir = expand_path(cfg.skills.dir, base_dir, home)
     cfg.tmux.socket_path = expand_path(cfg.tmux.socket_path, base_dir, home)
     validate(cfg)?
     cfg
@@ -212,6 +239,12 @@ pub fn validate(cfg: Config) fails { ConfigError } {
     }
     if cfg.brain.mode != "idle" && cfg.brain.mode != "scheduled" && cfg.brain.mode != "off" {
         fail bad("[brain] mode must be \"idle\", \"scheduled\" or \"off\"")
+    }
+    if !cfg.intel.base_url.starts_with("http://") && !cfg.intel.base_url.starts_with("https://") {
+        fail bad("[intel] base_url must start with http:// or https://")
+    }
+    if !cfg.intel.api_key_env.is_empty() && !is_env_name(cfg.intel.api_key_env) {
+        fail bad("[intel] api_key_env must be the NAME of an environment variable, not the key itself")
     }
 }
 
@@ -416,4 +449,22 @@ priv fn read_brain(mut c: BrainConfig, kv: toml.Entry) fails { ConfigError } {
     else if k == "max_load" { c.max_load = want_f64("brain", kv)? }
     else if k == "max_tokens" { c.max_tokens = want_u64("brain", kv)? }
     else { fail unknown("brain", kv) }
+}
+
+priv fn read_skills(mut c: SkillsConfig, kv: toml.Entry) fails { ConfigError } {
+    let k = kv.key.clone()
+    if k == "enabled" { c.enabled = want_bool("skills", kv)? }
+    else if k == "dir" { c.dir = want_str("skills", kv)? }
+    else if k == "disabled" { c.disabled = want_strs("skills", kv)? }
+    else { fail unknown("skills", kv) }
+}
+
+priv fn read_intel(mut c: IntelConfig, kv: toml.Entry) fails { ConfigError } {
+    let k = kv.key.clone()
+    if k == "enabled" { c.enabled = want_bool("intel", kv)? }
+    else if k == "base_url" { c.base_url = want_str("intel", kv)? }
+    else if k == "api_key_env" { c.api_key_env = want_str("intel", kv)? }
+    else if k == "timeout_secs" { c.timeout_secs = want_u64("intel", kv)? }
+    else if k == "max_per_hour" { c.max_per_hour = want_u64("intel", kv)? }
+    else { fail unknown("intel", kv) }
 }

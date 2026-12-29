@@ -67,3 +67,10 @@ test "a learning or introspection answer is read, even with prose around it" {
     let prose = parse_thinking("I could not decide.")
     assert !prose.ok && prose.summary == "I could not decide."
 }
+
+test "an introspection closes findings only with a proof" {
+    let t = parse_thinking("ok\n```brain\n{\"summary\": \"s\", \"close\": [{\"finding\": \"F2\", \"proof\": \"curl showed the patched 2.3.5 banner\"}, {\"finding\": 3, \"proof\": \"maybe\"}, {\"finding\": \"x\", \"proof\": \"a long enough proof here\"}], \"lookups\": [{\"product\": \"vsftpd\", \"version\": \"2.3.4\"}]}\n```")
+    assert t.closes.len() == 1
+    assert t.closes[0].finding == 2 && t.closes[0].proof.starts_with("curl showed")
+    assert t.lookups.len() == 1
+}

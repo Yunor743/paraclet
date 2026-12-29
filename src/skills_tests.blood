@@ -1,0 +1,27 @@
+namespace paraclet.skills
+
+test "a skill reads its name, its situation and its guide" {
+    let s = parse("lookup.md", "---\nname: vulnerability-lookup\ndescription: \"You know a version.\"\n---\n\n1. Look it up.\n", "built-in")
+    assert s is .Some(_)
+    let .Some(k) = s else { return }
+    assert k.name == "vulnerability-lookup" && k.description == "You know a version." && k.body == "1. Look it up." && k.source == "built-in"
+}
+
+test "a skill without a description or a guide is refused, and a missing name falls back on the file" {
+    assert parse("a.md", "---\nname: a\n---\nbody", "x") is .None
+    assert parse("a.md", "---\nname: a\ndescription: d\n---\n   \n", "x") is .None
+    let s = parse("my-skill.md", "---\ndescription: d\n---\nbody", "x")
+    assert s is .Some(Skill { name: "my-skill", .. })
+}
+
+test "user skills replace built-in ones of the same name, disabled ones are left out" {
+    let builtin: Vec<Skill> = [Skill { name: "b", description: "d", body: "built-in b", source: "built-in" }, Skill { name: "a", description: "d", body: "built-in a", source: "built-in" }]
+    let user: Vec<Skill> = [Skill { name: "a", description: "d", body: "mine", source: "/u/a.md" }, Skill { name: "c", description: "d", body: "c", source: "/u/c.md" }]
+    let m = merge(builtin, user, ["c"])
+    assert m.len() == 2
+    assert m[0].name == "a" && m[0].body == "mine"
+    assert m[1].name == "b"
+    let text = prompt_section(m)
+    assert text.contains("# Skills") && text.contains("## Skill: a\nWhen: d") && !text.contains("built-in a")
+    assert prompt_section([]) == ""
+}

@@ -72,6 +72,8 @@ base_url = "http://127.0.0.1:$llm_port/v1"
 model = "mock"
 [web]
 port = $web_port
+[intel]
+base_url = "http://127.0.0.1:$llm_port"
 EOF
 
 for _ in $(seq 50); do
@@ -119,6 +121,25 @@ done
 grep -q '"title":"vsftpd 3.0.3 exposed"' "$work/state.json" || { cat "$work/state.json" >&2; fail "finding missing from /api/state"; }
 grep -q '"phase":"enum"' "$work/state.json" || fail "phase missing"
 pass "finding published in /api/state"
+
+# The model asked for a lookup of vsftpd 3.0.3: the known exploited and the
+# critical CVEs become findings, the rest stays as context.
+for _ in $(seq 100); do
+  grep -q 'CVE-2099-0001' "$work/out.txt" && break
+  sleep 0.1
+done
+grep -q 'intel: vsftpd_project:vsftpd 3.0.3: 3 CVE(s), 1 critical, 1 known exploited' "$work/out.txt" || fail "no lookup summary on standard output"
+grep -q '+ \[high\] CVE-2099-0002 Mock vsftpd - Auth Bypass' "$work/out.txt" || fail "the known exploited CVE did not become a finding"
+grep -q '+ \[critical\] CVE-2099-0001' "$work/out.txt" || fail "the critical CVE did not become a finding"
+grep -q 'CVE-2099-0003' "$work/out.txt" && fail "a medium CVE became a finding"
+for _ in $(seq 30); do
+  [[ -s "$work/paraclet.save/intel.json" ]] && break
+  sleep 0.1
+done
+grep -q '"cve":"CVE-2099-0002"' "$work/paraclet.save/intel.json" || fail "the lookup was not saved"
+grep -q 'lookup: /v1/products/vsftpd_project/vsftpd/versions/3.0.3' "$work/mock.log" || fail "the lookup did not reach the service"
+grep 'lookup:' "$work/mock.log" | grep -q '10.10.11.42' && fail "a target reached the lookup service"
+pass "vulnerability lookups: known exploited and critical CVEs as findings"
 
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: evil.example:$web_port" "http://127.0.0.1:$web_port/api/state")
 [[ "$code" == 421 ]] || fail "foreign Host accepted ($code)"
@@ -176,7 +197,7 @@ if "$bin" -c "$work/config.toml" -S "$sock" --no-web --save "$save" >/dev/null 2
 grep -q "another Paraclet is already using" "$work/err3.txt" || fail "no explanation for the locked folder"
 kill -TERM "$resumed" 2>/dev/null || true
 wait "$resumed" || true
-grep -q "paraclet.save: resuming run 1, 1 finding(s)" "$work/err2.txt" || { cat "$work/err2.txt" >&2; fail "the run was not resumed"; }
+grep -q "paraclet.save: resuming run 1, 3 finding(s)" "$work/err2.txt" || { cat "$work/err2.txt" >&2; fail "the run was not resumed"; }
 grep -q "~ \\[medium\\] vsftpd 3.0.3 exposed" "$work/out2.txt" || fail "resumed finding not printed"
 [[ -e "$save/runs/002" ]] && fail "a new run was opened on the same tmux server"
 pass "same tmux server: the run goes on, one Paraclet per folder"
@@ -263,6 +284,19 @@ compgen -G "$brain/journal/*-introspect-*.md" >/dev/null || fail "no journal not
 grep -q '"type":"thought"' "$save/runs/001/events.jsonl" || fail "the thoughts are not in the run's journal"
 grep -q '"severity":"hypothesis"' "$save/engagement.json" || fail "the hypothesis did not become a finding"
 grep -q '"links":\["F1","hosts/10.10.11.42"\]' "$save/engagement.json" || fail "the hypothesis lost what it rests on"
+# The introspection closed F2 with its proof; F1, ruled by the human, stays.
+for _ in $(seq 50); do
+  grep -q '"ai_tag":"autoclose by AI"' "$save/engagement.json" && break
+  sleep 0.1
+done
+grep -q '"id":2,[^}]*"verdict":"false_positive","verdict_comment":"nc 10.10.11.42 21 now answers vsftpd 3.0.5, which is patched"[^}]*"ai_tag":"autoclose by AI"' "$save/engagement.json" || fail "the AI did not close F2 with its proof"
+grep -q '"id":1,[^}]*"verdict_comment":"banner only, the service is filtered"[^}]*"ai_tag":""' "$save/engagement.json" || fail "the AI touched a finding the human ruled on"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Paraclet: verdict' -d '{"verdict":"true_positive","comment":"still 3.0.3 here"}' "http://127.0.0.1:$web_port/api/findings/2/verdict")" == 202 ]] || fail "reclassifying refused"
+for _ in $(seq 50); do
+  grep -q '"ai_tag":"AI Misclassification"' "$save/engagement.json" && break
+  sleep 0.1
+done
+grep -q '"id":2,[^}]*"verdict":"true_positive"[^}]*"ai_tag":"AI Misclassification"' "$save/engagement.json" || fail "the reclassified finding is not tagged AI Misclassification"
 # Published again at most every 250 ms, like the state.
 for _ in $(seq 30); do
   curl -s "http://127.0.0.1:$web_port/api/brain" >"$work/brain.json"
@@ -279,7 +313,9 @@ done
 [[ "$(grep -c '"kind":"introspect"' "$save/runs/001/events.jsonl")" -ge 2 ]] || fail "think now did not lead to an introspection"
 kill -TERM "$thinker" 2>/dev/null || true
 wait "$thinker" || true
+grep -q '"id":2,[^}]*"verdict":"true_positive"[^}]*"ai_tag":"AI Misclassification"' "$save/engagement.json" || fail "the AI closed again a finding the human took back"
 pass "brain: notes learned in the vault, hypotheses from introspection, think now"
+pass "autoclose by AI: proof required, human rulings untouched, AI Misclassification locks it"
 
 # A command typed while state is watching: its OSC 133 marks are seen.
 "$bin" state -S "$sock" --settle 2 >"$work/state.txt" 2>&1 &
@@ -296,6 +332,21 @@ pass "state command"
 grep -q "# 2. Terminal the human is watching" "$work/prompt.txt" || fail "prompt: focus section missing"
 grep -q "hunter2" "$work/prompt.txt" && fail "prompt: secret visible"
 pass "prompt command"
+
+# Skills: the built-in one, and the user's own from [skills] dir.
+mkdir -p "$work/skills"
+printf -- '---\nname: smb-null-session\ndescription: An SMB service shows up.\n---\nTry a null session first.\n' >"$work/skills/smb.md"
+printf -- 'no front matter here\n' >"$work/skills/broken.md"
+cp "$work/config.toml" "$work/skills.toml"
+printf '[skills]\ndir = "skills"\n' >>"$work/skills.toml"
+"$bin" prompt -S "$sock" -c "$work/skills.toml" --settle 0.5 >"$work/prompt2.txt" 2>"$work/prompt2.err" || fail "prompt with skills"
+grep -q "## Skill: vulnerability-lookup" "$work/prompt2.txt" || fail "the built-in skill is not in the system prompt"
+grep -q "## Skill: smb-null-session" "$work/prompt2.txt" || fail "the user skill is not in the system prompt"
+grep -q "broken.md skipped" "$work/prompt2.err" || fail "a broken skill was not reported"
+printf 'disabled = ["vulnerability-lookup"]\n' >>"$work/skills.toml"
+"$bin" prompt -S "$sock" -c "$work/skills.toml" --settle 0.5 >"$work/prompt3.txt" 2>/dev/null || fail "prompt with a skill disabled"
+grep -q "## Skill: vulnerability-lookup" "$work/prompt3.txt" && fail "a disabled skill is still given to the model"
+pass "skills: built-in and user skills in the system prompt, disabled ones left out"
 
 # tmux restarted (a reboot, a week later): the next run opens, and the
 # earlier one becomes memory for the model. Last, as it kills the server.

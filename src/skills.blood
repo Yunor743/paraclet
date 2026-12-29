@@ -1,0 +1,111 @@
+/// Skills: short guides the model gets with its instructions, each for one
+/// situation it may meet (a version number spotted, ...). The built-in ones
+/// come from skills/ in the repository, embedded by scripts/gen-assets.sh;
+/// the user's own are markdown files in ~/.config/paraclet/skills/.
+namespace paraclet.skills
+
+pub struct Skill {
+    name: str
+    /// The situation it is for.
+    description: str
+    body: str
+    /// "built-in" or the file it was read from.
+    source: str
+}
+
+/// Longest skill body kept, in characters: a skill is a guide, not a book.
+pub const MAX_BODY: u64 = 6000
+
+/// Reads a skill file: a front matter with `name` and `description`
+/// between `---` lines, then the guide. Without a name, the file name is
+/// used. `.None` when there is no description or no guide.
+pub fn parse(file_name: str, text: str, source: str) -> Option<Skill> {
+    let base = if file_name.lower().ends_with(".md") { paraclet.util.sub(file_name, 0, file_name.len() - 3) } else { file_name.clone() }
+    let s = Skill { name: base, description: "", body: "", source: source.clone() }
+    let lines = text.lines()
+    let start: u64 = 0
+    if lines.len() > 0 && lines[0].trim() == "---" {
+        let i: u64 = 1
+        while i < lines.len() && lines[i].trim() != "---" {
+            let line = lines[i].clone()
+            if paraclet.util.find(line, ":", 0) is .Some(c) {
+                let key = paraclet.util.sub(line, 0, c).trim()
+                let value = unquote(paraclet.util.from(line, c + 1))
+                if key == "name" && !value.is_empty() {
+                    s.name = value
+                } else if key == "description" {
+                    s.description = value
+                }
+            }
+            i += 1
+        }
+        start = if i < lines.len() { i + 1 } else { lines.len() }
+    }
+    let body: Vec<str> = []
+    for i in start..lines.len() {
+        body.push(lines[i].clone())
+    }
+    s.body = paraclet.util.clip(std.text.join(body, "\n").trim(), MAX_BODY)
+    s.name = s.name.trim()
+    if s.name.is_empty() || s.description.is_empty() || s.body.is_empty() {
+        return .None
+    }
+    .Some(s)
+}
+
+priv fn unquote(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() >= 2 && ((t.starts_with("\"") && t.ends_with("\"")) || (t.starts_with("'") && t.ends_with("'"))) {
+        return paraclet.util.sub(t, 1, t.len() - 1).trim()
+    }
+    t
+}
+
+/// The skills in use: the built-in ones, replaced by a user skill of the
+/// same name, then the other user skills, minus the disabled names. Sorted
+/// by name, so the system prompt stays the same from one start to the next.
+pub fn merge(builtin: Vec<Skill>, user: Vec<Skill>, disabled: Vec<str>) -> Vec<Skill> {
+    let out: Vec<Skill> = []
+    for b in builtin {
+        let replaced = false
+        for u in user {
+            if u.name == b.name {
+                replaced = true
+            }
+        }
+        if !replaced {
+            out.push(b.clone())
+        }
+    }
+    for u in user {
+        let dup = false
+        for o in out {
+            if o.name == u.name {
+                dup = true
+            }
+        }
+        if !dup {
+            out.push(u.clone())
+        }
+    }
+    let kept: Vec<Skill> = []
+    for s in out {
+        if !disabled.contains(s.name) {
+            kept.push(s.clone())
+        }
+    }
+    kept.sort_by { x, y => x.name.cmp(y.name) }
+    kept
+}
+
+/// What the system prompt gains: every skill, its situation first.
+pub fn prompt_section(skills: Vec<Skill>) -> str {
+    if skills.is_empty() {
+        return ""
+    }
+    let out = "\n\n# Skills\nEach skill is a guide for one situation. When the situation comes up, follow its guide.\n"
+    for s in skills {
+        out.push("\n## Skill: ${s.name}\nWhen: ${s.description}\n\n${s.body}\n")
+    }
+    out
+}

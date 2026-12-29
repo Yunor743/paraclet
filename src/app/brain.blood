@@ -26,6 +26,8 @@ pub struct Thought {
     notes: Vec<str> = []
     /// Findings created from its hypotheses.
     hypotheses: Vec<u64> = []
+    /// Findings it closed as false positives (autoclose by AI).
+    closed: Vec<u64> = []
     error: str = ""
 }
 
@@ -38,7 +40,11 @@ pub fn thought_event(t: Thought) -> str {
     for h in t.hypotheses {
         hyps.push("$h")
     }
-    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"error\":${js(t.error)}}\n"
+    let closed = []
+    for c in t.closed {
+        closed.push("$c")
+    }
+    "{\"type\":\"thought\",\"id\":${t.id},\"kind\":${js(t.kind)},\"run\":${t.run},\"at_ms\":${t.at_ms},\"reason\":${js(t.reason)},\"status\":${js(t.status)},\"summary\":${js(t.summary)},\"notes\":[${std.text.join(notes, ",")}],\"hypotheses\":[${std.text.join(hyps, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"error\":${js(t.error)}}\n"
 }
 
 /// The brain is on: enabled, and there is an engagement folder to keep it.
@@ -260,7 +266,7 @@ pub fn App.brain_tick(mut a: App, jobs: std.sync.Channel<paraclet.llm.Job>) need
 /// Sends a learning or an introspection to the background worker.
 pub fn App.fire_thought(mut a: App, kind: str, reason: str, jobs: std.sync.Channel<paraclet.llm.Job>) needs { std.sys.Clock } {
     let learn = kind == "learn"
-    let system = if learn { paraclet.llm.LEARN_SYSTEM_PROMPT } else { paraclet.llm.INTROSPECT_SYSTEM_PROMPT }
+    let system = if learn { paraclet.llm.LEARN_SYSTEM_PROMPT } else { "${paraclet.llm.INTROSPECT_SYSTEM_PROMPT}${paraclet.skills.prompt_section(a.skills)}" }
     let message = if learn { a.learn_message() } else { a.introspect_message() }
     let model = if a.cfg.brain.model.is_empty() { a.cfg.llm.model.clone() } else { a.cfg.brain.model.clone() }
     let id = a.next_id
@@ -288,12 +294,16 @@ priv fn App.findings_text(mut a: App, evidence: bool) -> str {
     let out = ""
     for f in a.findings.findings.clone() {
         let target = if f.target.is_empty() { "" } else { " · ${f.target}" }
-        let verdict = if f.verdict == paraclet.findings.FALSE_POSITIVE {
+        let verdict = if f.ai_locked() {
+            " (the human corrected your autoclose: leave this finding alone)"
+        } else if f.ai_tag == paraclet.findings.AI_AUTOCLOSED {
+            " (you closed it as a false positive: ${f.verdict_comment})"
+        } else if f.verdict == paraclet.findings.FALSE_POSITIVE {
             " (FALSE POSITIVE according to the human: ${f.verdict_comment})"
         } else if f.verdict == paraclet.findings.TRUE_POSITIVE {
             " (confirmed by the human: ${f.verdict_comment})"
         } else {
-            ""
+            " (awaiting the human's review)"
         }
         out.push("- [[F${f.id}]] [${f.severity.label()}] ${f.title}$target$verdict\n")
         if evidence && !f.evidence.is_empty() {
@@ -395,6 +405,10 @@ pub fn App.introspect_message(mut a: App) -> str {
         .None => "unknown",
     }
     let text = "# Engagement\n${a.redactor.redact(a.engagement).trim()}\n\nPhase according to your analyses: $phase\n\n# Findings, with the human's verdicts and notes\n${a.findings_text(true)}\n# Your vault\n${a.vault_text(40000, "")}\n# Earlier runs\n${a.earlier_text()}"
+    let intel = paraclet.intel.context_text(a.intel, 30)
+    if !intel.is_empty() {
+        text.push("\n# Vulnerability intel (securitycontext.com)\n$intel")
+    }
     paraclet.context.truncate_chars(text, 80000)
 }
 
@@ -458,9 +472,15 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
                         t.hypotheses.push(fid)
                     }
                 }
+                for c in thinking.closes {
+                    if a.autoclose(c, now) {
+                        t.closed.push(c.finding)
+                    }
+                }
             }
+            a.ask_lookups(thinking.lookups)
             t.summary = a.redactor.mask_known(thinking.summary)
-            t.status = if !thinking.ok { "error" } else if t.notes.is_empty() && t.hypotheses.is_empty() { "nothing" } else { "done" }
+            t.status = if !thinking.ok { "error" } else if t.notes.is_empty() && t.hypotheses.is_empty() && t.closed.is_empty() { "nothing" } else { "done" }
             if !thinking.ok {
                 t.error = "the answer had no readable brain block"
             }
@@ -488,7 +508,31 @@ pub fn App.on_thought(mut a: App, o: paraclet.llm.Outcome) -> bool needs { std.s
     if t.kind == "introspect" && !t.hypotheses.is_empty() {
         a.push_log("Introspection: ${t.hypotheses.len()} new hypothesis(es), see the findings.", false)
     }
+    if !t.closed.is_empty() {
+        a.push_log("Introspection: ${t.closed.len()} finding(s) closed as false positives by the AI, with its proof.", false)
+    }
     a.dirty = true
+    true
+}
+
+/// Closes a finding as a false positive on the model's own initiative, when
+/// it brings a proof: only a finding still awaiting the human's review, and
+/// never one the human took back from it. Tagged so the human sees it.
+priv fn App.autoclose(mut a: App, c: paraclet.brain.Close, now_ms: i64) -> bool needs { std.sys.Stdio } {
+    let title = ""
+    for f in mut a.findings.findings {
+        if f.id == c.finding && f.verdict.is_empty() && f.ai_tag.is_empty() {
+            f.verdict = paraclet.findings.FALSE_POSITIVE
+            f.verdict_comment = a.redactor.mask_known(a.redactor.redact(c.proof))
+            f.verdict_ms = now_ms
+            f.ai_tag = paraclet.findings.AI_AUTOCLOSED
+            title = f.title.clone()
+        }
+    }
+    if title.is_empty() {
+        return false
+    }
+    emit(a.printer.note("F${c.finding} `$title` closed as a false positive by the AI (${paraclet.findings.AI_AUTOCLOSED})"))
     true
 }
 
@@ -502,6 +546,12 @@ priv fn App.write_journal_note(mut a: App, t: Thought, now_ms: i64) needs { std.
         body.push("\n## Notes\n")
         for n in t.notes {
             body.push("- [[$n]]\n")
+        }
+    }
+    if !t.closed.is_empty() {
+        body.push("\n## Closed as false positives (autoclose by AI)\n")
+        for c in t.closed {
+            body.push("- [[F$c]]\n")
         }
     }
     if !t.hypotheses.is_empty() {

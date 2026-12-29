@@ -42,10 +42,19 @@ pub struct Hypothesis {
 }
 
 /// What a learning or introspection answer holds.
+/// A finding the model closes as a false positive, and the proof it saw.
+pub struct Close {
+    finding: u64
+    proof: str
+}
+
 pub struct Thinking {
     summary: str = ""
     notes: Vec<NoteEdit> = []
     hypotheses: Vec<Hypothesis> = []
+    closes: Vec<Close> = []
+    /// Vulnerability lookups (see intel.blood).
+    lookups: Vec<paraclet.intel.Lookup> = []
     /// The answer had a readable block.
     ok: bool = false
 }
@@ -386,6 +395,22 @@ pub fn parse_thinking(text: str) -> Thinking {
             }
         }
     }
+    t.lookups = paraclet.intel.parse_lookups(v)
+    if v.get_view("close") is .Some(items) {
+        for i in 0..items.len() {
+            if t.closes.len() >= 10 {
+                break
+            }
+            if items.at_view(i) is .Some(item) {
+                let id = finding_number(item)
+                let proof = text_of(item, "proof").trim()
+                // No proof, no closing.
+                if id > 0 && proof.char_count() >= 10 {
+                    t.closes.push(Close { finding: id, proof: paraclet.util.clip(proof, 2000) })
+                }
+            }
+        }
+    }
     if v.get_view("hypotheses") is .Some(items) {
         for i in 0..items.len() {
             if t.hypotheses.len() >= 10 {
@@ -400,4 +425,15 @@ pub fn parse_thinking(text: str) -> Thinking {
         }
     }
     t
+}
+
+/// The finding a close points to: `"F3"`, `"3"` or `3`.
+priv fn finding_number(item: std.json.Value) -> u64 {
+    let .Some(f) = item.get_view("finding") else { return 0 }
+    if f.as_u64() is .Some(n) {
+        return n
+    }
+    let t = (f.as_str() ?? "").trim()
+    let digits = if t.starts_with("F") || t.starts_with("f") { paraclet.util.from(t, 1) } else { t }
+    std.num.parse_u64(digits) ?? 0
 }

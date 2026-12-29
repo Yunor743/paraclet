@@ -157,7 +157,7 @@ pub fn encode_engagement(e: EngagementState) -> str {
         for l in f.links {
             links.push(js(l))
         }
-        o.push_str("{\"links\":[${std.text.join(links, ",")}],\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis},\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"verdict_ms\":${f.verdict_ms},\"severity_locked\":${if f.severity_locked { "true" } else { "false" }},\"notes\":[${std.text.join(notes, ",")}]}")
+        o.push_str("{\"links\":[${std.text.join(links, ",")}],\"id\":${f.id},\"title\":${js(f.title)},\"severity\":${js(f.severity.label())},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"label\":${js(f.label)},\"run\":${f.run},\"first_ms\":${f.first_ms},\"last_ms\":${f.last_ms},\"seen\":${f.seen},\"analysis\":${f.analysis},\"verdict\":${js(f.verdict)},\"verdict_comment\":${js(f.verdict_comment)},\"verdict_ms\":${f.verdict_ms},\"severity_locked\":${if f.severity_locked { "true" } else { "false" }},\"ai_tag\":${js(f.ai_tag)},\"notes\":[${std.text.join(notes, ",")}]}")
     }
     o.push_str("]}}\n")
     o.to_str() ?? ""
@@ -192,6 +192,7 @@ pub fn parse_engagement(text: str) -> EngagementState fails { SaveError } {
                         verdict_comment: text_of(f, "verdict_comment"),
                         verdict_ms: i64_of(f, "verdict_ms"),
                         severity_locked: bool_of(f, "severity_locked"),
+                        ai_tag: text_of(f, "ai_tag"),
                     })
                     if f.get_view("links") is .Some(ls) {
                         let last = e.findings.findings.len() - 1
@@ -371,6 +372,13 @@ pub fn replay_events(text: str, run: u64) -> Replay {
                 for k in 0..hs.len() {
                     if hs.at_view(k) is .Some(h) {
                         t.hypotheses.push(h.as_u64() ?? 0)
+                    }
+                }
+            }
+            if v.get_view("closed") is .Some(cs) {
+                for k in 0..cs.len() {
+                    if cs.at_view(k) is .Some(c) {
+                        t.closed.push(c.as_u64() ?? 0)
                     }
                 }
             }
@@ -678,6 +686,7 @@ pub fn App.open_store(mut a: App, server: ServerId) -> bool needs { std.sys.Fs, 
     if a.cfg.brain.enabled {
         a.load_brain()
     }
+    a.load_intel()
     let n = runs.len()
     let continuing = n > 0 && server.same(runs[n - 1].server)
     if continuing {

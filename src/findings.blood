@@ -129,6 +129,8 @@ pub struct Report {
     findings: Vec<Reported> = []
     /// The model has nothing new to say.
     nothing_new: bool = false
+    /// Vulnerability lookups the model asks for (see intel.blood).
+    lookups: Vec<paraclet.intel.Lookup> = []
 }
 
 /// Opens the data block: ```paraclet (or ```json as a fallback).
@@ -168,6 +170,7 @@ pub fn parse_report(text: str) -> Report {
             report.phase = parse_phase(ps)
         }
     }
+    report.lookups = paraclet.intel.parse_lookups(v)
     let key = if v.get_view("findings") is .Some(_) { "findings" } else { "constats" }
     if v.get_view(key) is .Some(items) {
         for i in 0..items.len() {
@@ -233,6 +236,19 @@ pub struct Finding {
     links: Vec<str> = []
     /// The pentester's notes on this finding (markdown), oldest first.
     notes: Vec<Note> = []
+    /// "" or AI_AUTOCLOSED (the model closed it as a false positive, with
+    /// its proof as the comment) or AI_MISCLASSIFIED (the pentester undid
+    /// that: the model may no longer touch it).
+    ai_tag: str = ""
+}
+
+pub const AI_AUTOCLOSED: str = "autoclose by AI"
+pub const AI_MISCLASSIFIED: str = "AI Misclassification"
+
+/// The pentester took this finding back from the model: no analysis,
+/// lookup or introspection changes it any more.
+pub fn Finding.ai_locked(f: Finding) -> bool {
+    f.ai_tag == AI_MISCLASSIFIED
 }
 
 /// A note the pentester wrote on a finding.
@@ -263,6 +279,9 @@ pub fn Store.upsert(mut s: Store, r: Reported, pane: str, analysis: u64, now_ms:
     let key = key_of(r.title, r.target)
     for f in mut s.findings {
         if key_of(f.title, f.target) == key {
+            if f.ai_locked() {
+                return (f.id, false)
+            }
             f.seen += 1
             f.last_ms = now_ms
             f.analysis = analysis

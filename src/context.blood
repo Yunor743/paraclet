@@ -69,6 +69,8 @@ pub struct FindingView {
     comment: str = ""
     /// The human's notes on it, oldest first.
     notes: Vec<str> = []
+    /// "", "autoclose by AI" or "AI Misclassification".
+    ai_tag: str = ""
 }
 
 /// An earlier run of the engagement (before tmux was restarted).
@@ -92,6 +94,8 @@ pub struct Input {
     /// The brain: the vault's index, and the notes about what is on screen.
     brain_index: str = ""
     brain_notes: Vec<EarlierRun> = []
+    /// Vulnerability lookups and their answers, ready to read.
+    intel: str = ""
 }
 
 pub struct Built {
@@ -288,7 +292,11 @@ pub fn build(input: Input, token_budget: u64) -> Built {
     for f in input.findings {
         let target = if f.target.is_empty() { "" } else { " · ${f.target}" }
         let why = if f.comment.is_empty() { "" } else { ": ${f.comment.replace("\n", " ")}" }
-        let ruling = if f.verdict == "false_positive" {
+        let ruling = if f.ai_tag == "autoclose by AI" {
+            " (you closed it as a false positive$why; the human has not reviewed it yet: do not report it again)"
+        } else if f.ai_tag == "AI Misclassification" {
+            " (the human overruled your autoclose: leave it as the human ruled it)"
+        } else if f.verdict == "false_positive" {
             " (FALSE POSITIVE according to the human$why; never report it again)"
         } else if f.verdict == "true_positive" {
             " (confirmed by the human$why)"
@@ -319,11 +327,18 @@ pub fn build(input: Input, token_budget: u64) -> Built {
         }
     }
 
+    // 9. Vulnerability intel: only when lookups were asked for.
+    let intel = ""
+    if !input.intel.is_empty() {
+        intel.push("\n# 9. Vulnerability intel (securitycontext.com, from the lookups you asked for)\n${input.intel}")
+        h.push("\u{1}${input.intel}")
+    }
+
     // Budget split: each section has its share, out of the shares of the
     // sections present. What a section leaves unused goes to the focus
     // first, then the engagement, the analyses and the other panes.
-    let sections: Vec<str> = [engagement, focus, timeline, others, history, known, earlier, brain]
-    let shares: Vec<u64> = [18, 40, 8, 14, 12, 8, if input.earlier.is_empty() { 0 } else { 10 }, if input.brain_index.is_empty() { 0 } else { 10 }]
+    let sections: Vec<str> = [engagement, focus, timeline, others, history, known, earlier, brain, intel]
+    let shares: Vec<u64> = [18, 40, 8, 14, 12, 8, if input.earlier.is_empty() { 0 } else { 10 }, if input.brain_index.is_empty() { 0 } else { 10 }, if input.intel.is_empty() { 0 } else { 8 }]
     let total: u64 = 0
     for s in shares {
         total += s
@@ -340,7 +355,7 @@ pub fn build(input: Input, token_budget: u64) -> Built {
         }
         quotas.push(quota)
     }
-    for idx in [1u64, 0, 4, 6, 7, 3, 5] {
+    for idx in [1u64, 0, 4, 8, 6, 7, 3, 5] {
         let len = sections[idx].char_count()
         let need = if len > quotas[idx] { len - quotas[idx] } else { 0 }
         let give = std.num.min(need, spare)

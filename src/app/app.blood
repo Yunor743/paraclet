@@ -63,6 +63,13 @@ pub struct App {
     last_error_ms: i64 = 0
     /// Brain revision last handed to the web server.
     published_brain: u64 = 0
+    /// Skills given to the model (see skills.blood).
+    skills: Vec<paraclet.skills.Skill> = []
+    /// Vulnerability lookups (see intel.blood): asked, running, answered.
+    intel: Vec<paraclet.intel.Intel> = []
+    intel_inflight: Vec<str> = []
+    /// When lookups were sent in the last hour (`[intel] max_per_hour`).
+    intel_sent_ms: Vec<i64> = []
 }
 
 /// Monotonic clock in milliseconds.
@@ -550,8 +557,10 @@ pub fn App.context_input(mut a: App, trigger: paraclet.trigger.Trigger) -> parac
             verdict: f.verdict.clone(),
             comment: paraclet.util.clip(a.redactor.redact(f.verdict_comment), 300),
             notes,
+            ai_tag: f.ai_tag.clone(),
         })
     }
+    input.intel = paraclet.intel.context_text(a.intel, 8)
     // The latest earlier runs, oldest first: the model's recap when there is
     // one, the computed summary otherwise.
     let efirst = if a.earlier.len() > EARLIER_RUNS { a.earlier.len() - EARLIER_RUNS } else { 0 }
@@ -738,6 +747,7 @@ pub fn App.on_outcome(mut a: App, o: paraclet.llm.Outcome) needs { std.sys.Clock
             if report.phase is .Some(ph) {
                 a.phase = .Some(ph)
             }
+            a.ask_lookups(report.lookups)
             let wall = wall_ms()
             let pane = a.analyses[i].pane.clone()
             for r in report.findings {
@@ -849,7 +859,7 @@ priv fn App.journal_analysis(a: App, an: Analysis) needs { std.sys.Fs, std.sys.S
     a.journal_line("{\"type\":\"analysis\",\"id\":${an.id},\"at_ms\":${an.at_ms},\"trigger\":${js(an.trigger)},\"pane\":${js(an.pane)},\"label\":${js(an.label)},\"status\":${js(an.status)},\"tokens\":${an.tokens},\"hash\":${js(an.hash)},\"context\":${js(an.context)},\"response\":${js(an.text)},\"error\":${js(an.error)},\"findings\":[${std.text.join(ids, ",")}]}")
 }
 
-priv fn App.journal_finding(a: App, f: paraclet.findings.Finding, is_new: bool) needs { std.sys.Fs, std.sys.Stdio } {
+pub fn App.journal_finding(a: App, f: paraclet.findings.Finding, is_new: bool) needs { std.sys.Fs, std.sys.Stdio } {
     a.journal_line("{\"type\":\"finding\",\"new\":${if is_new { "true" } else { "false" }},\"id\":${f.id},\"at_ms\":${f.last_ms},\"severity\":${js(f.severity.label())},\"title\":${js(f.title)},\"target\":${js(f.target)},\"evidence\":${js(f.evidence)},\"action\":${js(f.action)},\"pane\":${js(f.pane)},\"seen\":${f.seen},\"analysis\":${f.analysis}}")
 }
 
@@ -889,6 +899,11 @@ pub fn App.apply_web(mut a: App, action: paraclet.web.WebAction) needs { std.sys
             let title = ""
             for f in mut a.findings.findings {
                 if f.id == id {
+                    // The human overrules the model's autoclose: tagged, and
+                    // the model no longer touches this finding.
+                    if f.ai_tag == paraclet.findings.AI_AUTOCLOSED && verdict != paraclet.findings.FALSE_POSITIVE {
+                        f.ai_tag = paraclet.findings.AI_MISCLASSIFIED
+                    }
                     f.verdict = verdict.clone()
                     f.verdict_comment = comment.clone()
                     f.verdict_ms = now

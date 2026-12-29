@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Embeds the web UI (web/) into the binary by generating src/web/assets.blood,
-# and config.example.toml by generating src/template.blood.
+# and config.example.toml and skills/ by generating src/template.blood.
 #
 # Blood has no include_bytes: each file becomes a base64 constant that the
 # server decodes on demand. Run this script again after any change in web/.
@@ -49,6 +49,15 @@ generate_template() {
   echo
   echo "/// config.example.toml, base64: what \`paraclet init\` writes."
   printf 'pub const CONFIG_EXAMPLE: str = "%s"\n' "$(base64 -w0 "$root/config.example.toml")"
+  echo
+  echo "/// The built-in skills (skills/*.md): (file name, base64)."
+  echo "pub fn skills() -> Vec<(str, str)> {"
+  echo "    ["
+  for f in "$root"/skills/*.md; do
+    printf '        ("%s", "%s"),\n' "$(basename "$f")" "$(base64 -w0 "$f")"
+  done
+  echo "    ]"
+  echo "}"
 }
 
 if [[ "${1:-}" == "--check" ]]; then

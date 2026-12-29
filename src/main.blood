@@ -39,6 +39,8 @@ pub struct AttachOpts {
     save: Option<str>,
     @cli.Command(help: "Neither save the session nor resume one")
     no_save: bool,
+    @cli.Command(help: "No vulnerability lookups on securitycontext.com")
+    no_intel: bool,
 }
 
 /// How long to watch before `state` and `prompt` print.
@@ -87,6 +89,13 @@ priv fn default_config_path() -> str needs { std.sys.Env } {
     let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
     let base = if !xdg.is_empty() { xdg } else { "${home_dir()}/.config" }
     "$base/paraclet/config.toml"
+}
+
+/// Default folder of the user's skills, next to the default config.
+priv fn default_skills_dir() -> str needs { std.sys.Env } {
+    let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    let base = if !xdg.is_empty() { xdg } else { "${home_dir()}/.config" }
+    "$base/paraclet/skills"
 }
 
 /// Loads the config and applies the command line options. Also returns the
@@ -265,6 +274,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
             return 1
         },
     }
+    if cfg.skills.dir.is_empty() {
+        cfg.skills.dir = default_skills_dir()
+    }
     if cmd is .Check { .. } {
         return paraclet.check.run(cfg, path)
     }
@@ -274,6 +286,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
             opts.dry_run = run.dry_run
             opts.web = !run.no_web && cfg.web.enabled
             opts.events = run.events
+            if run.no_intel {
+                cfg.intel.enabled = false
+            }
             if !run.no_save {
                 let save = run.save.clone() ?? "paraclet.save"
                 opts.save = paraclet.config.expand_path(save, "", home_dir())
@@ -303,6 +318,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
         return 1
     }
     let key = if opts.mode == paraclet.app.Mode.Attach && !opts.dry_run { api_key(cfg) } else { "" }
+    if !cfg.intel.api_key_env.is_empty() {
+        opts.intel_key = (std.sys.Env.var(cfg.intel.api_key_env) ?? "").trim()
+    }
     provide { std.tasks.PoolTasks } {
         paraclet.app.run(cfg, opts, key)
     }

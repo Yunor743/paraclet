@@ -106,3 +106,21 @@ test "hypotheses sit below info, and a severity set by the human sticks" {
     let _ = s.upsert(Reported { title: "lead", target: "t", severity: .Critical }, "%1", 2, 2000)
     assert s.get(id) is .Some(x) && x.severity == Severity.Low
 }
+
+test "a finding the human took back from the AI is no longer touched by the model" {
+    let s = Store {}
+    let r = Reported { title: "ftp", severity: Severity.Low, target: "h:21", evidence: "e1" }
+    let (id, _) = s.upsert(r, "%1", 1, 1)
+    for f in mut s.findings {
+        f.ai_tag = AI_MISCLASSIFIED
+    }
+    let (again, is_new) = s.upsert(Reported { title: "ftp", severity: Severity.Critical, target: "h:21", evidence: "e2" }, "%1", 2, 2)
+    assert again == id && !is_new
+    let .Some(f) = s.get(id) else { return }
+    assert f.severity == Severity.Low && f.evidence == "e1" && f.seen == 1 && f.ai_locked()
+}
+
+test "lookups are read from the data block" {
+    let rep = parse_report("CONTEXT: x\n```paraclet\n{\"findings\": [], \"lookups\": [{\"product\": \"openssh\", \"vendor\": \"openbsd\", \"version\": \"8.2p1\"}]}\n```")
+    assert rep.lookups.len() == 1 && rep.lookups[0].vendor == "openbsd"
+}

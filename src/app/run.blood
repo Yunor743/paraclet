@@ -32,6 +32,41 @@ priv fn open_listener(cfg: paraclet.config.WebConfig, enabled: bool) -> (Option<
     }
 }
 
+/// The skills in use: the built-in ones (embedded from skills/), and the
+/// user's own markdown files, which replace a built-in skill of the same
+/// name. A file that cannot be read or has no description is skipped, with
+/// a warning.
+priv fn load_skills(cfg: paraclet.config.SkillsConfig) -> Vec<paraclet.skills.Skill> needs { std.sys.Fs, std.sys.Stdio } {
+    let builtin: Vec<paraclet.skills.Skill> = []
+    for e in paraclet.template.skills() {
+        let (name, data) = e
+        let decoded = try std.enc.base64_decode_vec(std.bytes.of_str(data), .Standard)
+        let text = match decoded {
+            .Ok(b) => std.text.from_utf8_slice(b) ?? "",
+            .Err(_) => "",
+        }
+        if paraclet.skills.parse(name, text, "built-in") is .Some(s) {
+            builtin.push(s)
+        }
+    }
+    let user: Vec<paraclet.skills.Skill> = []
+    if !cfg.dir.is_empty() && (std.sys.Fs.exists(cfg.dir) ?? false) {
+        let entries = std.sys.Fs.list(cfg.dir) ?? []
+        for e in entries {
+            if e.kind != std.sys.FileKind.File || !e.name.lower().ends_with(".md") || e.name.starts_with(".") {
+                continue
+            }
+            let path = "${cfg.dir}/${e.name}"
+            let text = std.sys.Fs.read_text(path) ?? ""
+            match paraclet.skills.parse(e.name, text, path) {
+                .Some(s) => user.push(s),
+                .None => std.sys.Stdio.eprintln("paraclet: warning: skill $path skipped (it needs a front matter with a description, and a guide)"),
+            }
+        }
+    }
+    paraclet.skills.merge(builtin, user, cfg.disabled)
+}
+
 /// Builds the application and runs the loop. Returns the exit code.
 pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs { std.tasks.Tasks, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Signals } {
     let tmux = paraclet.tmux.Tmux.new(cfg.tmux.socket_name, cfg.tmux.socket_path)
@@ -75,6 +110,10 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
             },
         }
     }
+    let skills = load_skills(cfg.skills)
+    if cfg.skills.enabled {
+        system_prompt.push(paraclet.skills.prompt_section(skills))
+    }
     let a = App {
         cfg: cfg.clone(),
         opts: opts.clone(),
@@ -87,6 +126,7 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
         printer: paraclet.output.Printer.new(opts.color),
         timeline: paraclet.focus.Timeline.new(cfg.focus.timeline_entries),
     }
+    a.skills = if cfg.skills.enabled { skills } else { [] }
     a.tz_offset = std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0
     a.started_ms = wall_ms()
     a.reload_engagement()
@@ -130,6 +170,9 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     // waits behind a learning or an introspection.
     let bg_jobs = std.sync.Channel.new<paraclet.llm.Job>(0)
     let bg_outcomes = std.sync.Channel.new<paraclet.llm.Outcome>(0)
+    // Vulnerability lookups: network calls of their own, never in the way.
+    let intel_jobs = std.sync.Channel.new<paraclet.intel.Request>(0)
+    let intel_out = std.sync.Channel.new<paraclet.intel.Intel>(0)
     let web_state = std.sync.Shared.new_mutex(paraclet.web.WebState {})
     let stop = std.sync.Atomic.new(false)
     let bind = cfg.web.bind.clone()
@@ -138,16 +181,19 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
         let collector = fork { paraclet.tmux.run_collector(tmux, read_only, orders, tevents) }
         let worker = fork { paraclet.llm.run_worker(jobs, outcomes, stop) }
         let thinker = fork { paraclet.llm.run_worker(bg_jobs, bg_outcomes, stop) }
+        let looker = fork { paraclet.intel.run_worker(intel_jobs, intel_out, stop) }
         let web = fork { web_task(listener, bind, port, web_state, stop) }
-        code = main_loop(mut a, orders, tevents, jobs, outcomes, bg_jobs, bg_outcomes, web_state)
+        code = main_loop(mut a, orders, tevents, jobs, outcomes, bg_jobs, bg_outcomes, intel_jobs, intel_out, web_state)
         stop.store(true, std.sync.Ordering.Relaxed)
         let _ = orders.send(paraclet.tmux.Order.Stop)
         jobs.close()
         bg_jobs.close()
+        intel_jobs.close()
         web.cancel()
         collector.join_ok()
         worker.join_ok()
         thinker.join_ok()
+        looker.join_ok()
     }
     match move listener {
         .Some(fd) => std.sys.Net.close_quiet(move fd),
@@ -160,6 +206,8 @@ pub fn run(cfg: paraclet.config.Config, opts: Options, api_key: str) -> u8 needs
     outcomes.release()
     bg_jobs.release()
     bg_outcomes.release()
+    intel_jobs.release()
+    intel_out.release()
     release_lock(move lock)
     code
 }
@@ -229,7 +277,7 @@ priv fn App.publish(mut a: App, web_state: view std.sync.Shared<std.sync.Mutex<p
     a.dirty = false
 }
 
-priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, bg_jobs: std.sync.Channel<paraclet.llm.Job>, bg_outcomes: std.sync.Channel<paraclet.llm.Outcome>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
+priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tevents: std.sync.Channel<paraclet.tmux.Event>, jobs: std.sync.Channel<paraclet.llm.Job>, outcomes: std.sync.Channel<paraclet.llm.Outcome>, bg_jobs: std.sync.Channel<paraclet.llm.Job>, bg_outcomes: std.sync.Channel<paraclet.llm.Outcome>, intel_jobs: std.sync.Channel<paraclet.intel.Request>, intel_out: std.sync.Channel<paraclet.intel.Intel>, web_state: view std.sync.Shared<std.sync.Mutex<paraclet.web.WebState>>) -> u8 needs { std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Signals } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch {
         std.sys.IoError { kind, .. } => {
             std.sys.Stdio.eprintln("paraclet: signals are not available ($kind)")
@@ -271,6 +319,12 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
         loop {
             match outcomes.try_recv() {
                 .Ok(o) => a.on_outcome(o),
+                .Err(_) => break,
+            }
+        }
+        loop {
+            match intel_out.try_recv() {
+                .Ok(done) => a.on_intel(done),
                 .Err(_) => break,
             }
         }
@@ -352,6 +406,7 @@ priv fn main_loop(mut a: App, orders: std.sync.Channel<paraclet.tmux.Order>, tev
             // Learning and introspection, when they are due and the load allows.
             a.brain_tick(bg_jobs)
         }
+        a.intel_tick(intel_jobs)
     }
     if saving {
         a.close_store()

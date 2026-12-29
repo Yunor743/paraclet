@@ -32,6 +32,9 @@ if (( length > 0 )); then
   body=$(head -c "$length")
 fi
 
+# Lookups are logged, so a test can check what left the machine.
+[[ "$method" == GET && "$path" == /v1/products* ]] && echo "lookup: $path" >&2
+
 reply() { # status, content type, body
   printf 'HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %s\r\nConnection: close\r\n\r\n%s' \
     "$1" "$2" "$(printf '%s' "$3" | wc -c)" "$3"
@@ -39,6 +42,20 @@ reply() { # status, content type, body
 
 if [[ "$method" == GET && "$path" == */models ]]; then
   reply "200 OK" "application/json" '{"object":"list","data":[{"id":"mock","object":"model"}]}'
+  exit 0
+fi
+# A fake securitycontext.com, for the vulnerability lookups ([intel]
+# base_url pointing here). The CVE data is made up for the test.
+if [[ "$method" == GET && "$path" == /v1/products\?q=* ]]; then
+  reply "200 OK" "application/json" '{"count":1,"total":1,"items":[{"product":"vsftpd_project:vsftpd","vendor":"vsftpd_project","name":"vsftpd","score":43}]}'
+  exit 0
+fi
+if [[ "$method" == GET && "$path" == /v1/products/vsftpd_project/vsftpd/versions/3.0.3* ]]; then
+  reply "200 OK" "application/json" '{"found":true,"product":"vsftpd_project:vsftpd","version":"3.0.3","version_known":true,"advisories_total":3,"count":3,"by_severity":{"critical":1,"high":1,"medium":1},"advisories":[{"cve":"CVE-2099-0001","name":"Mock vsftpd - Command Injection","severity":"critical","cvss_score":9.8,"epss_score":0.5,"match":{"basis":"exact_version","affected":["3.0.3"]},"exploitation":{"known_exploited":false,"public_exploit":true,"public_exploit_count":2,"nuclei_template":{"id":"CVE-2099-0001"}}},{"cve":"CVE-2099-0002","name":"Mock vsftpd - Auth Bypass","severity":"high","cvss_score":8.1,"match":{"basis":"range","affected":["< 3.0.4"]},"exploitation":{"known_exploited":true,"known_exploited_since":"2099-01-01","known_exploited_by":["cisa"],"public_exploit":false}},{"cve":"CVE-2099-0003","severity":"medium","cvss_score":5.0}]}'
+  exit 0
+fi
+if [[ "$method" == GET && "$path" == /v1/products/* ]]; then
+  reply "404 Not Found" "application/json" '{"found":false,"error":"not found"}'
   exit 0
 fi
 if [[ "$method" != POST || "$path" != */chat/completions ]]; then
@@ -63,7 +80,7 @@ if [[ "$body" == *'your second brain'* ]]; then
   exit 0
 fi
 if [[ "$body" == *'think it through'* ]]; then
-  brain_reply '{\"summary\": \"The FTP service and the backups may chain.\", \"hypotheses\": [{\"title\": \"Backups on FTP hold credentials\", \"target\": \"10.10.11.42:21\", \"rationale\": \"anonymous FTP may list backups\", \"steps\": [\"ftp anonymous@10.10.11.42\", \"get backup.zip\"], \"links\": [\"F1\", \"hosts/10.10.11.42\"]}]}'
+  brain_reply '{\"summary\": \"The FTP service and the backups may chain.\", \"hypotheses\": [{\"title\": \"Backups on FTP hold credentials\", \"target\": \"10.10.11.42:21\", \"rationale\": \"anonymous FTP may list backups\", \"steps\": [\"ftp anonymous@10.10.11.42\", \"get backup.zip\"], \"links\": [\"F1\", \"hosts/10.10.11.42\"]}], \"close\": [{\"finding\": \"F1\", \"proof\": \"already ruled by the human, must be refused\"}, {\"finding\": \"F2\", \"proof\": \"nc 10.10.11.42 21 now answers vsftpd 3.0.5, which is patched\"}]}'
   exit 0
 fi
 
@@ -78,7 +95,7 @@ advice=(
   'WARNING: 10.10.12.7 is out of scope.'
   ''
   '```paraclet'
-  '{"phase": "enum", "findings": [{"title": "vsftpd 3.0.3 exposed", "severity": "medium", "target": "10.10.11.42:21", "evidence": "21/tcp open ftp vsftpd 3.0.3", "action": "try anonymous login"}]}'
+  '{"phase": "enum", "findings": [{"title": "vsftpd 3.0.3 exposed", "severity": "medium", "target": "10.10.11.42:21", "evidence": "21/tcp open ftp vsftpd 3.0.3", "action": "try anonymous login"}], "lookups": [{"product": "vsftpd", "vendor": "vsftpd_project", "version": "3.0.3", "target": "10.10.11.42:21"}]}'
   '```'
 )
 

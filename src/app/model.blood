@@ -83,6 +83,8 @@ pub struct Options {
     /// Pane Paraclet runs in (`$TMUX_PANE`). Never watched: otherwise its own
     /// advice would come back as output and trigger more analyses.
     self_pane: str = ""
+    /// Optional securitycontext.com key (from [intel] api_key_env).
+    intel_key: str = ""
 }
 
 /// `HH:MM:SS` for a wall clock time (ms), with the local UTC offset (s).

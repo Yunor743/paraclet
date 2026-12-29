@@ -1,0 +1,164 @@
+/// Vulnerability lookups on the application side: the model asks for them
+/// (analyses and introspections), they wait here as `pending`, the main
+/// loop hands them to the intel worker within the hourly limit, and the
+/// answers come back as context for the model and, for what is known
+/// exploited or critical, as findings.
+namespace paraclet.app
+
+/// Lookups are on: enabled, and not a dry run.
+pub fn App.intel_on(a: App) -> bool {
+    a.cfg.intel.enabled && !a.opts.dry_run && a.opts.mode == Mode.Attach
+}
+
+/// A lookup older than this is asked again when the model wants it: the
+/// catalogs (KEV, exploits) move.
+priv const INTEL_FRESH_MS: i64 = 7 * 24 * 3600 * 1000
+
+/// Queues what the model asked for, unless the same lookup is pending or
+/// fresh enough.
+pub fn App.ask_lookups(mut a: App, lookups: Vec<paraclet.intel.Lookup>) needs { std.sys.Clock } {
+    if !a.intel_on() || lookups.is_empty() {
+        return
+    }
+    let now = wall_ms()
+    for l in lookups {
+        let key = l.key()
+        let known = false
+        let kept: Vec<paraclet.intel.Intel> = []
+        for it in a.intel {
+            if it.key == key {
+                if it.status == "pending" || (it.status != "error" && now - it.at_ms < INTEL_FRESH_MS) {
+                    known = true
+                    kept.push(it.clone())
+                }
+                // Stale or failed: dropped, asked again below.
+            } else {
+                kept.push(it.clone())
+            }
+        }
+        a.intel = kept
+        if known {
+            continue
+        }
+        a.intel.push(paraclet.intel.Intel { key, lookup: l.clone(), at_ms: now })
+        a.dirty = true
+    }
+}
+
+/// Hands the pending lookups to the worker, within `[intel] max_per_hour`.
+pub fn App.intel_tick(mut a: App, jobs: std.sync.Channel<paraclet.intel.Request>) needs { std.sys.Clock } {
+    if !a.intel_on() {
+        return
+    }
+    let now = wall_ms()
+    let recent: Vec<i64> = []
+    for t in a.intel_sent_ms {
+        if now - t < 3600 * 1000 {
+            recent.push(t)
+        }
+    }
+    a.intel_sent_ms = recent
+    for it in a.intel.clone() {
+        if it.status != "pending" || a.intel_inflight.contains(it.key) {
+            continue
+        }
+        if a.intel_sent_ms.len() >= a.cfg.intel.max_per_hour {
+            return
+        }
+        let r = paraclet.intel.Request { intel: it.clone(), base_url: a.cfg.intel.base_url.clone(), api_key: a.opts.intel_key.clone(), curl: a.cfg.llm.curl.clone(), timeout_secs: a.cfg.intel.timeout_secs }
+        if jobs.send(r) is .Err(_) {
+            return
+        }
+        a.intel_inflight.push(it.key.clone())
+        a.intel_sent_ms.push(now)
+    }
+}
+
+/// An answer from the worker.
+pub fn App.on_intel(mut a: App, done: paraclet.intel.Intel) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs } {
+    let now = wall_ms()
+    let it = done.clone()
+    it.at_ms = now
+    let inflight: Vec<str> = []
+    for k in a.intel_inflight {
+        if k != it.key {
+            inflight.push(k.clone())
+        }
+    }
+    a.intel_inflight = inflight
+    let found = false
+    for i in 0..a.intel.len() {
+        if a.intel[i].key == it.key {
+            a.intel[i] = it.clone()
+            found = true
+        }
+    }
+    if !found {
+        a.intel.push(it.clone())
+    }
+    let line = paraclet.intel.summary(it)
+    emit(a.printer.note("intel: $line"))
+    a.push_log("Lookup: $line", it.status == "error")
+    // Known exploited and critical CVEs become findings.
+    let made: u64 = 0
+    for h in it.hits {
+        if made >= paraclet.intel.MAX_FINDINGS {
+            break
+        }
+        let .Some(r) = paraclet.intel.finding_of(it, h) else { continue }
+        if a.findings.dismissed(r) {
+            continue
+        }
+        let before = a.findings.severity_of(r)
+        let (fid, is_new) = a.findings.upsert(r, "", 0, now)
+        made += 1
+        if is_new {
+            for f in mut a.findings.findings {
+                if f.id == fid {
+                    f.label = "intel"
+                    f.run = a.run.id
+                }
+            }
+        }
+        if a.findings.get(fid) is .Some(f) {
+            let worse = match before {
+                .Some(s) => f.severity > s,
+                .None => false,
+            }
+            if is_new || worse {
+                emit(a.printer.finding(is_new, f.severity.label(), f.title, f.target, f.seen))
+            }
+            a.journal_finding(f, is_new)
+        }
+    }
+    a.save_intel()
+    a.dirty = true
+}
+
+priv fn App.intel_path(a: App) -> str {
+    "${a.opts.save}/intel.json"
+}
+
+/// intel.json in the engagement folder, so a lookup is not asked twice.
+pub fn App.save_intel(mut a: App) needs { std.sys.Fs, std.sys.Stdio } {
+    if a.opts.save.is_empty() || a.run.id == 0 {
+        return
+    }
+    let done: Vec<paraclet.intel.Intel> = []
+    for it in a.intel {
+        if it.status != "pending" {
+            done.push(it.clone())
+        }
+    }
+    let r = try write_private(a.intel_path(), paraclet.intel.encode_all(done))
+    if r is .Err(_) {
+        a.store_warn("intel.json")
+    }
+}
+
+pub fn App.load_intel(mut a: App) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(a.intel_path()) ?? ""
+    if !text.is_empty() {
+        a.intel = paraclet.intel.decode_all(text)
+    }
+}
